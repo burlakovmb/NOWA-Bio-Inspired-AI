@@ -416,7 +416,15 @@ class NOWAHippocampus:
 
     @staticmethod
     def _mask_jaccard(left: int, left_count: int, right: int, right_count: int) -> float:
-        """Set Jaccard for bitmasks whose bits were assigned one-to-one with tokens."""
+        """Set Jaccard for bitmasks whose bits were assigned one-to-one with tokens.
+
+        This formula is inlined by hand in hot paths. Change every copy together
+        with this helper: ``_novelty_recompute_one``, the novelty update on add
+        in ``_sync_novelty_cache``, feature similarity in ``activate``,
+        token/context similarity in ``activate``, and the zero-match fallback
+        in ``activate``. ``tests/test_issue17_jaccard_inline_guard.py`` enforces
+        that those copies stay equal to this helper.
+        """
         if left == 0 and right == 0:
             return 1.0
         inter = (left & right).bit_count()
@@ -456,7 +464,12 @@ class NOWAHippocampus:
 
     def _ensure_masks(self) -> None:
         for sig in self.signatures:
-            if not getattr(sig, "_mask_ready", False):
+            # Same test as getattr(sig, "_mask_ready", False), without the call.
+            try:
+                ready = sig._mask_ready
+            except AttributeError:
+                ready = False
+            if not ready:
                 self._stamp_signature(sig)
 
     def _fast_similarity(
@@ -697,21 +710,27 @@ class NOWAHippocampus:
         elapsed_anchor = now - anchor
         if elapsed_anchor > 0.0:
             factors[anchor] = self._decay_factor_for(elapsed_anchor)
+        # Most traces share the anchor stamp. An equal stamp is the same table
+        # key and the same positive gap, so the table lookup can be skipped.
+        anchor_factor = factors.get(anchor)
         min_weight = 1.0
         any_elapsed = False
         for sig in self.signatures:
             ts = sig.last_decay_ts
-            elapsed = now - ts
-            if elapsed <= 0.0:
-                weight = sig.activation_weight
-                if weight < min_weight:
-                    min_weight = weight
-                continue
+            if anchor_factor is not None and ts == anchor:
+                decay_factor = anchor_factor
+            else:
+                elapsed = now - ts
+                if elapsed <= 0.0:
+                    weight = sig.activation_weight
+                    if weight < min_weight:
+                        min_weight = weight
+                    continue
+                decay_factor = factors.get(ts)
+                if decay_factor is None:
+                    decay_factor = self._decay_factor_for(elapsed)
+                    factors[ts] = decay_factor
             any_elapsed = True
-            decay_factor = factors.get(ts)
-            if decay_factor is None:
-                decay_factor = self._decay_factor_for(elapsed)
-                factors[ts] = decay_factor
             weight = sig.activation_weight * decay_factor
             if weight < 0.0:
                 weight = 0.0
@@ -802,7 +821,15 @@ class NOWAHippocampus:
                         pass
                 self._episodes_by_id[key] = exp
                 return key
-        stored_ids = sum(1 for exp in self.experiences if getattr(exp, "episode_id", None))
+        # Count residents whose getattr(..., "episode_id", None) is truthy.
+        stored_ids = 0
+        for resident in self.experiences:
+            try:
+                resident_id = resident.episode_id
+            except AttributeError:
+                continue
+            if resident_id:
+                stored_ids += 1
         # A reload can zero the counter and drop the index while the episodes
         # are still in the list. The fast path is only valid when every stored
         # id is still indexed; otherwise scan, same as a cold hippocampus.
@@ -854,19 +881,42 @@ class NOWAHippocampus:
             return self.signatures
         return self.signatures[-width:]
 
-    def _novelty_recompute_one(self, sig: SignatureTrace, window: Sequence[SignatureTrace]) -> None:
+    @staticmethod
+    def _novelty_members(window: Sequence[SignatureTrace]) -> List[Tuple[SignatureTrace, int, int, int]]:
+        """Window traces with their mask, count and id, read once per sync."""
+        return [(other, other.feature_mask, other.feature_count, id(other)) for other in window]
+
+    def _novelty_recompute_one(
+        self,
+        sig: SignatureTrace,
+        window: Sequence[SignatureTrace],
+        members: Optional[Sequence[Tuple[SignatureTrace, int, int, int]]] = None,
+    ) -> None:
+        # ``members`` is _novelty_members(window), passed by a caller that
+        # recomputes many traces against the same, unchanged window.
+        if members is None:
+            members = self._novelty_members(window)
         max_sim = 0.0
         arg = 0
         second = 0.0
         arg2 = 0
         left = sig.feature_mask
         left_count = sig.feature_count
-        jaccard = self._mask_jaccard
-        for other in window:
+        left_empty = left == 0
+        for other, right, right_count, other_id in members:
             if other is sig:
                 continue
-            sim = jaccard(left, left_count, other.feature_mask, other.feature_count)
-            other_id = id(other)
+            # _mask_jaccard inlined: same branches, same division.
+            common = left & right
+            if common:
+                common = common.bit_count()
+                sim = common / float(left_count + right_count - common)
+            elif left_empty and right == 0:
+                sim = 1.0
+            else:
+                # Similarity 0.0. Both running maxima start at 0.0 and only
+                # grow, so a zero never replaces either of them.
+                continue
             if sim > max_sim:
                 second = max_sim
                 arg2 = arg
@@ -904,14 +954,18 @@ class NOWAHippocampus:
             sim = jaccard(sig.feature_mask, sig.feature_count, added_mask, added_count)
             self._novelty_note_pair(sig, sim, added_id)
 
-    def _sync_novelty_cache(self) -> None:
+    def _sync_novelty_cache(self, masks_ready: bool = False) -> None:
         """Keep per-episode max Jaccard against the last N signatures.
 
         The window is the tail of the chronological list (spec: last N
         episodes). Appending one episode slides that tail by one, so each
         stored episode needs one new comparison, not a fresh pass over N.
+
+        ``masks_ready`` is for a caller that already ran ``_ensure_masks``
+        and has only removed traces since, so the walk would stamp nothing.
         """
-        self._ensure_masks()
+        if not masks_ready:
+            self._ensure_masks()
         window = self._current_novelty_window()
         new_ids = tuple(id(sig) for sig in window)
         old_ids = self._nov_ids
@@ -932,14 +986,15 @@ class NOWAHippocampus:
             added_id = id(added)
             added_mask = added.feature_mask
             added_count = added.feature_count
-            jaccard = self._mask_jaccard
+            added_empty = added_mask == 0
+            members = self._novelty_members(window)
             signatures = self.signatures
             # One comparison per stored episode. Inlined so the capacity slide
             # is not a Python call per episode. Ties promote the next episode
             # with the same similarity, which is the one a fresh scan would pick.
             for sig in signatures:
                 if sig is added or not sig._nov_ready:
-                    self._novelty_recompute_one(sig, window)
+                    self._novelty_recompute_one(sig, window, members)
                     continue
                 if sig._nov_arg == dropped_id:
                     if sig._nov_arg2 and sig._nov_max2 == sig._nov_max and sig._nov_arg2 != dropped_id:
@@ -947,9 +1002,18 @@ class NOWAHippocampus:
                         sig._nov_arg2 = 0
                         sig._nov_max2 = 0.0
                     else:
-                        self._novelty_recompute_one(sig, window)
+                        self._novelty_recompute_one(sig, window, members)
                         continue
-                sim = jaccard(sig.feature_mask, sig.feature_count, added_mask, added_count)
+                # _mask_jaccard(sig, added) inlined: same branches, same division.
+                right = sig.feature_mask
+                common = right & added_mask
+                if common:
+                    common = common.bit_count()
+                    sim = common / float(sig.feature_count + added_count - common)
+                elif added_empty and right == 0:
+                    sim = 1.0
+                else:
+                    sim = 0.0
                 current = sig._nov_max
                 if sim > current:
                     sig._nov_max2 = current
@@ -962,8 +1026,9 @@ class NOWAHippocampus:
             self._nov_ids = new_ids
             self._nov_valid = True
             return
+        members = self._novelty_members(window)
         for sig in self.signatures:
-            self._novelty_recompute_one(sig, window)
+            self._novelty_recompute_one(sig, window, members)
         self._nov_ids = new_ids
         self._nov_valid = True
 
@@ -1014,6 +1079,7 @@ class NOWAHippocampus:
             experiences = self.experiences
             signatures = self.signatures
             worst_key = None
+            worst_blend = 0.0
             worst_index = -1
             spare_key = None
             spare_index = -1
@@ -1028,21 +1094,26 @@ class NOWAHippocampus:
                 elif novelty > 1.0:
                     novelty = 1.0
                 blend = (keep_bias * sig.activation_weight) + (bias * novelty)
-                key = (
-                    blend,
-                    novelty,
-                    exp.reinforcement_count,
-                    exp.last_activated,
-                    -index,
-                )
+                # The episode fields are read for every resident, in the order
+                # the key reads them, so a missing field fails exactly as before.
+                reinforcement = exp.reinforcement_count
+                last_activated = exp.last_activated
                 if protected and exp.episode_id == protected:
+                    key = (blend, novelty, reinforcement, last_activated, -index)
                     if spare_key is None or key < spare_key:
                         spare_key = key
                         spare_index = index
                     continue
+                if worst_key is not None and blend > worst_blend:
+                    # A tuple comparison is decided by its first unequal field,
+                    # so this key cannot be below worst_key. A NaN blend fails
+                    # this test and takes the full comparison below.
+                    continue
+                key = (blend, novelty, reinforcement, last_activated, -index)
                 if worst_key is None or key < worst_key:
                     worst_key = key
                     worst_index = index
+                    worst_blend = blend
             if worst_index >= 0:
                 drop_indexes.add(worst_index)
             elif spare_index >= 0:
@@ -1090,7 +1161,8 @@ class NOWAHippocampus:
             self.signatures = keep_sigs
         # Cache still describes the pre-removal tail. Resync slides it when
         # the dropped episode was inside the window, and is a no-op otherwise.
-        self._sync_novelty_cache()
+        # The sync above stamped every mask and only removals happened since.
+        self._sync_novelty_cache(masks_ready=True)
 
     def _build_query_signature(
         self, current_signature, consequence=None, intensity: float = 1.0
@@ -1303,16 +1375,27 @@ class NOWAHippocampus:
         qlen = len(query_tokens)
         cyc = float(self.cycle_length if self.cycle_length > 1 else 1)
         hash_span = float((1 << 64) - 1)
-        jaccard = self._mask_jaccard
         sqrt = math.sqrt
         early_limit = threshold - 1e-12
         use_cached_drive = qd0 == 1.0 and qd1 == 0.0 and qd2 == 1.0
+        # The two _mask_jaccard calls per trace are inlined below with the
+        # same branches and the same division, so every value is unchanged.
+        query_empty = query_mask == 0
+        token_empty = token_mask == 0
         matches = []
         for exp, sig in zip(self.experiences, self.signatures):
             if sig._fs_key == query_mask:
                 feature_sim = sig._fs_val
             else:
-                feature_sim = jaccard(query_mask, query_count, sig.feature_mask, sig.feature_count)
+                stored_mask = sig.feature_mask
+                common = query_mask & stored_mask
+                if common:
+                    common = common.bit_count()
+                    feature_sim = common / float(query_count + sig.feature_count - common)
+                elif query_empty and stored_mask == 0:
+                    feature_sim = 1.0
+                else:
+                    feature_sim = 0.0
                 sig._fs_key = query_mask
                 sig._fs_val = feature_sim
             if use_cached_drive:
@@ -1329,7 +1412,15 @@ class NOWAHippocampus:
             if not query_tokens or not stored_tokens:
                 window_sim = 0.0
             else:
-                set_sim = jaccard(token_mask, token_count, sig.token_mask, sig.token_count)
+                stored_mask = sig.token_mask
+                common = token_mask & stored_mask
+                if common:
+                    common = common.bit_count()
+                    set_sim = common / float(token_count + sig.token_count - common)
+                elif token_empty and stored_mask == 0:
+                    set_sim = 1.0
+                else:
+                    set_sim = 0.0
                 slen = len(stored_tokens)
                 limit = qlen if qlen < slen else slen
                 positional = 0.0
@@ -1383,17 +1474,19 @@ class NOWAHippocampus:
                 matches.append((similarity, exp))
 
         if not matches:
+            # Only traces with a positive feature Jaccard are activated below.
+            # A stable sort of just those keeps the relative order the stable
+            # sort of every trace gave them. _ensure_masks above stamped every
+            # mask and nothing unstamps one since, so no stamp check is needed.
             ranked = []
             for exp, sig in zip(self.experiences, self.signatures):
-                if not getattr(sig, "_mask_ready", False):
-                    self._stamp_signature(sig)
-                ranked.append(
-                    (
-                        self._mask_jaccard(query_mask, query_count, sig.feature_mask, sig.feature_count),
-                        exp,
-                        sig,
-                    )
-                )
+                stored_mask = sig.feature_mask
+                common = query_mask & stored_mask
+                if common:
+                    common = common.bit_count()
+                    ranked.append((common / float(query_count + sig.feature_count - common), exp, sig))
+                elif query_empty and stored_mask == 0:
+                    ranked.append((1.0, exp, sig))
             ranked.sort(key=lambda item: item[0], reverse=True)
             for similarity, exp, sig in ranked:
                 if similarity <= 0.0:
