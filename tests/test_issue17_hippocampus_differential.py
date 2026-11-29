@@ -39,25 +39,35 @@ def _lf(data: bytes) -> bytes:
     return data.replace(b"\r\n", b"\n")
 
 
+def _missing_reference(message: str) -> None:
+    """Skip locally when the pinned BASE is missing; fail in CI so it cannot go unnoticed."""
+    if os.environ.get("CI"):
+        pytest.fail(
+            f"{message} In CI the pinned blob must be present: give actions/checkout "
+            f"fetch-depth: 0 so {BASE_BLOB} is available, or set NOWA_HIPPOCAMPUS_BASE."
+        )
+    pytest.skip(message)
+
+
 def _reference_source() -> bytes:
-    """Pinned reference bytes. Only an unavailable reference skips."""
+    """Pinned reference bytes. Missing reference skips locally and fails in CI."""
     override = os.environ.get("NOWA_HIPPOCAMPUS_BASE")
     if override:
         data = _lf(Path(override).read_bytes())
     else:
         git = shutil.which("git")
         if git is None:
-            pytest.skip("git is not installed; set NOWA_HIPPOCAMPUS_BASE to the 0e486e1 hippocampus")
+            _missing_reference("git is not installed; set NOWA_HIPPOCAMPUS_BASE to the 0e486e1 hippocampus")
         inside = subprocess.run(
             [git, "-C", str(ROOT), "rev-parse", "--git-dir"], capture_output=True, text=True
         )
         if inside.returncode != 0:
-            pytest.skip("not a git checkout; set NOWA_HIPPOCAMPUS_BASE to the 0e486e1 hippocampus")
+            _missing_reference("not a git checkout; set NOWA_HIPPOCAMPUS_BASE to the 0e486e1 hippocampus")
         exists = subprocess.run(
             [git, "-C", str(ROOT), "cat-file", "-e", BASE_BLOB], capture_output=True, text=True
         )
         if exists.returncode != 0:
-            pytest.skip(f"blob {BASE_BLOB} ({BASE_COMMIT} src/hippocampus.py) is not in this clone")
+            _missing_reference(f"blob {BASE_BLOB} ({BASE_COMMIT} src/hippocampus.py) is not in this clone")
         blob = subprocess.run([git, "-C", str(ROOT), "cat-file", "blob", BASE_BLOB], capture_output=True)
         assert blob.returncode == 0, blob.stderr
         data = _lf(blob.stdout)

@@ -416,7 +416,15 @@ class NOWAHippocampus:
 
     @staticmethod
     def _mask_jaccard(left: int, left_count: int, right: int, right_count: int) -> float:
-        """Set Jaccard for bitmasks whose bits were assigned one-to-one with tokens."""
+        """Set Jaccard for bitmasks whose bits were assigned one-to-one with tokens.
+
+        This formula is inlined by hand in hot paths. Change every copy together
+        with this helper: ``_novelty_recompute_one``, the novelty update on add
+        in ``_sync_novelty_cache``, feature similarity in ``activate``,
+        token/context similarity in ``activate``, and the zero-match fallback
+        in ``activate``. ``tests/test_issue17_jaccard_inline_guard.py`` enforces
+        that those copies stay equal to this helper.
+        """
         if left == 0 and right == 0:
             return 1.0
         inter = (left & right).bit_count()
