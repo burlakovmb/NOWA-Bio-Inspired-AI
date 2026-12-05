@@ -8,6 +8,7 @@
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![tests](https://img.shields.io/github/actions/workflow/status/burlakovmb/NOWA-Bio-Inspired-AI/tests.yml?branch=main&label=tests)](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/actions/workflows/tests.yml)
 [![alphaXiv-paper](https://img.shields.io/badge/alphaXiv-paper-b31b1b)](https://www.alphaxiv.org/abs/2611.nowa-reward-learning-evolutionary-growth)
+[![DOI](https://img.shields.io/badge/DOI-10.83249%2Fbkz4--dp19-blue)](https://doi.org/10.83249/bkz4-dp19)
 
 Source-available, not open source. Free for research and other non-commercial use under the [PolyForm Strict License 1.0.0](https://polyformproject.org/licenses/strict/1.0.0). Redistribution, modification, and commercial use need a separate license from the author ([@burlakovmb](https://github.com/burlakovmb)).
 
@@ -212,6 +213,7 @@ The paper is on alphaXiv: [NOWA: Neural Networks with Reward-Based Learning and 
   title        = {{NOWA: Neural Networks with Reward-Based Learning and Evolutionary Architecture Growth}},
   year         = {2026},
   howpublished = {alphaXiv},
+  doi          = {10.83249/bkz4-dp19},
   url          = {https://www.alphaxiv.org/abs/2611.nowa-reward-learning-evolutionary-growth},
   note         = {Submitted 20 November 2026}
 }
@@ -390,6 +392,7 @@ python src/gui.py
   title        = {{NOWA: Neural Networks with Reward-Based Learning and Evolutionary Architecture Growth}},
   year         = {2026},
   howpublished = {alphaXiv},
+  doi          = {10.83249/bkz4-dp19},
   url          = {https://www.alphaxiv.org/abs/2611.nowa-reward-learning-evolutionary-growth},
   note         = {Submitted 20 November 2026}
 }
