@@ -220,6 +220,37 @@ def test_interpret_action_clears_walk_only_when_sleep_bout_starts() -> None:
     assert critical_sleep._travel_action is None
 
 
+def test_penalty_band_turns_cancelled_sleep_on_a_food_walk_into_drink() -> None:
+    """Thirst entering the penalty band on a food walk used to drop the walk and keep a cancelled sleep."""
+    walking_to_food = _walker(position="house", hunger=0.62, thirst=0.58, wakefulness=0.25)
+    assert walking_to_food._begin_travel("eat")
+    assert walking_to_food._sleep_choice_becomes_bout() is False
+    executed, overridden, source = walking_to_food._resolve_executed_action("sleep", [])
+    assert executed == "drink"
+    assert overridden is True
+    assert source == "homeostatic:travel_drink"
+    assert walking_to_food._travel_action == "drink"
+
+    # Critical Process S still keeps the night: a real bout is not replaced.
+    critical_sleep = _walker(
+        position="house",
+        hunger=0.62,
+        thirst=0.58,
+        wakefulness=SLEEP_CRITICAL_THRESHOLD + 0.01,
+    )
+    assert critical_sleep._begin_travel("eat")
+    assert critical_sleep._sleep_choice_becomes_bout() is True
+    executed, _, _ = critical_sleep._resolve_executed_action("sleep", [])
+    assert executed == "sleep"
+    assert critical_sleep._travel_action is None
+
+    # Without a walk to drop, the cancelled choice is left alone, as before.
+    no_walk = _walker(position="house", hunger=0.62, thirst=0.58, wakefulness=0.25)
+    executed, overridden, _ = no_walk._resolve_executed_action("sleep", [])
+    assert executed == "sleep"
+    assert overridden is False
+
+
 @pytest.mark.parametrize("action_hold", [False, True])
 def test_real_sleep_alarm_and_flee_reflex_still_clear_walk(
     monkeypatch: pytest.MonkeyPatch,

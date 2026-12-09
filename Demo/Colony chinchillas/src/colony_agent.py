@@ -1403,11 +1403,23 @@ class ChinchillaAgent(Agent):
             overridden = True
             source = f"reflex:{reflex_id}" if reflex_id else "reflex"
         timed_out = self._travel_action if self._travel_timed_out() else None
-        if served and served != timed_out and action not in {"hide", "flee", "sleep"} and action != served:
+        cancelled_sleep_drops_walk = (
+            action == "sleep"
+            and self._travel_action not in {None, served}
+            and not self._sleep_choice_becomes_bout()
+        )
+        if (
+            served
+            and served != timed_out
+            and (action not in {"hide", "flee", "sleep"} or cancelled_sleep_drops_walk)
+            and action != served
+        ):
             # The band is already spending lethal energy. Holding the brain's
             # other choice just to interrupt it next tick never reaches the bowl.
             # A walk that just timed out is not restarted on this same tick,
-            # and sleep is not replaced.
+            # and sleep is not replaced. The exception is a sleep the band
+            # cancels during a walk to the other bowl: the clear below drops
+            # that walk, so the served action has to start on this tick.
             action = served
             overridden = True
             source = f"homeostatic:penalty_{served}"

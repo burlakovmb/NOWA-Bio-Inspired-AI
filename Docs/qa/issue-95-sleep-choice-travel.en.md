@@ -15,7 +15,7 @@ Machine: Windows, Python 3.12.10, pytest 9.2.0 (`SDL_VIDEODRIVER=dummy`, `SDL_AU
 All four acceptance criteria of issue #95 hold:
 
 1. A `"sleep"` choice cancelled on the same tick — either by penalty-band thirst/hunger (`_must_wake_to_drink_or_eat()`) or because Process S has not reached onset (`wakefulness < 0.70` with `_sleep_entered_by_need == False`) — no longer clears `_travel_action` in `_resolve_executed_action` or `_interpret_action`. The animal continues its walk (`drink` / `eat`, `homeostatic:travel_...`) instead of dropping into `rest`.
-2. Real sleep bouts (including critical Process S `>= 0.95`), `alarm_call`, and shelter reflexes (`hide`, `flee`) still clear `_travel_action`.
+2. Real sleep bouts (including critical Process S `>= 0.9`), `alarm_call`, and shelter reflexes (`hide`, `flee`) still clear `_travel_action`.
 3. The #94 bench (`12 seeds × 10 animals × 15 min`, `--sim-clock`) has `0` deaths at both `FEAR_CONTAGION_CONFLICT = 0.1` and `0.0`. With `action_hold = False` on the original repro seed 6 (`FEAR_CONTAGION_CONFLICT = 0.0`, `15` min), exhaustion deaths drop from `1` on `a28feb6` to `0` on the branch.
 4. Core `src/` is untouched (`git diff main -- src/` is empty).
 
@@ -38,7 +38,7 @@ New tests in `Demo/Colony chinchillas/tests/test_issue_95_sleep_choice_travel.py
 | `test_micro_repro_without_hold_does_not_drop_walk_into_rest` | `0.2` s steps with `action_hold=False`: `"sleep"` after `"drink"` keeps `_travel_action == "drink"` and `current_action == "drink"` |
 | `test_thirst_penalty_cancelled_sleep_reaches_waterer[False/True]` | `house` → `floor` → `bowl_hay` → `waterer` completes and drinks despite penalty-cancelled `"sleep"` choices |
 | `test_pre_onset_cancelled_sleep_keeps_walk_and_reaches_waterer[False/True]` | `thirst = 0.52`, `wakefulness = 0.25` (< `0.70`): pre-onset `"sleep"` choices keep the walk until `waterer` |
-| `test_interpret_action_clears_walk_only_when_sleep_bout_starts` | Direct check on `_interpret_action("sleep")` across penalty-band, pre-onset, real onset (`>= 0.70`), and critical Process S (`>= 0.95`) |
+| `test_interpret_action_clears_walk_only_when_sleep_bout_starts` | Direct check on `_interpret_action("sleep")` across penalty-band, pre-onset, real onset (`>= 0.70`), and critical Process S (`>= 0.9`) |
 | `test_real_sleep_alarm_and_flee_reflex_still_clear_walk[False/True]` | Real sleep bout, `alarm_call`, and `flee` reflex still clear `_travel_action` |
 | `test_extended_2400s_colony_survives_at_zero_fear_contagion` | `2400` s (`40` min, 4 refill days, past maturity) at `FEAR_CONTAGION_CONFLICT = 0.0`, `action_hold=True`: `0` deaths, `0` dropped walks |
 | `test_extended_no_hold_210s_seed6_survives_past_105s_repro` | `210` s (`2×` the original `105` s death time) on seed 6 at `FEAR_CONTAGION_CONFLICT = 0.0`, `action_hold=False`: `0` deaths, `0` dropped walks |
@@ -91,4 +91,40 @@ Observations from the `3×` and `5×` horizons (outside issue #95 scope, recorde
 
 1. **Up to `45` simulated minutes (`3×` bench), `0` animals die** across all `12` runs (`6` seeds × `2` fear values), even as colonies grow from `10` to `12–25` animals.
 2. **At `75` simulated minutes (`5×` bench, population `20` animals)**, walks to water and food remain completely healthy (`0` stuck walks; `max_thirst <= 0.6075` and `max_hunger <= 0.6215` never approach critical `0.85` / `0.90`). The late `exhaustion` deaths (`energy <= 0.08`) are caused by cumulative waking/gestation energy drain outpacing infrequent Process S onset (`0.70`), since energy recovery is tied to sleep bouts rather than food intake.
-3. **Minor PR #101 corner case (1 tick in 270,000 animal-ticks on seed 1, `45` min, `fear=0.0`):** in `_resolve_executed_action`, `_penalty_service_action` clears an `"eat"` walk when `served == "drink"` (`thirst >= 0.58`), but its action override exempts `action == "sleep"`, so a simultaneous penalty-cancelled `"sleep"` choice returns `"sleep"` → `"rest"` for that single tick before `"drink"` starts on the next decision. Left untouched to keep PR #101's `_penalty_service_action` logic strictly unchanged in this fix.
+3. **Minor PR #101 corner case (1 tick in 270,000 animal-ticks on seed 1, `45` min, `fear=0.0`):** in `_resolve_executed_action`, `_penalty_service_action` clears an `"eat"` walk when `served == "drink"` (`thirst >= 0.58`), but its action override exempts `action == "sleep"`, so a simultaneous penalty-cancelled `"sleep"` choice returns `"sleep"` → `"rest"` for that single tick before `"drink"` starts on the next decision. Left untouched to keep PR #101's `_penalty_service_action` logic strictly unchanged in this fix. After PR #105 was merged the case became frequent, and the follow-up fixes it, see section 4.
+
+---
+
+## 4. Follow-up: a cancelled sleep during a walk to the other bowl
+
+Spec: [section 4](../specs/issue-95-sleep-choice-travel.en.md). Branch: `fix/issue-95-penalty-cancelled-sleep`. Baseline: `0b4ad2e` (`main` after PR #104 and PR #105 were merged).
+
+Machine: Windows 11, Python 3.12.10, pytest 9.2.0, pygame 2.6.1 (`SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`).
+
+**Verdict: PASS.** A sleep the penalty band cancels during a walk to the other bowl is replaced by the served action, and the `2400` s window no longer drops walks. A real sleep bout, and a cancelled sleep with no active walk, behave as before.
+
+### 4.1 Tests
+
+| Check | `0b4ad2e` | Branch |
+| --- | --- | --- |
+| `test_penalty_band_turns_cancelled_sleep_on_a_food_walk_into_drink` | `1 failed` (`'sleep' == 'drink'`) | `1 passed` |
+| `test_extended_2400s_colony_survives_at_zero_fear_contagion`, one run at a time | `4` failures in `6` runs, all with `cancelled_sleep_clears == 1` | `20` passes in `20` runs |
+| CI `tests` on `main` (Ubuntu, Python 3.12) | `1 failed, 2484 passed, 12 skipped`, the same test: [run 48333965654](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/actions/runs/48333965654) | — |
+| `Demo/Colony chinchillas/tests` | — | `353 passed` |
+
+### 4.2 The test window over repeated runs
+
+The harness repeats `_run_colony_window` from the test: `4` animals, `2400` s, `dt = 0.25`, `FEAR_CONTAGION_CONFLICT = 0.0`, `action_hold = True`, and `time.time()` follows simulated time. Runs of one seed are not bit-stable, even with `PYTHONHASHSEED=0`, so series of runs are compared, not trajectory digests. Each run is a separate process.
+
+| Seeds | Tree | Runs | Runs with a dropped walk | Cancelled sleep during a walk to the other bowl: stayed `sleep` / became `drink` | Deaths | Mean energy | Min energy: lowest / mean over runs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `6` | `0b4ad2e` | `12` | **`6`** | `6 / 0` | `2` | `0.7741` | `0.0800 / 0.2140` |
+| `6` | branch | `12` | **`0`** | `0 / 10` | `0` | `0.7755` | `0.1137 / 0.2436` |
+| `1–5, 7, 8` (`3` runs each) | `0b4ad2e` | `21` | `0` | `0 / 0` | `0` | `0.7458` | `0.1625 / 0.2760` |
+| `1–5, 7, 8` (`3` runs each) | branch | `21` | `0` | `0 / 0` | `0` | `0.7463` | `0.1750 / 0.2743` |
+
+Observations:
+
+1. On seed 6, `0b4ad2e` drops the walk in `6` of `12` runs. In those six runs minimum energy was `0.08–0.26`, and in two of them one animal died. On the branch the same situation came up in `10` of `12` runs, and in all ten the choice became `drink`. There are no deaths, and minimum energy in those runs was `0.11–0.37`. Twelve runs per tree are too few to call the dropped walk the cause of the deaths.
+2. On the other seven seeds the case did not come up on either tree, and the figures match within run-to-run spread.
+3. Outside this fix: a sleep the penalty band cancels with no active walk comes up `12–26` times per run on both trees. It still becomes `rest` (spec section 2.3), and `_interpret_action("sleep")` takes a hop towards shelter while doing so. Left unchanged.
