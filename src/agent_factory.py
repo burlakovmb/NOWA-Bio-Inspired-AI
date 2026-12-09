@@ -845,6 +845,8 @@ class AgentFactory:
                             0,
                             int(_safe_float(pattern.get("reinforcement_count"), 0.0)),
                         ),
+                        "positive_mass": max(0.0, _safe_float(pattern.get("positive_mass"), 1.0)),
+                        "negative_mass": max(0.0, _safe_float(pattern.get("negative_mass"), 0.0)),
                     }
                 )
                 continue
@@ -869,6 +871,8 @@ class AgentFactory:
                     "action": action,
                     "strength": _safe_float(getattr(pattern, "strength", 0.0), 0.0),
                     "reinforcement_count": max(0, reinforcement),
+                    "positive_mass": max(0.0, _safe_float(getattr(pattern, "positive_mass", 1.0), 1.0)),
+                    "negative_mass": max(0.0, _safe_float(getattr(pattern, "negative_mass", 0.0), 0.0)),
                 }
             )
         return rows
@@ -890,7 +894,13 @@ class AgentFactory:
                 else (context_signature,)
             )
             reinforcement = max(1, int(_safe_float(row.get("reinforcement_count"), 1.0)))
-            pattern = CorticalPattern(signature=signature, source_experiences=reinforcement)
+            # A row without masses comes from before patterns had a sign: an endorsement.
+            pattern = CorticalPattern(
+                signature=signature,
+                source_experiences=reinforcement,
+                positive_mass=max(0.0, _safe_float(row.get("positive_mass"), 1.0)),
+                negative_mass=max(0.0, _safe_float(row.get("negative_mass"), 0.0)),
+            )
             pattern.strength = _safe_float(row.get("strength"), pattern.strength)
             pattern.activation_count = max(0, int(_safe_float(row.get("reinforcement_count"), 0.0)))
             materialized.append(pattern)

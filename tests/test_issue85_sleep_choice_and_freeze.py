@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -10,8 +11,10 @@ import pytest
 from agent_factory import AgentConfig, AgentFactory
 from basal_ganglia import BasalGangliaGate, NO_ACTION
 from cortex import CorticalPattern
+from epigenome import EpigenomeSnapshot
 from genome import GenomeVector
 from learning_guard import stable_fingerprint
+from selector import ActionSelector
 
 ACTIONS = ["evade_1", "evade_2", "forage", "idle_1", "idle_2", "idle_3", "idle_4"]
 EVASIVE = {"evade_1", "evade_2"}
@@ -124,48 +127,138 @@ def test_periodic_sleep_preserves_learned_context_contingent_evasion():
     assert evade_sleep >= 0.90
 
 
-def test_punished_episodes_do_not_form_excitatory_cortical_patterns():
-    """Negative-reward episodes still update Q/NoGo in sleep but are not stored as positive cortex patterns."""
+def _commit_danger_outcomes(agent, clock: list[float], danger_ctx: list[str]) -> None:
+    for action, reward in (("forage", -0.5), ("evade_1", 0.5)):
+        for _ in range(6):
+            clock[0] += 1.5
+            agent.commit_executed_transition(
+                action,
+                reward=reward,
+                context_events=danger_ctx,
+                decided_action=action,
+                terminal=True,
+                dt=1.5,
+            )
+
+
+def _episodes_for(agent, action: str) -> list:
+    return [exp for exp in agent.hippocampus.experiences if f"action:{action}" in exp.path.signature()]
+
+
+def test_punished_episodes_are_stored_in_cortex_with_negative_valence():
+    """A bad outcome is remembered in cortex with a negative sign, kept across sleeps, and not forgotten sooner."""
     clock = [1_000_000.0]
     with patch("time.time", side_effect=lambda: clock[0]):
         agent = _spawn_bench_agent(1)
         danger_ctx = ["threat:near", "food:near", "energy:high", "light:day"]
-        bad_sig = tuple(danger_ctx + ["action:forage"])
-        # Pre-seed an old excitatory pattern for the same signature to ensure punishment weakens it.
-        seeded = agent.cortex.store_pattern(bad_sig, source_experiences=1)
-        assert isinstance(seeded, CorticalPattern)
-        initial_strength = float(seeded.strength)
-
-        for _ in range(6):
-            clock[0] += 1.5
-            agent.commit_executed_transition(
-                "forage",
-                reward=-0.5,
-                context_events=danger_ctx,
-                decided_action="forage",
-                terminal=True,
-                dt=1.5,
-            )
-        for _ in range(6):
-            clock[0] += 1.5
-            agent.commit_executed_transition(
-                "evade_1",
-                reward=0.5,
-                context_events=danger_ctx,
-                decided_action="evade_1",
-                terminal=True,
-                dt=1.5,
-            )
+        _commit_danger_outcomes(agent, clock, danger_ctx)
 
         agent.sleep_manager.decay_rate_sleep = 0.0
         agent.sleep(cycles=2, sleep_duration_seconds=300.0)
 
         active = agent.cortex.activate(danger_ctx)
-        good_sigs = [p for p in active if "action:evade_1" in p.signature]
-        bad_sigs = [p for p in active if "action:forage" in p.signature]
-        assert good_sigs, "Rewarded evade_1 episodes must consolidate into cortex"
-        assert all(float(p.strength) < initial_strength for p in bad_sigs)
+        good = [p for p in active if "action:evade_1" in p.signature]
+        bad = [p for p in active if "action:forage" in p.signature]
+        assert good, "Rewarded evade_1 episodes must consolidate into cortex"
+        assert bad, "Punished forage episodes must consolidate into cortex, not be dropped"
+        assert all(p.valence > 0.0 for p in good)
+        assert all(p.valence < 0.0 for p in bad)
+        assert all(float(p.strength) >= 1.0 for p in bad)
+        # Offline replay still trains Go/NoGo from the punished episodes.
         assert agent.bg_action_channels["forage"].nogo_weight > 0.5
+
+        # Punishment does not make an episode easier to forget: it gets the same
+        # consolidation stability as a comparable rewarded one.
+        punished = _episodes_for(agent, "forage")
+        rewarded = _episodes_for(agent, "evade_1")
+        assert len(punished) == len(rewarded) > 0
+        assert min(exp.stability for exp in punished) == pytest.approx(
+            min(exp.stability for exp in rewarded)
+        )
+
+        bad_ids = {id(p) for p in bad}
+        negative_before = {id(p): p.negative_mass for p in bad}
+        for _ in range(2):
+            clock[0] += 3600.0
+            agent.advance_time(3600.0)
+            agent.sleep(cycles=2, sleep_duration_seconds=300.0)
+
+        kept = [p for p in agent.cortex.patterns if id(p) in bad_ids]
+        assert len(kept) == len(bad_ids), "A negative pattern must stay in cortex after later sleeps"
+        assert all(p.valence < 0.0 for p in kept)
+        assert all(p.negative_mass >= negative_before[id(p)] for p in kept)
+        assert len(_episodes_for(agent, "forage")) == len(_episodes_for(agent, "evade_1"))
+
+
+def test_signed_cortical_pressure_inhibits_the_action_of_a_negative_pattern():
+    """+0.3 * strength * valence: a stored bad outcome pushes its action down, later good evidence only shifts it."""
+    selector = ActionSelector(ACTIONS)
+    bad = CorticalPattern(("threat:near", "action:forage"), source_experiences=4, positive_mass=0.0, negative_mass=4.0)
+    good = CorticalPattern(("threat:near", "action:evade_1"), source_experiences=4)
+    pressures = selector.compute_pressures([], [bad, good])
+    assert bad.valence == pytest.approx(-1.0)
+    assert good.valence == pytest.approx(1.0)
+    assert pressures["forage"] < 0.0 < pressures["evade_1"]
+
+    # A later good outcome moves the balance but keeps the negative evidence.
+    bad.add_evidence(positive=2.0)
+    assert bad.negative_mass == pytest.approx(4.0)
+    assert bad.valence == pytest.approx((2.0 - 4.0) / 6.0)
+
+
+def test_cortical_pattern_without_a_sign_reads_as_an_endorsement():
+    """Old saves and old genome records have no masses: valence +1, behaviour unchanged."""
+    legacy = CorticalPattern.__new__(CorticalPattern)
+    # Same restore path as state_codec: only the stored attributes are set.
+    for key, value in {
+        "signature": ("threat:none", "action:forage"),
+        "strength": 1.0,
+        "created_at": 0.0,
+        "last_activated": 0.0,
+        "source_experiences": 3,
+        "activation_count": 0,
+    }.items():
+        setattr(legacy, key, value)
+    assert legacy.valence == pytest.approx(1.0)
+    pressures = ActionSelector(ACTIONS).compute_pressures([], [legacy])
+    assert pressures["forage"] > 0.0
+
+    old_record = {"patterns": [{"context_signature": "threat:none", "action": "forage", "strength": 0.8, "reinforcement_count": 3}]}
+    restored = EpigenomeSnapshot.from_dict(old_record).patterns[0]
+    assert (restored.positive_mass, restored.negative_mass) == (1.0, 0.0)
+
+    factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
+    cortex = SimpleNamespace(patterns=[])
+    factory._apply_cortex_patterns(cortex, old_record["patterns"])
+    assert cortex.patterns[0].valence == pytest.approx(1.0)
+
+
+def test_negative_cortical_pattern_keeps_its_sign_through_genome_transfer_and_inheritance():
+    """An inherited bad pattern must not turn into an endorsement of the bad action."""
+    factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
+    parent = factory.spawn(genome=GenomeVector.random(random.Random(3)), rng=random.Random(3))
+    parent.cortex.patterns = [
+        CorticalPattern(("threat:near", "action:forage"), source_experiences=5, positive_mass=1.0, negative_mass=4.0)
+    ]
+
+    snapshot = factory.extract_epigenome(parent)
+    assert len(snapshot.patterns) == 1
+    assert snapshot.patterns[0].negative_mass == pytest.approx(4.0)
+
+    stored = EpigenomeSnapshot.from_dict(snapshot.to_dict())
+    blended = stored.blend(EpigenomeSnapshot.empty())
+    assert blended.validate() == []
+
+    child = factory.spawn(
+        genome=GenomeVector.random(random.Random(4)),
+        epigenome=blended,
+        epigenome_noise=0.0,
+        rng=random.Random(4),
+    )
+    inherited = [p for p in child.cortex.patterns if "action:forage" in p.signature]
+    assert len(inherited) == 1
+    assert inherited[0].valence == pytest.approx((1.0 - 4.0) / 5.0)
+    assert ActionSelector(ACTIONS).compute_pressures([], inherited)["forage"] < 0.0
 
 
 def test_negative_pressure_suppresses_context_free_bg_habit_term():
