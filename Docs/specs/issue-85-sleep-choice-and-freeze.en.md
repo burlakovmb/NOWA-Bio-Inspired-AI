@@ -4,7 +4,9 @@ Russian: [issue-85-sleep-choice-and-freeze.ru.md](issue-85-sleep-choice-and-free
 
 Branch `fix/issue-85-sleep-choice-and-freeze`, base `origin/main` `a28feb6`. Closes [issue #85](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/85). Non-overlapping sibling: [issue #23](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/23). QA report: [issue-85-sleep-choice-and-freeze.en.md](../qa/issue-85-sleep-choice-and-freeze.en.md).
 
-Code (core): `src/basal_ganglia.py`, `src/sleep.py`, `src/agent.py`. Tests: `tests/test_issue85_sleep_choice_and_freeze.py`. No `Demo/` files modified.
+Code (core): `src/basal_ganglia.py`, `src/sleep.py`, `src/agent.py`, `src/selector.py`, `src/agent_factory.py`, `src/epigenome.py`. Tests: `tests/test_issue85_sleep_choice_and_freeze.py`. No `Demo/` files modified.
+
+Revision after review: the first revision of this pull request (`091c723`) kept punished episodes out of cortex. Following the [author's decision](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/106#issuecomment-7557786162) the cortical part now stores them with a negative sign instead (section 3.2). Sections 3.1 and 3.3 are unchanged.
 
 ---
 
@@ -50,10 +52,18 @@ Telemetry and single-signal ablations ruled out `WakefulnessState` (first `NO_AC
 - **`BasalGangliaGate.process` (`src/basal_ganglia.py:399-401`):** When top-down `pressure < 0.0`, `habit_term` is gated to `0.0` (`habit_term = 0.0 if pressure < 0.0 else (self.habit_gain_beta * cer_habit_scale * habit)`). Motor habits still dominate under weak non-negative pressure (`pressure >= 0.0`), preserving basal ganglia habit takeover tests, while actively inhibited actions cannot be flipped positive by a context-free habit.
 - **`Agent._effective_habit_strengths` (`src/agent.py:918-920, 2806, 2881-2907, 3049`):** `ActionChannel.habit_strength` continues to consolidate in sleep unchanged (preserving all two-tier plasticity invariants under `NOWA_STRICT_LEARNING=1`). When `IntentMemory` holds consolidated context traces (`strength >= min_strength_for_trace`) and recognizes the current context (`max_intent > 0`), effective BG habit readiness on `Agent.step` is scaled by relative positive `intent_pressure` support (`min(1.0, max(0.0, intent_p[aid]) / max_intent)`), while unfamiliar contexts (`max_intent == 0`) and direct channel-only calls (`choose_action_via_basal_ganglia`) pass raw channel `habit_strength` unchanged (relying on `pressure < 0.0` inhibition gating in `BasalGangliaGate.process`).
 
-### 3.2 Valence-aware cortical and temporal-chain consolidation (`src/sleep.py`)
+### 3.2 Signed cortical patterns and signed temporal chains (`src/sleep.py`, `src/selector.py`, `src/agent_factory.py`, `src/epigenome.py`)
 
-- **`SleepManager._episode_has_negative_outcome` & `_sleep_cycle_impl` (`src/sleep.py:546-577, 3416-3430`):** `filtered_candidates` stays unchanged for offline TD / Q / channel replay (so punished episodes still train `Q_stable` and `nogo_weight`), while negative-outcome episodes (`reward < 0`) are excluded from excitatory `CortexMemory` clustering (`cortical_candidates`) and weaken any pre-existing matching `CorticalPattern` (`strength = max(0.0, strength - 0.25)`, pruning `<= 1e-6`).
-- **`SleepManager._form_chains_from_recent` (`src/sleep.py:3477-3492`):** Uses known signed episode reward (`_offline_reward(exp)` or finite non-zero `exp.reward` clamped to `[-1.0, 1.0]`) before falling back to `+0.1 * exp.intensity` for unlabelled sequences.
+The defect was the missing sign, not the storage of punished episodes: a bad outcome is experience too, and the agent has to remember it to avoid it.
+
+- **Two evidence masses on `CorticalPattern` (`src/sleep.py`):** `strength` keeps its meaning, how firmly the pattern is stored, and stays non-negative. The sign is stored separately as `positive_mass` and `negative_mass`; `valence = (positive_mass - negative_mass) / (positive_mass + negative_mass)`, in `[-1, 1]`. `CorticalPattern.add_evidence` only adds to the masses, so a later good outcome shifts the balance without erasing the negative evidence already stored, and a later bad outcome does not erase the positive evidence.
+- **Punished episodes are clustered again (`SleepManager._sleep_cycle_impl`, `_consolidate_cluster`):** every `filtered_candidates` episode, `reward < 0` included, goes into `_cluster_experiences`, as before this pull request. `_consolidate_cluster` counts the punished episodes of a cluster (`_episode_has_negative_outcome`) as negative evidence and the rest as positive evidence through `CortexMemory.store_pattern(..., positive_evidence=, negative_evidence=)`. A neutral outcome (reward near zero) counts as positive evidence, the endorsement every pattern carried before. Offline replay into Q and Go/NoGo is unchanged: punished episodes still train `Q_stable` and `nogo_weight`.
+- **No weakening or deletion because of punishment:** the `strength = max(0.0, strength - 0.25)` step and the pruning at `<= 1e-6` of the first revision are removed. A negative pattern stays in cortex.
+- **The same hippocampal stability for punished episodes:** every episode of a consolidated cluster, punished or not, gets `stability += 0.2` in `_consolidate_cluster`, so `_forget_unstable` does not drop a bad trace earlier than a comparable good one.
+- **Signed cortical pressure (`ActionSelector.compute_pressures`, `src/selector.py`):** a pattern adds `+0.3 * clamp(strength, 0, 1) * valence` to each action it names. A negative pattern inhibits its action, in the same direction as signed hippocampal recall in `_signed_recall_means`. The rule of section 3.1 stays: a context-free channel habit does not override negative top-down pressure.
+- **Old saves:** a pattern restored without the masses reads `positive_mass = 1`, `negative_mass = 0` from class defaults, so `valence = +1`: every previously stored pattern acted as an endorsement, and loading an old state does not change its behaviour. The same default applies to genome and epigenome records without masses.
+- **Genome transfer and inheritance (`AgentFactory._extract_cortex_patterns`, `_apply_cortex_patterns`, `InheritedPattern`, `EpigenomeSnapshot.extract`, `inject`, `blend`, `to_dict`, `from_dict`, `validate`):** the masses travel with the signature, strength and reinforcement count, so an inherited negative pattern stays an inhibition of the bad action. Strength clamping to `[0, 1]` and the choice of one pattern per context by strength are unchanged.
+- **`SleepManager._form_chains_from_recent`:** uses the known signed episode reward (`_offline_reward(exp)` or finite non-zero `exp.reward` clamped to `[-1.0, 1.0]`) before falling back to `+0.1 * exp.intensity` for unlabelled sequences. Unchanged from the first revision.
 
 ### 3.3 Smooth `Q`-weight ramp in `Agent._blend_learned_action_values` (`src/agent.py`)
 
@@ -69,24 +79,27 @@ $$w_q = 0.8 \cdot \min\left(1.0,\ \frac{\max_a |Q(s, a)|}{q_{\text{scale}}}\righ
 
 | Area | Issue #23 scope | Issue #85 edits | Overlap |
 | --- | --- | --- | --- |
-| Factory genome wiring | `src/agent_factory.py` (`_apply_genome_to_agent`) | Not modified | None |
+| Factory genome wiring | `src/agent_factory.py` (`_apply_genome_to_agent`) | `_extract_cortex_patterns`, `_apply_cortex_patterns` only (the cortical sign) | None |
+| Epigenome | Listed among the inert subsystems | `src/epigenome.py`: `InheritedPattern` and its record carry the cortical sign | None at line level |
 | Waking channel outcome counter | `src/agent.py:3055` / `_record_known_outcome` (`:3039`) | `src/agent.py:918, 2806, 2881-2907, 3049, 4097-4114` | None |
 | Sleep consolidation | Not modified | `src/sleep.py:546-577, 1599-1616, 3477-3492` | None |
 | Basal ganglia habit gating | Not modified | `src/basal_ganglia.py:399-402` | None |
 
 ---
 
-## 5. Observable Effect (Pre-Fix `a28feb6` vs Post-Fix)
+## 5. Observable Effect (`a28feb6` → first revision `091c723` → final)
 
-| Benchmark / Condition | Pre-fix mean | Post-fix mean | Pre-fix median diff vs no-sleep | Post-fix median diff vs no-sleep | Pre-fix `NO_ACTION` freezes | Post-fix `NO_ACTION` freezes |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bench A (30 genomes, 1× = 1600) — `No sleep` | 0.862 | 0.971 | — | — | 4/30 | 1/30 |
-| Bench A (30 genomes, 1× = 1600) — `Sleep every 200` | 0.738 | 0.963 | -0.232 (-0.249 strong) | -0.010 (-0.012 strong) | 0/30 | 0/30 |
-| Bench A (30 genomes, 1× = 1600) — `Sleep 512 / 256` | 0.728 | 0.959 | -0.245 (-0.260 strong) | -0.010 (-0.012 strong) | 0/30 | 0/30 |
-| Bench A (30 genomes, 3× = 4800) — `No sleep` | 0.858 | 0.966 | — | — | 4/30 | 1/30 |
-| Bench A (30 genomes, 3× = 4800) — `Sleep every 200` (24 sleeps) | 0.745 | 0.973 | -0.228 | -0.002 | 0/30 | 0/30 |
-| Bench B (12 seeds, 1500, real clock) — `No sleep` | 0.894 (9/12 >= 0.94) | 0.971 (10/12 >= 0.94) | — | — | 1/12 | 0/12 |
-| Bench B (12 seeds, 1500, real clock) — `Sleep every 200` | 0.721 (0/12 >= 0.94) | 0.956 (8/12 >= 0.94) | -0.262 (strong) | -0.030 (strong) | 0/12 | 0/12 |
+Re-measured with the rebuilt harness on all three trees (QA report, section 1).
+
+| Benchmark / Condition | Mean | Paired median diff vs no sleep | Worse than no sleep | `NO_ACTION` freezes |
+| --- | ---: | ---: | ---: | ---: |
+| Bench A (30 genomes, 1× = 1600) — `No sleep` | 0.863 → 0.971 → 0.971 | — | — | 4/30 → 1/30 → 1/30 |
+| Bench A (30 genomes, 1× = 1600) — `Sleep every 200` | 0.738 → 0.963 → 0.989 | -0.234 → -0.010 → +0.000 | 26/30 → 20/30 → 10/30 | 0/30 → 0/30 → 0/30 |
+| Bench A (30 genomes, 1× = 1600) — `Sleep 512 / 256` | 0.728 → 0.958 → 0.987 | -0.245 → -0.010 → +0.000 | 26/30 → 21/30 → 9/30 | 0/30 → 0/30 → 0/30 |
+| Bench A (30 genomes, 3× = 4800) — `No sleep` | 0.877 → 0.966 → 0.966 | — | — | 4/30 → 1/30 → 1/30 |
+| Bench A (30 genomes, 3× = 4800) — `Sleep every 200` (24 sleeps) | 0.742 → 0.973 → 0.997 | -0.245 → -0.002 → +0.000 | 26/30 → 15/30 → 1/30 | 0/30 → 0/30 → 0/30 |
+| Bench B (12 seeds, 1500, real clock) — `No sleep` | 0.853 → 0.963 → 0.969 (`>= 0.94`: 7/12 → 10/12 → 10/12) | — | — | 2/12 → 0/12 → 0/12 |
+| Bench B (12 seeds, 1500, real clock) — `Sleep every 200` | 0.746 → 0.963 → 0.989 (`>= 0.94`: 0/12 → 9/12 → 12/12) | -0.215 → -0.014 → +0.000 | 10/12 → 9/12 → 4/12 | 0/12 → 0/12 → 0/12 |
 
 ---
 
@@ -94,4 +107,4 @@ $$w_q = 0.8 \cdot \min\left(1.0,\ \frac{\max_a |Q(s, a)|}{q_{\text{scale}}}\righ
 
 | File | Coverage |
 | --- | --- |
-| `tests/test_issue85_sleep_choice_and_freeze.py` | Periodic sleep preserves context-contingent evasion (`>= 0.90`) while still consolidating `ActionChannel.habit_strength`; punished episodes do not form excitatory `CorticalPattern`s and weaken stale positive patterns; negative top-down pressure suppresses context-free BG `habit_term` while weak positive pressure keeps habit dominance; high-`af_decay_stress` genome (`seed 26`) learns without `NO_ACTION` freeze and zero stable-tier waking writes |
+| `tests/test_issue85_sleep_choice_and_freeze.py` | Periodic sleep preserves context-contingent evasion (`>= 0.90`) while still consolidating `ActionChannel.habit_strength`; after sleep a punished episode is in cortex with negative valence, stays there after two later sleeps with its negative evidence intact, and its hippocampal episodes get the same stability as comparable rewarded ones and are not forgotten earlier; signed cortical pressure inhibits the action of a negative pattern, and later good evidence shifts the balance without erasing the negative mass; a pattern, epigenome record or genome row without masses reads as valence `+1`; a negative pattern keeps its sign through `extract_epigenome`, `to_dict` / `from_dict`, `blend` and `spawn`; negative top-down pressure suppresses context-free BG `habit_term` while weak positive pressure keeps habit dominance; high-`af_decay_stress` genome (`seed 26`) learns without `NO_ACTION` freeze and zero stable-tier waking writes |
