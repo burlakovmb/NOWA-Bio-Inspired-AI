@@ -66,7 +66,7 @@ State (runtime only, **not** saved): `_travel_action`, `_travel_target`, `_trave
 | Arrival + **one portion** taken (stock dropped vs pre-tick snapshot) | Clear after successful bite |
 | `_travel_bite_impossible` on the arrival tick | Clear same tick (no 15 s wait) |
 | `TRAVEL_GOAL_TIMEOUT_S` elapsed | Clear, core choice applies again |
-| `alarm_call` in context, or `sleep` chosen, or reflex **other than** eat/drink (`hide`, `flee`, …) | Clear before return |
+| `alarm_call` in context, or a `sleep` bout that actually starts, or reflex **other than** eat/drink (`hide`, `flee`, …) | Clear before return |
 | Death (`_apply_mortality`) | Clear |
 | Critical **thirst** during food walk | `_begin_travel("drink")` (timer reset) |
 | Critical **hunger** during drink walk (thirst not critical) | `_begin_travel("eat")` or clear if no bowl to walk to |

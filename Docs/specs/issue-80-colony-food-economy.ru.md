@@ -66,7 +66,7 @@ consume_food(0.003 * RESOURCE_CONSUMPTION_MULTIPLIER, primary=here, strict=True)
 | Прибытие + **одна порция** (запас упал относительно снимка до тика) | Сброс после укуса |
 | `_travel_bite_impossible` в тик прибытия | Сброс в **этот же** тик (без ожидания 15 с) |
 | Истёк `TRAVEL_GOAL_TIMEOUT_S` | Сброс, снова выбор ядра |
-| `alarm_call`, выбран `sleep`, рефлекс **не** eat/drink (`hide`, `flee`, …) | Сброс до return |
+| `alarm_call`, сон (`sleep`), который действительно начался, рефлекс **не** eat/drink (`hide`, `flee`, …) | Сброс до return |
 | Смерть (`_apply_mortality`) | Сброс |
 | Критическая **жажда** во время похода за едой | `_begin_travel("drink")` (таймер сброшен) |
 | Критический **голод** во время похода за водой (жажда не критична) | `_begin_travel("eat")` или сброс, если идти некуда |

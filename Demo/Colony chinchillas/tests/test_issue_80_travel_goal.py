@@ -223,7 +223,8 @@ def test_travel_times_out_after_15_simulated_seconds(
 
 
 def test_sleep_clears_the_walk_and_a_sleeper_does_not_bite() -> None:
-    agent = _walker(position="floor", hunger=0.9, thirst=0.1)
+    agent = _walker(position="floor", hunger=0.55, thirst=0.1)
+    agent.wakefulness.wakefulness = 0.8
     agent.sim_time = 3.0
     agent._resolve_executed_action("eat", [])
     assert agent._travel_action == "eat"
@@ -259,6 +260,30 @@ def test_sleep_clears_the_walk_and_a_sleeper_does_not_bite() -> None:
     assert sleeper.resources.water == pytest.approx(1.0)
     assert sleeper.resources.food_pellets == pytest.approx(1.0)
     assert sleeper.resources.hay == pytest.approx(1.0)
+
+
+def test_cancelled_sleep_choice_does_not_clear_the_walk() -> None:
+    hungry = _walker(position="floor", hunger=0.9, thirst=0.1)
+    hungry.wakefulness.wakefulness = 0.8
+    hungry.sim_time = 3.0
+    hungry._resolve_executed_action("eat", [])
+    assert hungry._travel_action == "eat"
+    executed, overridden, source = hungry._resolve_executed_action("sleep", [])
+    assert executed == "eat"
+    assert overridden is True
+    assert source == "homeostatic:travel_eat"
+    assert hungry._travel_action == "eat"
+
+    rested = _walker(position="floor", hunger=0.55, thirst=0.1)
+    rested.wakefulness.wakefulness = 0.2
+    rested.sim_time = 3.0
+    rested._resolve_executed_action("eat", [])
+    assert rested._travel_action == "eat"
+    executed, overridden, source = rested._resolve_executed_action("sleep", [])
+    assert executed == "eat"
+    assert overridden is True
+    assert source == "homeostatic:travel_eat"
+    assert rested._travel_action == "eat"
 
 
 def test_empty_favorite_bowl_retargets_without_resetting_the_timer() -> None:

@@ -1427,7 +1427,8 @@ class ChinchillaAgent(Agent):
             and self._travel_action is not None
             and reflex_action != self._travel_action
         )
-        if action == "sleep" or "alarm_call" in events or reflex_breaks_travel:
+        sleep_starts_bout = action == "sleep" and self._sleep_choice_becomes_bout()
+        if sleep_starts_bout or "alarm_call" in events or reflex_breaks_travel:
             self._clear_travel_goal()
             return action, overridden, source
 
@@ -1945,6 +1946,18 @@ class ChinchillaAgent(Agent):
         if self._body_step_carry < 1e-9:
             self._body_step_carry = 0.0
 
+    def _sleep_choice_becomes_bout(self) -> bool:
+        """True when a ``sleep`` choice enters or keeps a real sleep bout.
+
+        Mirrors ``_apply_sleep_recovery``: penalty-band thirst or hunger
+        cancels sleep on the same tick (unless Process S is critical), and a
+        ``sleep`` choice before Process S reaches onset becomes quiet rest.
+        """
+        if self._must_wake_to_drink_or_eat():
+            return False
+        wake = _clamp(float(self.wakefulness.wakefulness), 0.0, 1.0)
+        return bool(self._sleep_entered_by_need or wake >= SLEEP_WAKEFULNESS_THRESHOLD)
+
     def _apply_sleep_recovery(self, dt: float) -> None:
         # A chosen "sleep" before Process S reaches onset is quiet rest.
         # ``_interpret_action`` marks the animal asleep before this runs, so
@@ -2067,7 +2080,7 @@ class ChinchillaAgent(Agent):
         return selected.action, selected.reflex_id
 
     def _interpret_action(self, action: str) -> None:
-        if action == "sleep":
+        if action == "sleep" and self._sleep_choice_becomes_bout():
             self._clear_travel_goal()
         was_sleeping = self.is_sleeping
         self.current_action = action
