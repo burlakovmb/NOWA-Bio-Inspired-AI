@@ -544,8 +544,30 @@ class SleepManager:
         stats["normalization_applied"] = self._normalize_bg_weights()
 
         if filtered_candidates:
-            # 4. Cluster similar experiences
-            clusters = self._cluster_experiences(filtered_candidates)
+            # 4. Cluster positive/neutral experiences for excitatory cortex patterns.
+            # Punished episodes still replay into Q/channels, but must not create
+            # positive cortical endorsements; weaken any existing matching pattern.
+            cortical_candidates = []
+            punished_signatures = set()
+            for exp in filtered_candidates:
+                if self._episode_has_negative_outcome(exp):
+                    try:
+                        punished_signatures.add(tuple(exp.path.signature()))
+                    except Exception:
+                        pass
+                else:
+                    cortical_candidates.append(exp)
+            if punished_signatures and hasattr(self.cortex, "patterns"):
+                kept_patterns = []
+                for pat in list(getattr(self.cortex, "patterns", []) or []):
+                    sig = tuple(getattr(pat, "signature", ()) or ())
+                    if sig in punished_signatures:
+                        pat.strength = max(0.0, float(getattr(pat, "strength", 0.0)) - 0.25)
+                    if float(getattr(pat, "strength", 0.0)) > 1e-6:
+                        kept_patterns.append(pat)
+                self.cortex.patterns = kept_patterns
+
+            clusters = self._cluster_experiences(cortical_candidates)
             stats["clusters"] = len(clusters)
 
             # 5. Consolidate clusters to cortex
@@ -3391,6 +3413,18 @@ class SleepManager:
         baseline = float(getattr(getattr(self, "neuromodulators", None), "ach_baseline", 0.1))
         return max(0.0, min(1.0, mean_ach - max(0.0, min(1.0, baseline))))
 
+    def _episode_has_negative_outcome(self, exp) -> bool:
+        """True when an episode carries a known negative outcome/reward."""
+        if self._episode_reward_known(exp):
+            return float(self._offline_reward(exp)) < -1e-12
+        try:
+            raw_reward = getattr(exp, "reward", None)
+            if raw_reward is not None and math.isfinite(float(raw_reward)):
+                return float(raw_reward) < -1e-12
+        except (TypeError, ValueError):
+            pass
+        return False
+
     def _form_chains_from_recent(self, max_recent: int = 50, min_len: int = 2, max_len: int = 7) -> int:
         """Create/update TemporalChains from recent hippocampal experiences.
 
@@ -3440,8 +3474,21 @@ class SleepManager:
                                     net += val
                                 except Exception:
                                     pass
+                        elif self._episode_reward_known(exp):
+                            net += float(self._offline_reward(exp))
                         else:
-                            net += exp.intensity * 0.1
+                            raw_rew = getattr(exp, "reward", None)
+                            has_signed_rew = False
+                            if raw_rew is not None:
+                                try:
+                                    rew_v = float(raw_rew)
+                                    if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
+                                        net += max(-1.0, min(1.0, rew_v))
+                                        has_signed_rew = True
+                                except (TypeError, ValueError):
+                                    pass
+                            if not has_signed_rew:
+                                net += exp.intensity * 0.1
 
                 # normalize net by number of contributing exps
                 net = net / max(1.0, len(recent))

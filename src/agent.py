@@ -915,6 +915,9 @@ class Agent:
             context_events,
             list(pressure_vector or {}),
         )
+        self._pending_intent_pressure = (
+            dict(intent_pressure or {}) if self.intent_memory is not None else None
+        )
         action = self._select_action_via_basal_ganglia_pipeline(
             pressure_vector,
             cer_modulation_factors=effective_modulation,
@@ -2800,10 +2803,7 @@ class Agent:
             pressures = {str(a): 0.0 for a in action_keys}
 
         self._ensure_bg_channels(list(pressures.keys()))
-        habit_strengths = {
-            aid: float(getattr(self.bg_action_channels.get(aid), "habit_strength", 0.0))
-            for aid in pressures.keys()
-        }
+        habit_strengths = self._effective_habit_strengths(pressures)
         channel_modulators = {}
         for aid in pressures.keys():
             channel = self.bg_action_channels.get(aid)
@@ -2878,6 +2878,34 @@ class Agent:
         self._last_bg_selection = (selected_action, self.basal_ganglia.last_nets.get(selected_action, 0.0))
         return selected_action
     
+    def _effective_habit_strengths(self, pressures: Mapping[str, float]) -> dict:
+        """Gate context-free channel habits by context support when IntentMemory has learned traces."""
+        raw_habits = {
+            aid: float(getattr(self.bg_action_channels.get(aid), "habit_strength", 0.0))
+            for aid in pressures.keys()
+        }
+        intent_p = getattr(self, "_pending_intent_pressure", None)
+        memory = getattr(self, "intent_memory", None)
+        if intent_p is None or memory is None:
+            return raw_habits
+        traces = getattr(memory, "traces", None)
+        if not isinstance(traces, Mapping) or not traces:
+            return raw_habits
+        min_strength = float(getattr(memory, "min_strength_for_trace", 0.1) or 0.1)
+        has_learned_traces = any(
+            float(getattr(trace, "strength", 0.0) or 0.0) >= min_strength
+            for trace in traces.values()
+        )
+        if not has_learned_traces:
+            return raw_habits
+        max_intent = max((max(0.0, float(v or 0.0)) for v in intent_p.values()), default=0.0)
+        if max_intent <= 1e-12:
+            return raw_habits
+        return {
+            aid: raw_habits[aid] * min(1.0, max(0.0, float(intent_p.get(aid, 0.0) or 0.0)) / max_intent)
+            for aid in raw_habits
+        }
+
     def register_action_channel(self, action_id: str, go_weight: float = 0.5, nogo_weight: float = 0.5, habit_strength: float = 0.0):
         """Register an action channel. This is host seeding, not waking learning.
 
@@ -3018,6 +3046,7 @@ class Agent:
             cer_modulation = {}
 
         self._pending_visit_counts = None
+        self._pending_intent_pressure = None
         return self._select_action_via_basal_ganglia_pipeline(
             pressure_vector,
             cer_modulation_factors=cer_modulation,
@@ -4062,11 +4091,23 @@ class Agent:
                 q_values[action] = float(self.effective_action_value(snapshot, str(action)))
             except Exception:
                 q_values[action] = 0.0
-        if all(abs(value) <= 1e-8 for value in q_values.values()):
+        max_abs_q = max((abs(value) for value in q_values.values()), default=0.0)
+        if max_abs_q <= 1e-8:
             return pressures
+        q_scale = 0.20
+        plasticity = getattr(self, "plasticity", None)
+        if plasticity is not None:
+            try:
+                cfg_amp = abs(float(getattr(plasticity, "labile_amp_clamp_q", 0.20) or 0.20))
+                if math.isfinite(cfg_amp) and cfg_amp > 1e-6:
+                    q_scale = cfg_amp
+            except (TypeError, ValueError):
+                q_scale = 0.20
+        w_q = 0.8 * min(1.0, max_abs_q / q_scale)
+        w_p = 1.0 - w_q
         blended = {}
         for action, pressure in pressures.items():
-            mixed = (0.8 * q_values.get(action, 0.0)) + (0.2 * float(pressure))
+            mixed = (w_q * q_values.get(action, 0.0)) + (w_p * float(pressure))
             if not math.isfinite(mixed):
                 mixed = 0.0
             blended[action] = max(-1.0, min(1.0, mixed))
