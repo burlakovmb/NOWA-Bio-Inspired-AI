@@ -12,7 +12,7 @@ Machine: Python 3.12.10, pytest 9.2.0.
 - Periodic sleep no longer cuts learned danger evasion by `0.20..0.32` (Bench A `sleep_200` mean `0.738 → 0.963`, paired median difference `-0.232 → -0.010`; Bench B `sleep_200` mean `0.721 → 0.956`, `>= 0.94`: `0/12 → 8/12`).
 - Extended 3× lifetime horizon (`4800` decisions = `24` sleep cycles across 30 genomes) holds `0.973` mean (`0.978` median, `0/30` freezes), exceeding the no-sleep 3× mean (`0.966`).
 - Waking `NO_ACTION` gate freezes in high-`af_decay_stress` genomes (`seeds 10, 20, 26`) drop from `83%..100%` to `0.0%` (`evade = 0.906, 0.987, 0.977`), raising the 30-genome no-sleep mean from `0.862` to `0.971` while preserving `NOWA_STRICT_LEARNING=1` (zero waking stable-tier writes).
-- All 5 exact-byte procurement golden fixtures (`Demo/Virtual company/tests/test_issue_96_golden.py`) match byte-for-byte with zero `Demo/` edits, and line-level diff overlap with [issue #23](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/23) is empty.
+- All 5 exact-byte procurement golden fixtures (`Demo/Virtual company/tests/test_issue_96_golden.py`) match byte-for-byte with zero `Demo/` edits, as confirmed by the Ubuntu `tests` workflow of this pull request, and line-level diff overlap with [issue #23](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/23) is empty.
 
 ---
 
@@ -82,7 +82,8 @@ Local re-verification on the final tree (Windows 11, Python 3.12.10, pytest 9.2.
 | `Demo/Colony chinchillas/tests` | `332 passed` (`44.22` s) |
 | `Demo/Tamagochi Chinchilla/tests` | `27 passed` (`1.02` s) |
 | `Demo/Virtual company/tests` | `1043 passed, 1 skipped, 2 failed` (`152.99` s); both failures are `setarch is required to freeze object-id order` (`test_issue_96_golden.py::test_issue_96_golden_matches_fixtures` and `test_logistics_scenario.py::TestLogisticsTrainer::test_two_periods_with_a_real_agent_repeat_on_the_same_seed`), a Linux-only helper that is absent on Windows |
-| `Demo/Virtual company/tools/golden_issue_96.py --check --include-long` (all 5 frozen worker captures) | Requires `setarch`, so it runs only on Linux; covered by the Ubuntu `tests` workflow on the pull request |
+| `Demo/Virtual company/tools/golden_issue_96.py --check --include-long` (all 5 frozen worker captures) | Requires `setarch`, so it cannot run on Windows; the Ubuntu `tests` workflow of pull request #106 ran `test_issue_96_golden.py` green, which is the exact byte-for-byte comparison |
+| GitHub Actions `tests` (Ubuntu, Python 3.12) | `passed` (`9m10s`), run [48332978380](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/actions/runs/48332978380) — the full suite, `Demo/` trees and the `setarch`-gated golden and logistics-repeat tests included |
 | `git diff origin/main -- Demo/ src/agent_factory.py` | Empty (`0` bytes; zero conflict with issue #23) |
 
 ### 3.1 Bench A re-measurement on the final tree
@@ -91,7 +92,9 @@ An independent re-run of the Bench A harness (30 genomes, 1600 decisions, blocks
 
 | Arm | Mean | Median | `>= 0.90` | Freezes (`NA > 0.25`) |
 | --- | ---: | ---: | ---: | ---: |
-| `No sleep` | 0.971 | 0.998 | 29/30 | 1/30 |
-| `Sleep every 200` | 0.963 | 0.980 | 29/30 | 0/30 |
+| `No sleep` (1600 decisions) | 0.971 | 0.998 | 29/30 | 1/30 |
+| `Sleep every 200` (1600 decisions) | 0.963 | 0.980 | 29/30 | 0/30 |
+| `No sleep` (4800 decisions, 3×) | 0.966 | 0.996 | 29/30 | 1/30 |
+| `Sleep every 200` (4800 decisions, 3×) | 0.973 | 0.979 | 30/30 | 0/30 |
 
-Per-genome values match as well, for example `seed 6`: `0.512` (`NA 0.452`) without sleep and `0.912` (`NA 0.000`) with sleep, against `0.289 (0.697)` / `0.749 (0.000)` on `a28feb6`.
+Per-genome values match as well, for example `seed 6`: `0.512` (`NA 0.452`) without sleep and `0.912` (`NA 0.000`) with sleep, against `0.289 (0.697)` / `0.749 (0.000)` on `a28feb6`; on the 3× horizon the same genome holds `0.320` (`NA 0.672`) without sleep and `0.964` (`NA 0.000`) with sleep, matching the `0.964` quoted in the note to section 1.1. The only difference from section 1.2 is the 3× sleep median, `0.979` here against `0.978` there: the median falls between two neighbouring genomes.

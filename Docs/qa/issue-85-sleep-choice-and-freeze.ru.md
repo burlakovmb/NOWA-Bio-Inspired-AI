@@ -12,7 +12,7 @@ English: [issue-85-sleep-choice-and-freeze.en.md](issue-85-sleep-choice-and-free
 - Регулярный сон больше не срезает выученное уклонение в опасности на `0.20..0.32` (среднее `sleep_200` на Bench A `0.738 → 0.963`, медиана попарной разницы `-0.232 → -0.010`; среднее `sleep_200` на Bench B `0.721 → 0.956`, доля `>= 0.94`: `0/12 → 8/12`).
 - На расширенном 3× горизонте времени жизни (`4800` решений = `24` цикла сна по 30 геномам) среднее со сном держится на уровне `0.973` (медиана `0.978`, замираний `0/30`), превышая среднее без сна на 3× горизонте (`0.966`).
 - Замирания ворот `NO_ACTION` без сна у геномов с высоким `af_decay_stress` (`seeds 10, 20, 26`) снижены с `83%..100%` до `0.0%` (`evade = 0.906, 0.987, 0.977`), поднимая среднее без сна по всем 30 геномам с `0.862` до `0.971` при строгом соблюдении `NOWA_STRICT_LEARNING=1` (ноль записей в стабильный контур во время бодрствования).
-- Все 5 побайтовых golden-фикстур закупок (`Demo/Virtual company/tests/test_issue_96_golden.py`) совпадают байт-в-байт без правок `Demo/`, а пересечение diff со смежной задачей [issue #23](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/23) пусто.
+- Все 5 побайтовых golden-фикстур закупок (`Demo/Virtual company/tests/test_issue_96_golden.py`) совпадают байт-в-байт без правок `Demo/` — это подтвердил Ubuntu-процесс `tests` этого pull request, — а пересечение diff со смежной задачей [issue #23](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/23) пусто.
 
 ---
 
@@ -82,7 +82,8 @@ English: [issue-85-sleep-choice-and-freeze.en.md](issue-85-sleep-choice-and-free
 | `Demo/Colony chinchillas/tests` | `332 passed` (`44.22` с) |
 | `Demo/Tamagochi Chinchilla/tests` | `27 passed` (`1.02` с) |
 | `Demo/Virtual company/tests` | `1043 passed, 1 skipped, 2 failed` (`152.99` с); обе ошибки — `setarch is required to freeze object-id order` (`test_issue_96_golden.py::test_issue_96_golden_matches_fixtures` и `test_logistics_scenario.py::TestLogisticsTrainer::test_two_periods_with_a_real_agent_repeat_on_the_same_seed`), отсутствующий в Windows Linux-помощник |
-| `Demo/Virtual company/tools/golden_issue_96.py --check --include-long` (все 5 замороженных worker-фикстур) | Требует `setarch`, поэтому проверяется только на Linux; выполняется Ubuntu-процессом `tests` на pull request |
+| `Demo/Virtual company/tools/golden_issue_96.py --check --include-long` (все 5 замороженных worker-фикстур) | Требует `setarch` и на Windows не запускается; Ubuntu-процесс `tests` pull request #106 прогнал `test_issue_96_golden.py` успешно, а это и есть точное побайтовое сравнение |
+| GitHub Actions `tests` (Ubuntu, Python 3.12) | `passed` (`9m10s`), прогон [48332978380](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/actions/runs/48332978380) — полный набор, включая деревья `Demo/` и тесты golden и повторяемости логистики, для которых нужен `setarch` |
 | `git diff origin/main -- Demo/ src/agent_factory.py` | Пусто (`0` байт; ноль конфликтов с задачей #23) |
 
 ### 3.1 Повторный замер Bench A на итоговом дереве
@@ -91,7 +92,9 @@ English: [issue-85-sleep-choice-and-freeze.en.md](issue-85-sleep-choice-and-free
 
 | Режим | Среднее | Медиана | `>= 0.90` | Замирания (`NA > 0.25`) |
 | --- | ---: | ---: | ---: | ---: |
-| `No sleep` | 0.971 | 0.998 | 29/30 | 1/30 |
-| `Sleep every 200` | 0.963 | 0.980 | 29/30 | 0/30 |
+| `No sleep` (1600 решений) | 0.971 | 0.998 | 29/30 | 1/30 |
+| `Sleep every 200` (1600 решений) | 0.963 | 0.980 | 29/30 | 0/30 |
+| `No sleep` (4800 решений, 3×) | 0.966 | 0.996 | 29/30 | 1/30 |
+| `Sleep every 200` (4800 решений, 3×) | 0.973 | 0.979 | 30/30 | 0/30 |
 
-Совпадают и значения по геномам, например `seed 6`: `0.512` (`NA 0.452`) без сна и `0.912` (`NA 0.000`) со сном против `0.289 (0.697)` / `0.749 (0.000)` на `a28feb6`.
+Совпадают и значения по геномам, например `seed 6`: `0.512` (`NA 0.452`) без сна и `0.912` (`NA 0.000`) со сном против `0.289 (0.697)` / `0.749 (0.000)` на `a28feb6`; на 3× горизонте тот же геном держит `0.320` (`NA 0.672`) без сна и `0.964` (`NA 0.000`) со сном, что совпадает с `0.964` из примечания к разделу 1.1. Единственное отличие от раздела 1.2 — медиана на 3× горизонте со сном: здесь `0.979` против `0.978` там, медиана лежит между двумя соседними геномами.
