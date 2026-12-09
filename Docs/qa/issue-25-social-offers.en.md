@@ -24,7 +24,7 @@ Machine: Windows, Python 3.12.10, pytest 9.2.0 (`SDL_VIDEODRIVER=dummy`, `SDL_AU
 | Suite | Result | Notes |
 | --- | --- | --- |
 | `Demo/Colony chinchillas/tests` | `341 passed` | `332` on `a28feb6` + `9` new tests in `test_issue_25_social_offers.py` |
-| `tests/test_qa_pr36_colony_core.py` + `tests/test_k01_colony_ablation.py` | `25 passed` | Includes `test_social_layer_follows_the_flag` and `test_core_births_keep_generated_names_and_rest_does_not` |
+| `tests/test_qa_pr36_colony_core.py` + `tests/test_k01_colony_ablation.py` | `17 passed` | Includes `test_social_layer_follows_the_flag` and `test_core_births_keep_generated_names_and_rest_does_not` |
 
 New tests in `Demo/Colony chinchillas/tests/test_issue_25_social_offers.py`:
 

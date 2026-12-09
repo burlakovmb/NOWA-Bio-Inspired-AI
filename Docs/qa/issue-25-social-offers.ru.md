@@ -24,7 +24,7 @@ English: [issue-25-social-offers.en.md](issue-25-social-offers.en.md)
 | Набор | Результат | Примечание |
 | --- | --- | --- |
 | `Demo/Colony chinchillas/tests` | `341 passed` | `332` на `a28feb6` + `9` новых тестов в `test_issue_25_social_offers.py` |
-| `tests/test_qa_pr36_colony_core.py` + `tests/test_k01_colony_ablation.py` | `25 passed` | Включая `test_social_layer_follows_the_flag` и `test_core_births_keep_generated_names_and_rest_does_not` |
+| `tests/test_qa_pr36_colony_core.py` + `tests/test_k01_colony_ablation.py` | `17 passed` | Включая `test_social_layer_follows_the_flag` и `test_core_births_keep_generated_names_and_rest_does_not` |
 
 Новые тесты в `Demo/Colony chinchillas/tests/test_issue_25_social_offers.py`:
 
