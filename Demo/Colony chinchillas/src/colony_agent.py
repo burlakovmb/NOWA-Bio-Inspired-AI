@@ -2511,6 +2511,8 @@ class ChinchillaAgent(Agent):
             pass
 
     def _social_step(self) -> None:
+        if self._resolve_pending_offer():
+            return
         if self.physiology_as_policy and self.current_action not in {
             "socialize",
             "play",
@@ -2526,6 +2528,45 @@ class ChinchillaAgent(Agent):
         if offer_type and target is not None:
             self.send_social_offer(offer_type, target)
 
+    def _resolve_pending_offer(self) -> bool:
+        """Deliver a queued offer once its target finishes an exclusive action.
+
+        Returns True when an open ``pending_offer`` owned this social step
+        (still waiting for the target to free up, delivered now, or dropped
+        because a participant died or sender preconditions no longer hold).
+        """
+        pending = self.pending_offer
+        if pending is None:
+            return False
+        if self.current_action == "dead":
+            self.pending_offer = None
+            return True
+        target = self._find_agent_by_id(pending.target_id)
+        if target is None or target.current_action == "dead":
+            self.pending_offer = None
+            return True
+        if target._current_action_is_exclusive() or self._current_action_is_exclusive():
+            return True
+        if self.is_sleeping and pending.offer_type != "sleep_together":
+            return True
+        if not is_same_or_adjacent(self.position, target.position):
+            return True
+        self.pending_offer = None
+        if not self._can_initiate_offer(pending.offer_type, target):
+            return True
+        offer = SocialOffer(
+            offer_type=pending.offer_type,
+            from_id=self.agent_id,
+            from_public=self.get_public_state(),
+            intensity=self._social_drive_intensity(),
+        )
+        response = target.receive_social_offer(offer)
+        if response is None:
+            self.pending_offer = pending
+            return True
+        self._handle_social_outcome(target.agent_id, pending.offer_type, response)
+        return True
+
     def _reproductive_drive_score(self) -> float:
         drive = float(getattr(self.reproductive_system, "reproductive_drive", 0.0))
         energy_term = _clamp((self.energy - 0.3) / 0.7, 0.0, 1.0)
@@ -2540,7 +2581,10 @@ class ChinchillaAgent(Agent):
     def _choose_social_offer(self) -> tuple[str | None, "ChinchillaAgent" | None]:
         unknowns = [p for p in self.perceived_others if p.category == "unknown_nearby"]
         if unknowns and self._is_offer_available("sniff_greet"):
-            return "sniff_greet", self._find_agent_by_id(unknowns[0].agent_id)
+            for item in unknowns:
+                candidate = self._find_agent_by_id(item.agent_id)
+                if candidate is not None and self._can_initiate_offer("sniff_greet", candidate):
+                    return "sniff_greet", candidate
 
         contacts = [p for p in self.perceived_others if p.category == "contact" and p.known is not None]
         if contacts and self._is_offer_available("sniff_greet"):
@@ -2558,7 +2602,10 @@ class ChinchillaAgent(Agent):
                         item.known.affinity if item.known is not None else 1.0,
                     )
                 )
-                return "sniff_greet", self._find_agent_by_id(reacquaint_candidates[0].agent_id)
+                for item in reacquaint_candidates:
+                    candidate = self._find_agent_by_id(item.agent_id)
+                    if candidate is not None and self._can_initiate_offer("sniff_greet", candidate):
+                        return "sniff_greet", candidate
 
         nearby_known = [
             p for p in self.perceived_others if p.category in {"contact", "nearby"} and p.known is not None
@@ -2583,7 +2630,7 @@ class ChinchillaAgent(Agent):
                     candidate = self._find_agent_by_id(perceived.agent_id)
                     if candidate is None:
                         continue
-                    if candidate.sex != "F" or (not candidate.is_mature) or candidate.is_pregnant:
+                    if not self._can_initiate_offer("mount_display", candidate):
                         continue
                     heat = candidate.heat_cycle
                     if heat is None or heat.phase != "estrus":
@@ -2603,27 +2650,36 @@ class ChinchillaAgent(Agent):
             candidates = [p for p in contacts if p.known and p.known.affinity > 0.12]
             if candidates:
                 candidates.sort(key=lambda x: x.known.affinity if x.known else -1.0, reverse=True)
-                return "allogroom", self._find_agent_by_id(candidates[0].agent_id)
+                for item in candidates:
+                    candidate = self._find_agent_by_id(item.agent_id)
+                    if candidate is not None and self._can_initiate_offer("allogroom", candidate):
+                        return "allogroom", candidate
 
-        if self.boredom > 0.5 and self.arousal > 0.4:
+        if self.boredom > 0.5 and self.arousal > 0.4 and self._is_offer_available("play_invite"):
             candidates = [p for p in contacts if p.known and p.known.affinity > 0.08]
             if candidates:
-                return "play_invite", self._find_agent_by_id(candidates[0].agent_id)
+                for item in candidates:
+                    candidate = self._find_agent_by_id(item.agent_id)
+                    if candidate is not None and self._can_initiate_offer("play_invite", candidate):
+                        return "play_invite", candidate
 
         can_share_anything = any(
             known_id != contacts[0].agent_id and known.familiarity > 0.3
             for known_id, known in self.knowledge.items()
         )
-        if self.social_drive > 0.3 and can_share_anything:
-            return "share_knowledge", self._find_agent_by_id(contacts[0].agent_id)
+        if self.social_drive > 0.3 and can_share_anything and self._is_offer_available("share_knowledge"):
+            candidate = self._find_agent_by_id(contacts[0].agent_id)
+            if candidate is not None and self._can_initiate_offer("share_knowledge", candidate):
+                return "share_knowledge", candidate
 
         return None, None
 
     def send_social_offer(self, offer_type: str, target_agent: "ChinchillaAgent") -> SocialResponse | None:
+        self._activate_cooldown(offer_type)
         if not self._can_initiate_offer(offer_type, target_agent):
-            response = SocialResponse(False, self.agent_id, "blocked")
-            self._handle_social_outcome(target_agent.agent_id, offer_type, response)
-            return response
+            if offer_type == "mount_display":
+                self._current_mate_id = None
+            return SocialResponse(False, self.agent_id, "blocked")
 
         offer = SocialOffer(
             offer_type=offer_type,
@@ -2632,7 +2688,6 @@ class ChinchillaAgent(Agent):
             intensity=self._social_drive_intensity(),
         )
         response = target_agent.receive_social_offer(offer)
-        self._activate_cooldown(offer_type)
         if response is None:
             self.pending_offer = PendingOffer(offer_type, target_agent.agent_id, self.sim_time)
             return None
@@ -2644,8 +2699,6 @@ class ChinchillaAgent(Agent):
         if self.is_sleeping and offer.offer_type != "sleep_together":
             return SocialResponse(False, self.agent_id, "sleeping")
         if self._current_action_is_exclusive():
-            if offer.offer_type == "mount_display":
-                return SocialResponse(False, self.agent_id, "busy")
             return None
 
         known = self.knowledge.get(offer.from_id)
@@ -2758,6 +2811,8 @@ class ChinchillaAgent(Agent):
             self._last_social_was_positive = False
             if offer_type == "mount_display":
                 self._current_mate_id = None
+            if response.reason == "blocked":
+                return
             self._apply_social_effects("reject", target_id, initiator=True)
             self._record_interaction(target_id, offer_type, "self", "rejected", -0.05)
 
@@ -3168,6 +3223,7 @@ class ChinchillaAgent(Agent):
             self.current_action = "dead"
             self.is_sleeping = True
             self._clear_travel_goal()
+            self.pending_offer = None
 
     def _capture_conception_genome(self, male_id: str) -> None:
         """Keep the father's genome from the moment of conception."""
