@@ -125,8 +125,15 @@ class CortexMemory:
     # Total evidence a pattern keeps (None: unbounded). Above it both masses shrink by one factor at the end
     # of the night, so the valence is kept and new outcomes keep at least 1/evidence_cap of the weight.
     evidence_cap: Optional[float] = 20.0
+    # Disuse: a pattern not reactivated for more than idle_grace_nights loses idle_decay_per_night of its
+    # strength each night, half as fast when its outcomes agree (|valence| = 1); below prune_strength it is
+    # removed. Inert: idle_decay_per_night 0.0, prune_strength 0.0.
+    idle_grace_nights = 3
+    idle_decay_per_night = 0.15
+    prune_strength = 0.1
 
     def __init__(self):
+        self.removal_counts = {"pruned": 0, "evicted": 0}
         self.patterns = []
         self.consolidation_history = []
         # Nights are counted in sleeps, not in wall-clock time: close_night() advances the counter.
@@ -209,8 +216,42 @@ class CortexMemory:
                 reactivated += 1
         self._awake_reactivated = set()
         stats = {"cortex_reactivated": reactivated, "cortex_rescaled": self._rescale_evidence()}
+        stats["cortex_decayed"] = self._decay_idle(night)
+        stats["cortex_pruned"] = self._prune()
         self.night = night + 1
         return stats
+
+    def _idle_nights(self, pattern, night: int) -> int:
+        stamp = getattr(pattern, "last_reactivated_night", None)
+        return 0 if stamp is None else max(0, night - int(stamp))
+
+    def _decay_idle(self, night: int) -> int:
+        """Weaken patterns idle for more than the grace period. The masses, and so the valence, stay."""
+        rate = float(getattr(self, "idle_decay_per_night", 0.0) or 0.0)
+        if rate <= 0.0:
+            return 0
+        grace = int(getattr(self, "idle_grace_nights", 0) or 0)
+        decayed = 0
+        for p in self.patterns:
+            if self._idle_nights(p, night) > grace:
+                p.strength *= max(0.0, 1.0 - rate * (1.0 - 0.5 * abs(p.valence)))
+                decayed += 1
+        return decayed
+
+    def _prune(self) -> int:
+        floor = float(getattr(self, "prune_strength", 0.0) or 0.0)
+        if floor <= 0.0:
+            return 0
+        kept = [p for p in self.patterns if p.strength >= floor]
+        pruned = len(self.patterns) - len(kept)
+        if pruned:
+            self.patterns = kept
+            self._count_removals("pruned", pruned)
+        return pruned
+
+    def _count_removals(self, kind: str, count: int) -> None:
+        counts = self.__dict__.setdefault("removal_counts", {"pruned": 0, "evicted": 0})
+        counts[kind] = int(counts.get(kind, 0)) + int(count)
 
     def _rescale_evidence(self) -> int:
         """Shrink both masses of a pattern whose total exceeds evidence_cap by one factor; the valence is kept.

@@ -294,3 +294,51 @@ def test_a_reversal_changes_the_sign_within_a_few_nights_with_the_cap():
     assert _nights_to_flip(20.0) == 2
     assert _nights_to_flip(None) == 41
 
+
+def _idle_life(valence_masses, start=None):
+    """Nights an unused pattern survives after it was last stored."""
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(BAD, positive_evidence=valence_masses[0], negative_evidence=valence_masses[1])
+    if start is not None:
+        pattern.strength = start
+    for night in range(1, 200):
+        _close(cortex)
+        if pattern not in cortex.patterns:
+            return night
+    return None
+
+
+def test_an_unused_pattern_is_pruned_after_the_expected_number_of_idle_nights():
+    # Start 0.5; nights 0-3 are reactivation and grace; ambivalent loses 15 % a night, strongly signed 7.5 %.
+    assert _idle_life((1.0, 1.0)) == 14  # 0.5 * 0.85 ** 10 < 0.1 on the 10th idle night after the grace
+    assert _idle_life((0.0, 2.0)) == 25  # 0.5 * 0.925 ** 21 < 0.1
+    assert _idle_life((2.0, 0.0)) == 25
+
+
+def test_decay_keeps_the_valence_and_a_reactivated_pattern_does_not_decay():
+    cortex = CortexMemory()
+    used = cortex.store_pattern(GOOD, positive_evidence=3.0, negative_evidence=1.0)
+    idle = cortex.store_pattern(BAD, positive_evidence=1.0, negative_evidence=3.0)
+    for _ in range(12):
+        cortex.activate(["action:evade_1"])
+        _close(cortex)
+    assert used.strength == pytest.approx(cortex.initial_strength)
+    assert idle.strength < cortex.initial_strength
+    assert (used.valence, idle.valence) == (pytest.approx(0.5), pytest.approx(-0.5))
+    assert cortex.removal_counts["pruned"] == 0
+
+
+def test_a_significant_pattern_in_use_survives_a_long_run():
+    cortex = CortexMemory()
+    kept = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=5.0)
+    for night in range(300):
+        if night % 3 == 0:
+            cortex.activate(["threat:near", "action:forage"])
+        if night < 50:
+            cortex.store_pattern(("place:%d" % night, "action:idle_1"))
+        _close(cortex)
+    assert kept in cortex.patterns
+    assert kept.valence == pytest.approx(-1.0)
+    assert len(cortex.patterns) == 1
+    assert cortex.removal_counts["pruned"] == 50
+
