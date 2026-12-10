@@ -122,6 +122,9 @@ class CortexMemory:
     strength_cap: Optional[float] = 1.0  # the selector's clamp and the epigenome's PATTERN_STRENGTH_RANGE
     initial_strength = 0.5  # a new trace starts weaker than a consolidated one
     strength_step = 0.1
+    # Total evidence a pattern keeps (None: unbounded). Above it both masses shrink by one factor at the end
+    # of the night, so the valence is kept and new outcomes keep at least 1/evidence_cap of the weight.
+    evidence_cap: Optional[float] = 20.0
 
     def __init__(self):
         self.patterns = []
@@ -205,8 +208,31 @@ class CortexMemory:
                 p.last_reactivated_night = night
                 reactivated += 1
         self._awake_reactivated = set()
+        stats = {"cortex_reactivated": reactivated, "cortex_rescaled": self._rescale_evidence()}
         self.night = night + 1
-        return {"cortex_reactivated": reactivated}
+        return stats
+
+    def _rescale_evidence(self) -> int:
+        """Shrink both masses of a pattern whose total exceeds evidence_cap by one factor; the valence is kept.
+
+        A per-night leak of both masses is not used: near zero total the valence falls back to +1, and an old
+        bad memory would turn into an endorsement.
+        """
+        cap = getattr(self, "evidence_cap", None)
+        if cap is None or not float(cap) > 0.0:
+            return 0
+        cap = float(cap)
+        rescaled = 0
+        for p in self.patterns:
+            positive = _evidence_mass(p.positive_mass)
+            negative = _evidence_mass(p.negative_mass)
+            total = positive + negative
+            if total > cap:
+                factor = cap / total
+                p.positive_mass = positive * factor
+                p.negative_mass = negative * factor
+                rescaled += 1
+        return rescaled
 
     # Backward-compatibility wrapper
     def store(self, events: list):

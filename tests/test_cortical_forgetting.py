@@ -251,3 +251,46 @@ def test_inert_strength_settings_restore_the_cortex_before_issue_112():
     for _ in range(30):
         cortex.store_pattern(GOOD)
     assert pattern.strength == pytest.approx(4.0)
+
+
+def test_evidence_rescale_keeps_the_valence_and_bounds_the_total():
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(BAD, positive_evidence=30.0, negative_evidence=90.0)
+    valence = pattern.valence
+    _close(cortex)
+    assert pattern.positive_mass + pattern.negative_mass == pytest.approx(cortex.evidence_cap)
+    assert pattern.valence == pytest.approx(valence, abs=1e-12)
+    # Within a night nothing is lost: the bound applies only when the night closes.
+    cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=50.0)
+    assert pattern.positive_mass + pattern.negative_mass == pytest.approx(70.0)
+
+
+def test_a_bad_memory_never_turns_positive_through_the_rescale():
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=1000.0)
+    for _ in range(200):
+        _close(cortex)
+    assert pattern.negative_mass == pytest.approx(cortex.evidence_cap)
+    assert pattern.valence == pytest.approx(-1.0)
+
+
+def _nights_to_flip(evidence_cap):
+    cortex = CortexMemory()
+    cortex.evidence_cap = evidence_cap
+    pattern = None
+    for _ in range(40):  # a long run of bad outcomes, 10 a night
+        pattern = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=10.0)
+        _close(cortex)
+    for night in range(1, 200):  # then good outcomes, 10 a night
+        cortex.store_pattern(BAD, positive_evidence=10.0, negative_evidence=0.0)
+        _close(cortex)
+        assert pattern.negative_mass > 0.0  # the old evidence is never reset
+        if pattern.valence > 0.0:
+            return night
+    return None
+
+
+def test_a_reversal_changes_the_sign_within_a_few_nights_with_the_cap():
+    assert _nights_to_flip(20.0) == 2
+    assert _nights_to_flip(None) == 41
+
