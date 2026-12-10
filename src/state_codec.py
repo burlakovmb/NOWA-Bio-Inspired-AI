@@ -368,6 +368,9 @@ class _Decoder:
             restored = {key: self.decode(value) for key, value in state.items()}
             for key, value in restored.items():
                 setattr(obj, key, value)
+            if "positive_mass" not in restored and "negative_mass" not in restored:
+                # A pattern saved before patterns had a sign: every episode it was built from endorsed it.
+                obj.positive_mass = float(_legacy_episode_count(restored.get("source_experiences")))
             return obj
         obj = cls.__new__(cls)
         self._remember(shared_id, obj)
@@ -408,6 +411,14 @@ def _encode_leaf(obj: Any) -> Any:
     if isinstance(obj, date):
         return {_TAG: "date", "value": obj.isoformat()}
     return _MISSING
+
+
+def _legacy_episode_count(value: Any) -> int:
+    """Episodes behind a pattern saved without evidence masses, at least 1."""
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError, OverflowError):
+        return 1
 
 
 def _decode_enum(node: Dict[str, Any]) -> Enum:

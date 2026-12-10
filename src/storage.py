@@ -135,6 +135,7 @@ class AgentStorage:
             "hippocampus_experiences": hippocampus.experiences,
             "hippocampus_episode_seq": int(getattr(hippocampus, "_episode_seq", 0)),
             "cortex_patterns": cortex.patterns,
+            "cortex_night": int(getattr(cortex, "night", 0) or 0),
             "selector_actions": selector.actions,
             "selector_confidence_threshold": selector.confidence_threshold,
             "selector_action_metadata": dict(getattr(selector, "action_metadata", {}) or {}),
@@ -554,6 +555,12 @@ class AgentStorage:
         if hasattr(hippocampus, "_episode_seq"):
             hippocampus._episode_seq = max(saved_seq, highest, int(getattr(hippocampus, "_episode_seq", 0)))
         cortex.patterns = agent_state["cortex_patterns"]
+        # An older save has no night counter: the live one stays, and its unstamped patterns read as
+        # reactivated on the next night.
+        try:
+            cortex.night = max(0, int(agent_state.get("cortex_night", getattr(cortex, "night", 0)) or 0))
+        except (TypeError, ValueError):
+            pass
         # Селектор действий не имеет весов - это non-learnable компонент
         # Восстанавливаем только конфигурацию
         if "selector_actions" in agent_state:

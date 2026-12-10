@@ -225,7 +225,8 @@ def test_cortical_pattern_without_a_sign_reads_as_an_endorsement():
 
     old_record = {"patterns": [{"context_signature": "threat:none", "action": "forage", "strength": 0.8, "reinforcement_count": 3}]}
     restored = EpigenomeSnapshot.from_dict(old_record).patterns[0]
-    assert (restored.positive_mass, restored.negative_mass) == (1.0, 0.0)
+    # Issue #112: the positive mass of a record without masses is its episode count, at least 1.
+    assert (restored.positive_mass, restored.negative_mass) == (3.0, 0.0)
 
     factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
     cortex = SimpleNamespace(patterns=[])

@@ -1,0 +1,223 @@
+"""Issue #112: cortical memory forgets what is no longer used.
+
+Phase 1: the night of the last reactivation, its persistence, legacy evidence masses, and one count per episode
+per night.
+"""
+
+from __future__ import annotations
+
+import json
+import random
+from types import SimpleNamespace
+
+import pytest
+
+from agent_factory import AgentConfig, AgentFactory
+from epigenome import EpigenomeSnapshot
+from genome import GenomeVector
+from learning_guard import WakingLearningError, learning_allowed
+from sleep import CortexMemory, CorticalPattern, SleepManager
+from state_codec import decode_tree, encode_tree
+from storage import AgentStorage
+
+ACTIONS = ["evade_1", "evade_2", "forage", "idle_1", "idle_2", "idle_3", "idle_4"]
+BAD = ("threat:near", "action:forage")
+GOOD = ("threat:near", "action:evade_1")
+
+
+def _close(cortex):
+    with learning_allowed():
+        return cortex.close_night()
+
+
+def _agent(seed=3):
+    factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
+    return factory, factory.spawn(genome=GenomeVector.random(random.Random(seed)), rng=random.Random(seed))
+
+
+def _episode(episode_id, signature, reward):
+    return SimpleNamespace(
+        episode_id=episode_id,
+        path=SimpleNamespace(signature=lambda signature=signature: tuple(signature)),
+        stability=0.0,
+        td_outcome_committed=True,
+        td_committed_reward=reward,
+    )
+
+
+def test_store_stamps_the_current_night_and_close_night_advances_it():
+    cortex = CortexMemory()
+    first = cortex.store_pattern(GOOD)
+    assert (cortex.night, first.last_reactivated_night) == (0, 0)
+    _close(cortex)
+    _close(cortex)
+    assert cortex.night == 2
+    assert first.last_reactivated_night == 0
+    cortex.store_pattern(GOOD)
+    assert first.last_reactivated_night == 2
+
+
+def test_waking_reactivation_reaches_the_stamp_only_at_the_end_of_the_night():
+    cortex = CortexMemory()
+    used = cortex.store_pattern(GOOD)
+    idle = cortex.store_pattern(BAD)
+    _close(cortex)
+    _close(cortex)
+    # Awake: the matching pattern is only noted; its stable stamp is unchanged.
+    assert [p.signature for p in cortex.activate(["action:evade_1"])] == [GOOD]
+    assert used.last_reactivated_night == 0
+    stats = _close(cortex)
+    assert stats["cortex_reactivated"] == 1
+    assert (used.last_reactivated_night, idle.last_reactivated_night, cortex.night) == (2, 0, 3)
+    # The waking record is cleared with the night.
+    _close(cortex)
+    assert used.last_reactivated_night == 2
+
+
+def test_close_night_is_a_stable_write_forbidden_while_awake():
+    cortex = CortexMemory()
+    cortex.store_pattern(GOOD)
+    with pytest.raises(WakingLearningError):
+        cortex.close_night()
+    assert cortex.night == 0
+
+
+def test_a_pattern_without_a_stamp_reads_as_reactivated_on_the_next_night():
+    cortex = CortexMemory()
+    for _ in range(5):
+        _close(cortex)
+    legacy = CorticalPattern(BAD)
+    assert legacy.last_reactivated_night is None
+    cortex.patterns.append(legacy)
+    _close(cortex)
+    assert legacy.last_reactivated_night == 5
+
+
+def _strip_masses(node):
+    """Make a save look as it did before issue #85 and #112: no masses, no stamps, no night counter."""
+    if isinstance(node, dict):
+        node.pop("cortex_night", None)
+        if node.get("name") == "CorticalPattern" and isinstance(node.get("state"), dict):
+            node["state"].pop("positive_mass", None)
+            node["state"].pop("negative_mass", None)
+            node["state"].pop("last_reactivated_night", None)
+        for value in node.values():
+            _strip_masses(value)
+    elif isinstance(node, list):
+        for value in node:
+            _strip_masses(value)
+
+
+def test_legacy_pattern_masses_come_from_its_episode_count():
+    """A pattern saved before the sign was built from 5 episodes: 2 punished ones must not flip it."""
+    encoded = encode_tree([CorticalPattern(GOOD, source_experiences=5)])
+    _strip_masses(encoded)
+    restored = decode_tree(encoded)[0]
+    assert (restored.positive_mass, restored.negative_mass) == (5.0, 0.0)
+    assert restored.last_reactivated_night is None
+    restored.add_evidence(0.0, 2.0)
+    assert restored.valence == pytest.approx(3.0 / 7.0)
+
+    record = {"patterns": [{"context_signature": "threat:near", "action": "evade_1", "strength": 0.8,
+                            "reinforcement_count": 5}]}
+    assert EpigenomeSnapshot.from_dict(record).patterns[0].positive_mass == 5.0
+    cortex = SimpleNamespace(patterns=[])
+    AgentFactory(AgentConfig(actions=list(ACTIONS)))._apply_cortex_patterns(cortex, record["patterns"])
+    assert (cortex.patterns[0].positive_mass, cortex.patterns[0].negative_mass) == (5.0, 0.0)
+
+
+def test_masses_stamp_and_night_survive_save_and_load(tmp_path):
+    _factory, agent = _agent()
+    bad = CorticalPattern(BAD, source_experiences=5, positive_mass=1.0, negative_mass=4.0)
+    bad.last_reactivated_night = 7
+    agent.cortex.patterns = [bad]
+    agent.cortex.night = 9
+    storage = AgentStorage(save_dir=str(tmp_path))
+    path = storage.save_agent(agent.hippocampus, agent.cortex, agent.selector, filename="a.nowa", agent=agent)
+
+    _factory, other = _agent(4)
+    storage.load_agent(other.hippocampus, other.cortex, other.selector, path, agent=other)
+    loaded = other.cortex.patterns[0]
+    assert (loaded.positive_mass, loaded.negative_mass) == (1.0, 4.0)
+    assert loaded.valence == pytest.approx(-0.6)
+    assert (loaded.last_reactivated_night, other.cortex.night) == (7, 9)
+
+
+def test_a_save_without_masses_loads_as_an_endorsement(tmp_path):
+    _factory, agent = _agent()
+    agent.cortex.patterns = [CorticalPattern(GOOD, source_experiences=3)]
+    storage = AgentStorage(save_dir=str(tmp_path))
+    path = storage.save_agent(agent.hippocampus, agent.cortex, agent.selector, filename="old.nowa", agent=agent)
+    document = json.loads(open(path, encoding="utf-8").read())
+    _strip_masses(document)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(document, fh)
+
+    _factory, other = _agent(4)
+    other.cortex.night = 4
+    storage.load_agent(other.hippocampus, other.cortex, other.selector, path, agent=other)
+    loaded = other.cortex.patterns[0]
+    assert loaded.valence == pytest.approx(1.0)
+    assert loaded.positive_mass == 3.0
+    _close(other.cortex)
+    assert loaded.last_reactivated_night == 4
+
+
+def test_stamp_survives_genome_transfer_and_an_inherited_trace_starts_fresh():
+    factory, agent = _agent()
+    own = CorticalPattern(GOOD, source_experiences=3, positive_mass=2.0)
+    own.last_reactivated_night = 6
+    agent.cortex.patterns = [own]
+    agent.cortex.night = 8
+    rows = factory._extract_cortex_patterns(agent.cortex)
+    assert rows[0]["last_reactivated_night"] == 6
+    factory._apply_cortex_patterns(agent.cortex, rows)
+    assert agent.cortex.patterns[0].last_reactivated_night == 6
+
+    snapshot = factory.extract_epigenome(agent)
+    child = factory.spawn(genome=GenomeVector.random(random.Random(5)), epigenome=snapshot, epigenome_noise=0.0,
+                          rng=random.Random(5))
+    inherited = child.cortex.patterns
+    assert inherited and all(p.last_reactivated_night is None for p in inherited)
+
+
+def test_an_episode_is_counted_once_in_a_night_of_three_cycles():
+    cortex = CortexMemory()
+    manager = SleepManager(SimpleNamespace(experiences=[]), cortex)
+    cluster = [_episode("e1", GOOD, 0.5), _episode("e2", GOOD, -0.5)]
+    manager._night_episodes = set()
+    manager._night_reinforced = set()
+    for _ in range(3):
+        manager._consolidate_cluster(cluster)
+    pattern = cortex.patterns[0]
+    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (1.0, 1.0, 1.0)
+    # A new episode the same night adds its evidence, but no second strength step.
+    manager._consolidate_cluster(cluster + [_episode("e3", GOOD, 0.5)])
+    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (2.0, 1.0, 1.0)
+    with learning_allowed():
+        manager._close_night()
+    assert cortex.night == 1
+    # Outside deep_sleep (no night open) every call counts, as before.
+    manager._consolidate_cluster(cluster)
+    assert (pattern.positive_mass, pattern.negative_mass) == pytest.approx((3.0, 2.0))
+    assert pattern.strength == pytest.approx(1.1)
+    assert pattern.last_reactivated_night == 1
+
+
+def test_a_real_night_counts_each_episode_once():
+    """deep_sleep with 3 cycles: the evidence added equals the episodes consolidated, not 3 times that."""
+    _factory, agent = _agent(11)
+    rng = random.Random(11)
+    for _ in range(120):
+        threat = rng.random() < 0.4
+        ctx = ["threat:near" if threat else "threat:none", "light:day"]
+        action = agent.step(context_events=ctx, dt=1.5, decision_only=True)
+        executed = action if action in ACTIONS else "forage"
+        reward = (0.5 if executed.startswith("evade") else -0.5) if threat else 0.0
+        agent.commit_executed_transition(executed, reward=reward, context_events=ctx, decided_action=action)
+    before = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns)
+    agent.sleep(cycles=3)
+    added = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns) - before
+    episodes = {str(getattr(e, "episode_id", "")) for e in agent.hippocampus.experiences}
+    assert 0 < added <= len(episodes)
+    assert agent.cortex.night == 1
