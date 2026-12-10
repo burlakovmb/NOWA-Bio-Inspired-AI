@@ -190,17 +190,18 @@ def test_an_episode_is_counted_once_in_a_night_of_three_cycles():
     for _ in range(3):
         manager._consolidate_cluster(cluster)
     pattern = cortex.patterns[0]
-    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (1.0, 1.0, 1.0)
+    start = cortex.initial_strength
+    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (1.0, 1.0, start)
     # A new episode the same night adds its evidence, but no second strength step.
     manager._consolidate_cluster(cluster + [_episode("e3", GOOD, 0.5)])
-    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (2.0, 1.0, 1.0)
+    assert (pattern.positive_mass, pattern.negative_mass, pattern.strength) == (2.0, 1.0, start)
     with learning_allowed():
         manager._close_night()
     assert cortex.night == 1
     # Outside deep_sleep (no night open) every call counts, as before.
     manager._consolidate_cluster(cluster)
     assert (pattern.positive_mass, pattern.negative_mass) == pytest.approx((3.0, 2.0))
-    assert pattern.strength == pytest.approx(1.1)
+    assert pattern.strength == pytest.approx(start + cortex.strength_step)
     assert pattern.last_reactivated_night == 1
 
 
@@ -221,3 +222,32 @@ def test_a_real_night_counts_each_episode_once():
     episodes = {str(getattr(e, "episode_id", "")) for e in agent.hippocampus.experiences}
     assert 0 < added <= len(episodes)
     assert agent.cortex.night == 1
+
+
+def test_strength_is_capped_and_a_new_pattern_starts_below_the_cap():
+    cortex = CortexMemory()
+    first = cortex.store_pattern(GOOD)
+    assert first.strength == pytest.approx(0.5) and first.strength < cortex.strength_cap
+    for _ in range(30):
+        cortex.store_pattern(GOOD)
+    assert first.strength == pytest.approx(1.0)
+
+
+def test_the_dopamine_boost_respects_the_cap():
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(GOOD)
+    manager = SleepManager(SimpleNamespace(experiences=[]), cortex)
+    manager.neuromodulators = SimpleNamespace(dopamine=1.0)
+    for _ in range(100):
+        manager._apply_neuromodulators_during_sleep()
+    assert pattern.strength == pytest.approx(1.0)
+
+
+def test_inert_strength_settings_restore_the_cortex_before_issue_112():
+    cortex = CortexMemory()
+    cortex.strength_cap = None
+    cortex.initial_strength = 1.0
+    pattern = cortex.store_pattern(GOOD)
+    for _ in range(30):
+        cortex.store_pattern(GOOD)
+    assert pattern.strength == pytest.approx(4.0)

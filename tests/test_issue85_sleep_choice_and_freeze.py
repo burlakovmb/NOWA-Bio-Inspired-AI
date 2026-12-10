@@ -163,7 +163,8 @@ def test_punished_episodes_are_stored_in_cortex_with_negative_valence():
         assert bad, "Punished forage episodes must consolidate into cortex, not be dropped"
         assert all(p.valence > 0.0 for p in good)
         assert all(p.valence < 0.0 for p in bad)
-        assert all(float(p.strength) >= 1.0 for p in bad)
+        # Not weakened by the punishment: at least the strength of a fresh trace (issue #112 starts it below 1.0).
+        assert all(float(p.strength) >= agent.cortex.initial_strength for p in bad)
         # Offline replay still trains Go/NoGo from the punished episodes.
         assert agent.bg_action_channels["forage"].nogo_weight > 0.5
 

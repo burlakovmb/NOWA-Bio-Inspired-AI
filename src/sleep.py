@@ -116,7 +116,13 @@ class CortexMemory:
     Stores abstract patterns consolidated from hippocampal experiences.
     NOT updated during waking activity.
     """
-    
+
+    # Forgetting parameters (issue #112). Engineering choices, not biological constants; each has an inert
+    # value that reproduces the cortex before #112: strength_cap None, initial_strength 1.0.
+    strength_cap: Optional[float] = 1.0  # the selector's clamp and the epigenome's PATTERN_STRENGTH_RANGE
+    initial_strength = 0.5  # a new trace starts weaker than a consolidated one
+    strength_step = 0.1
+
     def __init__(self):
         self.patterns = []
         self.consolidation_history = []
@@ -158,7 +164,7 @@ class CortexMemory:
         for p in self.patterns:
             if p.signature == signature:
                 if reinforce_strength:
-                    p.strength += 0.1
+                    p.strength = self.cap_strength(p.strength + self.strength_step)
                 p.source_experiences += source_experiences
                 p.add_evidence(positive_evidence, negative_evidence)
                 p.last_reactivated_night = night
@@ -171,9 +177,15 @@ class CortexMemory:
             positive_mass=positive_evidence,
             negative_mass=negative_evidence,
         )
+        pattern.strength = self.cap_strength(self.initial_strength)
         pattern.last_reactivated_night = night
         self.patterns.append(pattern)
         return pattern
+
+    def cap_strength(self, strength: float) -> float:
+        """Strength bounded by strength_cap (no bound when the cap is None)."""
+        cap = getattr(self, "strength_cap", None)
+        return strength if cap is None else min(float(cap), strength)
 
     def close_night(self) -> Dict[str, int]:
         """End of a night (issue #112): stamp what the waking context reactivated, then advance the night.
@@ -837,9 +849,12 @@ class SleepManager:
             da = getattr(nm, 'dopamine', 0.0)
             if da > 0.05 and hasattr(self.cortex, 'patterns'):
                 factor = 1.0 + (da * 0.05)
+                cap = getattr(self.cortex, 'cap_strength', None)
                 for p in getattr(self.cortex, 'patterns', []):
                     try:
                         p.strength = p.strength * factor
+                        if cap is not None:
+                            p.strength = cap(p.strength)
                     except Exception:
                         pass
         except Exception:
