@@ -131,6 +131,10 @@ class CortexMemory:
     idle_grace_nights = 3
     idle_decay_per_night = 0.15
     prune_strength = 0.1
+    # Above `capacity` (set by the host: AgentFactory 256, the colony 128; unset means no bound) the lowest
+    # strength * (0.5 + 0.5 * |valence|) * eviction_recency ** idle_nights go first. A safety net for finite
+    # resources: decay and pruning should normally keep the cortex below it.
+    eviction_recency = 0.8
 
     def __init__(self):
         self.removal_counts = {"pruned": 0, "evicted": 0}
@@ -218,8 +222,30 @@ class CortexMemory:
         stats = {"cortex_reactivated": reactivated, "cortex_rescaled": self._rescale_evidence()}
         stats["cortex_decayed"] = self._decay_idle(night)
         stats["cortex_pruned"] = self._prune()
+        stats["cortex_evicted"] = self._evict_over_capacity(night)
         self.night = night + 1
         return stats
+
+    def _evict_over_capacity(self, night: int) -> int:
+        """Keep at most `capacity` patterns. Patterns reactivated this night go last; the signature breaks ties."""
+        try:
+            capacity = int(getattr(self, "capacity", 0) or 0)
+        except (TypeError, ValueError):
+            capacity = 0
+        excess = len(self.patterns) - capacity
+        if capacity <= 0 or excess <= 0:
+            return 0
+        recency = min(1.0, max(0.0, float(getattr(self, "eviction_recency", 0.8))))
+
+        def retention(p):
+            idle = self._idle_nights(p, night)
+            score = float(p.strength) * (0.5 + 0.5 * abs(p.valence)) * recency ** idle
+            return (idle == 0, score, repr(p.signature))
+
+        dropped = {id(p) for p in sorted(self.patterns, key=retention)[:excess]}
+        self.patterns = [p for p in self.patterns if id(p) not in dropped]
+        self._count_removals("evicted", excess)
+        return excess
 
     def _idle_nights(self, pattern, night: int) -> int:
         stamp = getattr(pattern, "last_reactivated_night", None)

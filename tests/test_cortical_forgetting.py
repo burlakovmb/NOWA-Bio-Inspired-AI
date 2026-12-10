@@ -342,3 +342,54 @@ def test_a_significant_pattern_in_use_survives_a_long_run():
     assert len(cortex.patterns) == 1
     assert cortex.removal_counts["pruned"] == 50
 
+
+def _filled(capacity, count):
+    cortex = CortexMemory()
+    cortex.capacity = capacity
+    for k in range(count):
+        cortex.store_pattern(("place:%02d" % k, "action:idle_1"))
+    return cortex
+
+
+def test_capacity_holds_and_the_eviction_order_is_the_specified_one():
+    cortex = _filled(4, 4)
+    _close(cortex)
+    assert cortex.removal_counts["evicted"] == 0
+    strong_bad = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=4.0)
+    strong_bad.strength = 1.0
+    ambivalent = cortex.store_pattern(GOOD, positive_evidence=1.0, negative_evidence=1.0)
+    ambivalent.strength = 1.0
+    _close(cortex)
+    assert len(cortex.patterns) == 4 and cortex.removal_counts["evicted"] == 2
+    # Tonight's patterns stay while idle ones exist; among the idle, equal scores go by signature.
+    assert strong_bad in cortex.patterns and ambivalent in cortex.patterns
+    assert sorted(p.signature[0] for p in cortex.patterns if p.signature[0].startswith("place:")) == [
+        "place:02", "place:03"]
+
+
+def test_among_idle_patterns_the_ambivalent_one_goes_first():
+    cortex = CortexMemory()
+    bad = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=4.0)
+    ambivalent = cortex.store_pattern(GOOD, positive_evidence=2.0, negative_evidence=2.0)
+    _close(cortex)
+    cortex.capacity = 1
+    for p in (bad, ambivalent):
+        p.strength = 1.0
+    _close(cortex)
+    # Same strength and idle nights: the score weights |valence| (1.0 against 0.0).
+    assert cortex.patterns == [bad]
+
+
+def test_eviction_repeats_and_is_skipped_without_a_capacity():
+    first = [p.signature for p in (lambda c: (_close(c), c)[1])(_filled(5, 9)).patterns]
+    second = [p.signature for p in (lambda c: (_close(c), c)[1])(_filled(5, 9)).patterns]
+    assert first == second and len(first) == 5
+    unbounded = _filled(0, 9)
+    _close(unbounded)
+    assert len(unbounded.patterns) == 9 and unbounded.removal_counts["evicted"] == 0
+
+
+def test_the_factory_capacity_reaches_the_cortex():
+    _factory, agent = _agent()
+    assert agent.cortex.capacity == 256
+
