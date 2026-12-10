@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Issue #112 colony bench: cortical memory and population of the colony over a long run, one seed per call.
+
+    python tools/bench_issue_112_colony.py --seed 1 [--animals 12] [--minutes 180] [--sample-every 10] [--root PATH]
+
+The run is ``tools/bench_issue_28_colony.py`` with ``--sim-clock`` (a scare every 60 s, the same seeding), plus:
+
+- **Founders with a genome** drawn from the run seed (``GenomeVector.random``). Without a genome an animal never
+  recovers energy (issue #109), so deaths would come from the bench, not from the model. ``--no-genome`` restores
+  the #28 founders.
+- **One seed, one run.** Newborns are created without a seed and ``SleepManager`` uses an unseeded generator
+  (issue #14), so the #28 bench is not repeatable after the first birth. Here every ``random.Random()`` created
+  without a seed takes the next value of a counter, ``uuid.uuid4`` is drawn from a seeded generator, and the process
+  runs with ``PYTHONHASHSEED=0``. Nothing in ``src/`` or ``Demo/`` changes. ``--no-determinism`` turns this off.
+- **Samples** every ``--sample-every`` simulated minutes: population, deaths and births so far, mean stress now,
+  and per animal the cortical patterns (mean and maximum), the negative ones, the share never activated while
+  awake, the evidence masses, the maximum strength and the hippocampal episodes. A tree that counts cortical
+  removals (``CortexMemory.removal_counts``) has them summed over the living animals.
+
+**Collapse** is a sample with 3 animals or fewer. One JSON line per call: the #28 row, ``samples``, ``collapse``,
+``min_population`` and the causes of death from the death journal.
+"""
+
+from __future__ import annotations
+
+import argparse
+import itertools
+import json
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import uuid
+from collections import Counter
+from pathlib import Path
+
+
+def _parse(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="tree to measure")
+    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--animals", type=int, default=12)
+    parser.add_argument("--minutes", type=float, default=180.0)
+    parser.add_argument("--sample-every", type=float, default=10.0, help="simulated minutes")
+    parser.add_argument("--no-genome", action="store_true")
+    parser.add_argument("--no-determinism", action="store_true")
+    return parser.parse_args(argv)
+
+
+def _make_deterministic(seed: int) -> None:
+    counter = itertools.count(seed * 1_000_003 + 1)
+    original_init = random.Random.__init__
+
+    def seeded_init(self, x=None):
+        original_init(self, next(counter) if x is None else x)
+
+    random.Random.__init__ = seeded_init
+    id_rng = random.Random(seed * 7919 + 13)
+    uuid.uuid4 = lambda: uuid.UUID(int=id_rng.getrandbits(128), version=4)
+
+
+def cortex_row(animals: list) -> dict:
+    n = max(1, len(animals))
+    sizes, negative, never, pos, neg, strength, hip = [], 0, 0, 0.0, 0.0, 0.0, 0
+    removals = Counter()
+    for animal in animals:
+        cortex = getattr(animal, "cortex", None)
+        patterns = list(getattr(cortex, "patterns", []) or [])
+        sizes.append(len(patterns))
+        negative += sum(1 for p in patterns if float(getattr(p, "valence", 1.0)) < 0.0)
+        never += sum(1 for p in patterns if int(getattr(p, "activation_count", 0)) == 0)
+        pos += sum(float(getattr(p, "positive_mass", 0.0)) for p in patterns)
+        neg += sum(float(getattr(p, "negative_mass", 0.0)) for p in patterns)
+        strength = max([strength] + [float(p.strength) for p in patterns])
+        hip += len(getattr(getattr(animal, "hippocampus", None), "experiences", []) or [])
+        removals.update(dict(getattr(cortex, "removal_counts", {}) or {}))
+    total = sum(sizes)
+    return {
+        "patterns_mean": round(total / n, 2),
+        "patterns_max": max(sizes, default=0),
+        "negative_mean": round(negative / n, 2),
+        "never_activated_share": round(never / total, 4) if total else None,
+        "pos_mean": round(pos / n, 2),
+        "neg_mean": round(neg / n, 2),
+        "max_strength": round(strength, 4),
+        "hippocampus_mean": round(hip / n, 1),
+        "removals": dict(removals),
+    }
+
+
+def main(argv=None) -> int:
+    args = _parse(argv)
+    if not args.no_determinism and os.environ.get("PYTHONHASHSEED") != "0":
+        env = dict(os.environ, PYTHONHASHSEED="0")
+        return subprocess.call([sys.executable, *sys.argv], env=env)
+    if not args.no_determinism:
+        _make_deterministic(args.seed)
+
+    root = Path(args.root).resolve()
+    sys.path.insert(0, str(root / "tools"))
+    import bench_issue_28_colony as bench  # noqa: E402
+    from genome import GenomeVector  # noqa: E402
+
+    samples = []
+    step = args.sample_every * 60.0
+    runners = []
+
+    class SampledRunner(bench.SimulationRunner):
+        def __init__(self, *a, **kw):
+            super().__init__(*a, **kw)
+            self._next_sample = step
+            runners.append(self)
+
+        def tick(self, dt):
+            result = super().tick(dt)
+            if self.sim_time + 1e-9 >= self._next_sample:
+                self._next_sample += step
+                row = {"minute": round(self.sim_time / 60.0, 2), "population": len(self.agents),
+                       "deaths": self.total_deaths, "births": self.total_births,
+                       "stress_mean": round(sum(float(a.stress) for a in self.agents) / max(1, len(self.agents)), 4)}
+                row.update(cortex_row(self.agents))
+                samples.append(row)
+            return result
+
+    founder_class = bench.ChinchillaAgent
+
+    def founder(*a, **kw):
+        if not args.no_genome and "genome" not in kw:
+            kw["genome"] = GenomeVector.random(random.Random(int(kw.get("rng_seed", 0)) + 500_000))
+        return founder_class(*a, **kw)
+
+    bench.SimulationRunner = SampledRunner
+    bench.ChinchillaAgent = founder
+    with tempfile.TemporaryDirectory() as folder:
+        row = bench.run(args.seed, args.animals, args.minutes, folder, sim_clock=True)
+        journal = Path(folder) / f"deaths-{args.seed}.jsonl"
+        causes = Counter()
+        if journal.exists():
+            for line in journal.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    causes[json.loads(line).get("cause_of_death", "unknown")] += 1
+    populations = [s["population"] for s in samples] or [args.animals]
+    row.update({
+        "animals": args.animals, "minutes": args.minutes, "genome": not args.no_genome,
+        "deterministic": not args.no_determinism, "min_population": min(populations),
+        "collapse": min(populations) <= 3, "death_causes": dict(causes), "samples": samples,
+        "end": cortex_row(runners[-1].agents) if runners else None,
+    })
+    print(json.dumps(row), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
