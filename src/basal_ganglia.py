@@ -396,7 +396,9 @@ class BasalGangliaGate:
                 uncertainty_bonus_raw = cer_exploration * max(0.0, 0.25 - abs(pressure)) * self.cer_bonus_gain
                 uncertainty_bonus = min(self.cer_bonus_cap_abs, uncertainty_bonus_raw)
 
-            habit_term = self.habit_gain_beta * cer_habit_scale * habit
+            # Negative top-down pressure means this context inhibits the action;
+            # a context-free channel habit must not flip a contraindicated action positive.
+            habit_term = 0.0 if pressure < 0.0 else (self.habit_gain_beta * cer_habit_scale * habit)
             go_signal_raw = (
                 pressure * (1.0 + self.go_gain_alpha * da)
                 + habit_term

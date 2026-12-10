@@ -181,9 +181,14 @@ class ActionSelector:
             if action_name in pressure:
                 pressure[action_name] += _clamp(signed_mean, -1.0, 1.0)
 
-        # 2. Cortical pressure (stable patterns), clipped per pattern.
+        # 2. Cortical pressure (stable patterns), clipped per pattern and signed
+        #    by the pattern's valence: a stored bad outcome inhibits its action.
         for pattern in cortical_patterns:
-            pattern_weight = _clamp(getattr(pattern, "strength", 0.0), 0.0, 1.0) * 0.3
+            pattern_weight = (
+                _clamp(getattr(pattern, "strength", 0.0), 0.0, 1.0)
+                * 0.3
+                * _clamp(getattr(pattern, "valence", 1.0), -1.0, 1.0)
+            )
             for event in pattern.signature:
                 if event.startswith("action:"):
                     action = event.split(":", 1)[1]

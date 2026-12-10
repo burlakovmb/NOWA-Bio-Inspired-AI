@@ -23,16 +23,40 @@ from value_layer import (
 )
 
 
+def _evidence_mass(value) -> float:
+    try:
+        mass = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    if not math.isfinite(mass):
+        return 0.0
+    return max(0.0, mass)
+
+
 class CorticalPattern:
     """Consolidated pattern in cortex - abstract experience representation"""
-    
-    def __init__(self, signature: tuple, source_experiences: int = 1):
+
+    # Saves made before patterns carried a sign restore without these fields.
+    # Every such pattern acted as an endorsement, so it reads as valence +1.
+    positive_mass = 1.0
+    negative_mass = 0.0
+
+    def __init__(
+        self,
+        signature: tuple,
+        source_experiences: int = 1,
+        positive_mass: Optional[float] = None,
+        negative_mass: float = 0.0,
+    ):
         """
         Initialize pattern
         
         Args:
             signature: Tuple of event names
             source_experiences: How many experiences were consolidated into this
+            positive_mass: Evidence from non-negative outcomes; defaults to
+                source_experiences, an endorsement as before patterns had a sign
+            negative_mass: Evidence from punished outcomes
         """
         self.signature = signature
         self.strength = 1.0
@@ -40,7 +64,27 @@ class CorticalPattern:
         self.last_activated = time.time()
         self.source_experiences = source_experiences
         self.activation_count = 0
-    
+        if positive_mass is None:
+            positive_mass = source_experiences
+        self.positive_mass = 0.0
+        self.negative_mass = 0.0
+        self.add_evidence(positive_mass, negative_mass)
+
+    def add_evidence(self, positive: float = 0.0, negative: float = 0.0) -> None:
+        """Accumulate outcome evidence. Masses only grow, so neither sign erases the other."""
+        self.positive_mass = _evidence_mass(self.positive_mass) + _evidence_mass(positive)
+        self.negative_mass = _evidence_mass(self.negative_mass) + _evidence_mass(negative)
+
+    @property
+    def valence(self) -> float:
+        """(positive - negative) / (positive + negative), in [-1, 1]."""
+        positive = _evidence_mass(self.positive_mass)
+        negative = _evidence_mass(self.negative_mass)
+        total = positive + negative
+        if total <= 1e-12:
+            return 1.0
+        return max(-1.0, min(1.0, (positive - negative) / total))
+
     def activate(self):
         """Mark this pattern as activated"""
         self.activation_count += 1
@@ -68,7 +112,13 @@ class CortexMemory:
         self.patterns = []
         self.consolidation_history = []
     
-    def store_pattern(self, signature: tuple, source_experiences: int = 1) -> CorticalPattern:
+    def store_pattern(
+        self,
+        signature: tuple,
+        source_experiences: int = 1,
+        positive_evidence: Optional[float] = None,
+        negative_evidence: float = 0.0,
+    ) -> CorticalPattern:
         """
         Store consolidated pattern.
         
@@ -77,19 +127,30 @@ class CortexMemory:
         Args:
             signature: Tuple of event names
             source_experiences: Number of experiences consolidated
+            positive_evidence: Non-negative outcomes among them; defaults to
+                source_experiences
+            negative_evidence: Punished outcomes among them
         
         Returns:
             CorticalPattern object
         """
+        if positive_evidence is None:
+            positive_evidence = source_experiences
         # Check if pattern exists
         for p in self.patterns:
             if p.signature == signature:
                 p.strength += 0.1
                 p.source_experiences += source_experiences
+                p.add_evidence(positive_evidence, negative_evidence)
                 return p
         
         # New pattern
-        pattern = CorticalPattern(signature, source_experiences)
+        pattern = CorticalPattern(
+            signature,
+            source_experiences,
+            positive_mass=positive_evidence,
+            negative_mass=negative_evidence,
+        )
         self.patterns.append(pattern)
         return pattern
 
@@ -544,7 +605,8 @@ class SleepManager:
         stats["normalization_applied"] = self._normalize_bg_weights()
 
         if filtered_candidates:
-            # 4. Cluster similar experiences
+            # 4. Cluster similar experiences. Punished episodes are clustered too:
+            # a bad outcome is stored as negative evidence on the pattern.
             clusters = self._cluster_experiences(filtered_candidates)
             stats["clusters"] = len(clusters)
 
@@ -2777,8 +2839,15 @@ class SleepManager:
             
             signature = tuple(sorted(common))
         
-        # Store pattern in cortex
-        pattern = self.cortex.store_pattern(signature, source_experiences=len(cluster))
+        # Store pattern in cortex. A neutral outcome counts as positive evidence,
+        # the endorsement every pattern carried before patterns had a sign.
+        punished = sum(1 for exp in cluster if self._episode_has_negative_outcome(exp))
+        pattern = self.cortex.store_pattern(
+            signature,
+            source_experiences=len(cluster),
+            positive_evidence=len(cluster) - punished,
+            negative_evidence=punished,
+        )
         
         # Update stability of experiences (mark as consolidated)
         for exp in cluster:
@@ -3391,6 +3460,18 @@ class SleepManager:
         baseline = float(getattr(getattr(self, "neuromodulators", None), "ach_baseline", 0.1))
         return max(0.0, min(1.0, mean_ach - max(0.0, min(1.0, baseline))))
 
+    def _episode_has_negative_outcome(self, exp) -> bool:
+        """True when an episode carries a known negative outcome/reward."""
+        if self._episode_reward_known(exp):
+            return float(self._offline_reward(exp)) < -1e-12
+        try:
+            raw_reward = getattr(exp, "reward", None)
+            if raw_reward is not None and math.isfinite(float(raw_reward)):
+                return float(raw_reward) < -1e-12
+        except (TypeError, ValueError):
+            pass
+        return False
+
     def _form_chains_from_recent(self, max_recent: int = 50, min_len: int = 2, max_len: int = 7) -> int:
         """Create/update TemporalChains from recent hippocampal experiences.
 
@@ -3440,8 +3521,21 @@ class SleepManager:
                                     net += val
                                 except Exception:
                                     pass
+                        elif self._episode_reward_known(exp):
+                            net += float(self._offline_reward(exp))
                         else:
-                            net += exp.intensity * 0.1
+                            raw_rew = getattr(exp, "reward", None)
+                            has_signed_rew = False
+                            if raw_rew is not None:
+                                try:
+                                    rew_v = float(raw_rew)
+                                    if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
+                                        net += max(-1.0, min(1.0, rew_v))
+                                        has_signed_rew = True
+                                except (TypeError, ValueError):
+                                    pass
+                            if not has_signed_rew:
+                                net += exp.intensity * 0.1
 
                 # normalize net by number of contributing exps
                 net = net / max(1.0, len(recent))

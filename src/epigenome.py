@@ -95,6 +95,14 @@ class InheritedPattern:
     action: str
     strength: float
     reinforcement_count: int
+    # Outcome evidence of the cortical pattern. The defaults read a record
+    # from before patterns had a sign as an endorsement (valence +1).
+    positive_mass: float = 1.0
+    negative_mass: float = 0.0
+
+
+def _evidence_mass(value, default: float) -> float:
+    return max(0.0, _safe_float(value, default))
 
 
 @dataclass(frozen=True)
@@ -191,6 +199,8 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=_clamp(strength_raw, *PATTERN_STRENGTH_RANGE),
                     reinforcement_count=reinforcement,
+                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )
 
@@ -337,6 +347,8 @@ class EpigenomeSnapshot:
                     "action": pattern.action,
                     "strength": noisy_strength,
                     "reinforcement_count": int(pattern.reinforcement_count),
+                    "positive_mass": _evidence_mass(pattern.positive_mass, 1.0),
+                    "negative_mass": _evidence_mass(pattern.negative_mass, 0.0),
                 }
 
                 existing_idx = existing_indices.get(pattern.context_signature)
@@ -419,6 +431,8 @@ class EpigenomeSnapshot:
                 action=str(item.action),
                 strength=_clamp(_safe_float(item.strength, 0.0), *PATTERN_STRENGTH_RANGE),
                 reinforcement_count=max(0, _safe_int(item.reinforcement_count, 0)),
+                positive_mass=_evidence_mass(item.positive_mass, 1.0),
+                negative_mass=_evidence_mass(item.negative_mass, 0.0),
             )
 
         def _normalized_action(item: InheritedAction) -> InheritedAction:
@@ -553,6 +567,8 @@ class EpigenomeSnapshot:
                     "action": item.action,
                     "strength": item.strength,
                     "reinforcement_count": int(item.reinforcement_count),
+                    "positive_mass": item.positive_mass,
+                    "negative_mass": item.negative_mass,
                 }
                 for item in ordered_patterns
             ],
@@ -619,6 +635,8 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=strength,
                     reinforcement_count=reinforcement_count,
+                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )
 
@@ -772,6 +790,12 @@ class EpigenomeSnapshot:
                 issues.append(
                     f"Pattern '{pattern.context_signature}' has negative reinforcement_count"
                 )
+            for mass_name in ("positive_mass", "negative_mass"):
+                mass = getattr(pattern, mass_name)
+                if not math.isfinite(mass) or mass < 0.0:
+                    issues.append(
+                        f"Pattern '{pattern.context_signature}' has invalid {mass_name}: {mass}"
+                    )
 
         seen_action_keys = set()
         for action in self.actions:
