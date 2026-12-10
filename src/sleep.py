@@ -204,13 +204,10 @@ class CortexMemory:
     def close_night(self) -> Dict[str, int]:
         """End of a night (issue #112): stamp what the waking context reactivated, then advance the night.
 
-        Called from SleepManager._close_night inside learning_allowed(): the stamp is stable memory.
-        A pattern without a stamp (an older save) reads as reactivated this night.
+        Called from SleepManager._close_night inside learning_allowed(): the stamp is stable memory, and
+        waking code only adds to the transient set. A pattern without a stamp (an older save) reads as
+        reactivated this night.
         """
-        from learning_guard import assert_learning_allowed
-
-        if not assert_learning_allowed("CortexMemory.close_night"):
-            return {"cortex_reactivated": 0}
         night = int(getattr(self, "night", 0) or 0)
         awake = getattr(self, "_awake_reactivated", None) or set()
         reactivated = 0

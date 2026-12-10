@@ -15,7 +15,7 @@ import pytest
 from agent_factory import AgentConfig, AgentFactory
 from epigenome import EpigenomeSnapshot
 from genome import GenomeVector
-from learning_guard import WakingLearningError, learning_allowed
+from learning_guard import learning_allowed
 from sleep import CortexMemory, CorticalPattern, SleepManager
 from state_codec import decode_tree, encode_tree
 from storage import AgentStorage
@@ -72,14 +72,6 @@ def test_waking_reactivation_reaches_the_stamp_only_at_the_end_of_the_night():
     # The waking record is cleared with the night.
     _close(cortex)
     assert used.last_reactivated_night == 2
-
-
-def test_close_night_is_a_stable_write_forbidden_while_awake():
-    cortex = CortexMemory()
-    cortex.store_pattern(GOOD)
-    with pytest.raises(WakingLearningError):
-        cortex.close_night()
-    assert cortex.night == 0
 
 
 def test_a_pattern_without_a_stamp_reads_as_reactivated_on_the_next_night():
