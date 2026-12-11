@@ -25,6 +25,9 @@ sleep. Worlds:
   evasive action -0.5.
 
 A NO_ACTION decision is executed as the last executed action (the host default), as in the #85 benches.
+
+``--cortex KEY=VALUE`` (repeatable) runs a variant of the #112 forgetting for the Phase 6 sweep; see
+``apply_cortex_settings``. A ``nights`` sample carries ``removals``: the ``close_night`` statistics summed so far.
 """
 
 from __future__ import annotations
@@ -35,6 +38,7 @@ import os
 import random
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,6 +53,7 @@ ARMS = {
     "sleep3x": (4800, 200, 128, 96),
 }
 TAIL_BLOCKS = 3
+CORTEX_TOTALS: Counter = Counter()
 SLEEP_SECONDS = 300.0
 STEP_SECONDS = 1.5
 
@@ -219,6 +224,7 @@ def run_nights(seed: int, world: str, nights: int, places: int, drift_every: int
     stream = context_stream(seed, nights * per_night, world, places, drift_every)
     clock = [1_000_000.0]
     samples = []
+    CORTEX_TOTALS.clear()
     with patch("time.time", side_effect=lambda: clock[0]):
         agent = spawn(seed, 128, 96)
         driver = Driver(agent, clock)
@@ -244,10 +250,75 @@ def run_nights(seed: int, world: str, nights: int, places: int, drift_every: int
                        "no_action": round(no_action / per_night, 4), "wake_ms": round(wake_ms, 3),
                        "sleep_s": round(sleep_s, 3)}
                 row.update(cortex_sample(agent))
+                row["removals"] = dict(CORTEX_TOTALS)
                 if world == "reversal":
                     row["threat_forage_valence"] = threat_forage_valence(agent)
                 samples.append(row)
     return {"seed": seed, "world": world, "nights": nights, "samples": samples}
+
+
+def apply_cortex_settings(settings: list) -> None:
+    """Set a Phase 6 variant on the ``CortexMemory`` class before any agent exists; nothing in ``src/`` changes.
+
+    ``KEY=VALUE`` sets a class attribute (``none`` for None), for example ``idle_decay_per_night=0``. Three keys
+    change the rule itself, in the bench only:
+
+    - ``capacity=off``: no eviction (a host capacity of 0 would read as 1);
+    - ``never_activated_decay=R``: an idle pattern never activated while awake loses R per night instead of
+      ``idle_decay_per_night``;
+    - ``salience=evidence``: the decay factor uses ``min(1, (pos + neg) / evidence_cap)`` instead of ``|valence|``.
+
+    The statistics of every ``close_night`` are summed into ``CORTEX_TOTALS``, so a colony counts the animals that
+    died as well.
+    """
+    import sleep  # noqa: E402
+
+    cls = sleep.CortexMemory
+    rule = {}
+    for item in settings:
+        key, _, raw = item.partition("=")
+        if key in ("capacity", "never_activated_decay", "salience"):
+            rule[key] = raw
+        elif hasattr(cls, key):
+            setattr(cls, key, None if raw.lower() == "none" else float(raw))
+        else:
+            raise SystemExit(f"unknown CortexMemory setting: {key}")
+    if not hasattr(cls, "close_night"):
+        return
+    original_close = cls.close_night
+
+    def close_night(self):
+        stats = original_close(self)
+        CORTEX_TOTALS.update(stats)
+        return stats
+
+    cls.close_night = close_night
+    if rule.get("capacity") == "off":
+        cls._evict_over_capacity = lambda self, night: 0
+    if "never_activated_decay" in rule or rule.get("salience") == "evidence":
+        never_rate = float(rule["never_activated_decay"]) if "never_activated_decay" in rule else None
+        by_evidence = rule.get("salience") == "evidence"
+
+        def decay_idle(self, night):
+            rate = float(getattr(self, "idle_decay_per_night", 0.0) or 0.0)
+            grace = int(getattr(self, "idle_grace_nights", 0) or 0)
+            cap = getattr(self, "evidence_cap", None)
+            decayed = 0
+            for p in self.patterns:
+                if self._idle_nights(p, night) <= grace:
+                    continue
+                r = never_rate if never_rate is not None and int(getattr(p, "activation_count", 0)) == 0 else rate
+                if r <= 0.0:
+                    continue
+                if by_evidence and cap:
+                    salience = min(1.0, (float(p.positive_mass) + float(p.negative_mass)) / float(cap))
+                else:
+                    salience = abs(p.valence)
+                p.strength *= max(0.0, 1.0 - r * (1.0 - 0.5 * salience))
+                decayed += 1
+            return decayed
+
+        cls._decay_idle = decay_idle
 
 
 class _null:
@@ -261,6 +332,7 @@ class _null:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--root", default=str(Path(__file__).resolve().parents[1]), help="tree to measure")
+    parser.add_argument("--cortex", action="append", default=[], metavar="KEY=VALUE", help="Phase 6 variant")
     sub = parser.add_subparsers(dest="command", required=True)
     cont = sub.add_parser("contingency")
     cont.add_argument("--bench", choices=["A", "B"], default="A")
@@ -276,6 +348,7 @@ def main(argv=None) -> int:
     nights.add_argument("--sample-every", type=int, default=8)
     args = parser.parse_args(argv)
     _import_core(Path(args.root).resolve())
+    apply_cortex_settings(args.cortex)
     for seed in _parse_seeds(args.seeds):
         if args.command == "contingency":
             row = run_contingency(seed, args.bench, args.arm)

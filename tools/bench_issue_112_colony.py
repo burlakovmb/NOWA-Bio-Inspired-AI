@@ -12,10 +12,14 @@ The run is ``tools/bench_issue_28_colony.py`` with ``--sim-clock`` (a scare ever
   (issue #14), so the #28 bench is not repeatable after the first birth. Here every ``random.Random()`` created
   without a seed takes the next value of a counter, ``uuid.uuid4`` is drawn from a seeded generator, and the process
   runs with ``PYTHONHASHSEED=0``. Nothing in ``src/`` or ``Demo/`` changes. ``--no-determinism`` turns this off.
+  This patch is temporary: remove it once issue #14 seeds the newborns and ``SleepManager`` in the model.
 - **Samples** every ``--sample-every`` simulated minutes: population, deaths and births so far, mean stress now,
   and per animal the cortical patterns (mean and maximum), the negative ones, the share never activated while
   awake, the evidence masses, the maximum strength and the hippocampal episodes. A tree that counts cortical
   removals (``CortexMemory.removal_counts``) has them summed over the living animals.
+- **Variants** for the Phase 6 sweep: ``--cortex KEY=VALUE`` as in ``tools/bench_issue_112.py`` and
+  ``--colony-capacity N`` (the colony's cortex capacity, 128 by default). ``cortex_totals`` sums the
+  ``close_night`` statistics of every animal, the dead included.
 
 **Collapse** is a sample with 3 animals or fewer. One JSON line per call: the #28 row, ``samples``, ``collapse``,
 ``min_population`` and the causes of death from the death journal.
@@ -35,6 +39,8 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+from bench_issue_112 import CORTEX_TOTALS, apply_cortex_settings
+
 
 def _parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -45,6 +51,8 @@ def _parse(argv=None):
     parser.add_argument("--sample-every", type=float, default=10.0, help="simulated minutes")
     parser.add_argument("--no-genome", action="store_true")
     parser.add_argument("--no-determinism", action="store_true")
+    parser.add_argument("--cortex", action="append", default=[], metavar="KEY=VALUE", help="Phase 6 variant")
+    parser.add_argument("--colony-capacity", type=int, default=None)
     return parser.parse_args(argv)
 
 
@@ -124,6 +132,15 @@ def main(argv=None) -> int:
             return result
 
     founder_class = bench.ChinchillaAgent
+    apply_cortex_settings(args.cortex)
+    if args.colony_capacity is not None:  # newborns are built by the colony itself, so patch the class
+        original_init = founder_class.__init__
+
+        def init_with_capacity(self, *a, **kw):
+            kw["cortex_capacity"] = args.colony_capacity
+            original_init(self, *a, **kw)
+
+        founder_class.__init__ = init_with_capacity
 
     def founder(*a, **kw):
         if not args.no_genome and "genome" not in kw:
@@ -146,6 +163,7 @@ def main(argv=None) -> int:
         "deterministic": not args.no_determinism, "min_population": min(populations),
         "collapse": min(populations) <= 3, "death_causes": dict(causes), "samples": samples,
         "end": cortex_row(runners[-1].agents) if runners else None,
+        "cortex_settings": args.cortex, "colony_capacity": args.colony_capacity, "cortex_totals": dict(CORTEX_TOTALS),
     })
     print(json.dumps(row), flush=True)
     return 0
