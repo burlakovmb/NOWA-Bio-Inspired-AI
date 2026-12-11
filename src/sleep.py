@@ -204,13 +204,12 @@ class CortexMemory:
         cap = getattr(self, "strength_cap", None)
         return strength if cap is None else min(float(cap), strength)
 
-    def close_night(self, advance: bool = True) -> Dict[str, int]:
+    def close_night(self) -> Dict[str, int]:
         """End of a night (issue #112): stamp what the waking context reactivated, then advance the night.
 
         Called from SleepManager._close_night inside learning_allowed(): the stamp is stable memory, and
         waking code only adds to the transient set. A pattern without a stamp (an older save) reads as
-        reactivated this night. advance=False continues the current night (a later slice of one sleep bout):
-        the rescale, pruning and capacity still apply, but nothing decays and the counter stays.
+        reactivated this night.
         """
         night = int(getattr(self, "night", 0) or 0)
         awake = getattr(self, "_awake_reactivated", None) or set()
@@ -223,11 +222,10 @@ class CortexMemory:
                 reactivated += 1
         self._awake_reactivated = set()
         stats = {"cortex_reactivated": reactivated, "cortex_rescaled": self._rescale_evidence()}
-        stats["cortex_decayed"] = self._decay_idle(night) if advance else 0
+        stats["cortex_decayed"] = self._decay_idle(night)
         stats["cortex_pruned"] = self._prune()
         stats["cortex_evicted"] = self._evict_over_capacity(night)
-        if advance:
-            self.night = night + 1
+        self.night = night + 1
         return stats
 
     def _evict_over_capacity(self, night: int) -> int:
@@ -3305,20 +3303,6 @@ class SleepManager:
             host._replay_slow_affect()
         self._transfer_labile_visits()
 
-    def _woke_since_last_night(self) -> bool:
-        """Whether the host took a waking step since the previous night closed.
-
-        The colony calls deep_sleep every 900 s of one sleep bout, about seven times, and does not step while
-        asleep. Counting each call as a cortical night would let a pattern in daily use decay within one bout.
-        Without a host step counter every deep_sleep is a night.
-        """
-        steps = getattr(getattr(self, "_host_agent", None), "lived_steps", None)
-        if isinstance(steps, bool) or not isinstance(steps, int):
-            return True
-        previous = self.__dict__.get("_night_closed_at_step")
-        self._night_closed_at_step = steps
-        return previous is None or steps != previous
-
     def _close_night(self) -> Dict[str, int]:
         """End of a night: forget weak temporal chains and fade stable visit counts (issue #86), close the
         cortical night (issue #112).
@@ -3330,7 +3314,7 @@ class SleepManager:
         self._night_reinforced = None
         cortex = getattr(self, "cortex", None)
         if cortex is not None and hasattr(cortex, "close_night"):
-            stats.update(cortex.close_night(advance=self._woke_since_last_night()))
+            stats.update(cortex.close_night())
         memory = getattr(self, "chain_memory", None)
         night = int(getattr(memory, "sleep_index", 0))
         if memory is not None and hasattr(memory, "close_night"):

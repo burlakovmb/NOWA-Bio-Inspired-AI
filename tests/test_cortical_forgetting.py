@@ -401,24 +401,6 @@ def test_a_significant_pattern_in_use_survives_a_long_run():
     assert cortex.removal_counts["pruned"] == 50
 
 
-def test_the_slices_of_one_sleep_bout_close_one_cortical_night():
-    """The colony calls deep_sleep every 900 s of a bout and does not step while asleep: one bout, one night."""
-    _factory, agent = _agent(5)
-    with learning_allowed():
-        used = agent.cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=5.0)
-        idle = agent.cortex.store_pattern(GOOD)
-    for _bout in range(12):
-        agent.step(context_events=["threat:none", "light:day"], dt=1.0, decision_only=True)
-        agent.cortex.activate(list(BAD))
-        for _slice in range(7):
-            agent.sleep(cycles=1, sleep_duration_seconds=0.0)
-    assert agent.cortex.night == 12
-    assert used in agent.cortex.patterns and used.strength >= 0.8
-    assert used.last_reactivated_night == 11
-    # The unused pattern decays once per bout: idle for 12 nights, 3 of them in grace.
-    assert idle.last_reactivated_night == 0 and idle in agent.cortex.patterns
-
-
 def test_a_strength_above_the_cap_from_an_old_save_is_capped_at_the_end_of_the_night():
     cortex = CortexMemory()
     old = cortex.store_pattern(GOOD)
