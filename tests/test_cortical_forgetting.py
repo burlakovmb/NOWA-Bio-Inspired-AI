@@ -150,6 +150,33 @@ def test_waking_reactivations_survive_a_save_before_the_night(tmp_path):
     assert (stats["cortex_reactivated"], stats["cortex_decayed"]) == (1, 0)
     assert other.cortex.patterns[0].last_reactivated_night == 4
 
+    # Loading replaces the live waking record: what the loading agent saw belongs to another memory.
+    _factory, third = _agent(5)
+    third.cortex.patterns = [CorticalPattern(BAD)]
+    third.cortex.activate(["action:forage"])
+    path = storage.save_agent(other.hippocampus, other.cortex, other.selector, filename="night.nowa", agent=other)
+    storage.load_agent(third.hippocampus, third.cortex, third.selector, path, agent=third)
+    assert third.cortex._awake_reactivated == set()
+
+    # A damaged record loads what it can instead of failing halfway through the load.
+    document = json.loads(open(path, encoding="utf-8").read())
+    _set_key(document, "cortex_awake_reactivated", [["a", ["b"]], ["action:forage"]])
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(document, fh)
+    storage.load_agent(third.hippocampus, third.cortex, third.selector, path, agent=third)
+    assert third.cortex._awake_reactivated == {("action:forage",)}
+
+
+def _set_key(node, key, value):
+    if isinstance(node, dict):
+        if key in node:
+            node[key] = value
+        for child in node.values():
+            _set_key(child, key, value)
+    elif isinstance(node, list):
+        for child in node:
+            _set_key(child, key, value)
+
 
 def test_masses_stamp_and_night_survive_save_and_load(tmp_path):
     _factory, agent = _agent()
@@ -242,13 +269,17 @@ def test_a_real_night_counts_each_episode_once():
         reward = (0.5 if executed.startswith("evade") else -0.5) if threat else 0.0
         agent.commit_executed_transition(executed, reward=reward, context_events=ctx, decided_action=action)
     before = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns)
+    consolidate = agent.sleep_manager._consolidate_cluster
+    stored = []
+    agent.sleep_manager._consolidate_cluster = lambda cluster: stored.append(consolidate(cluster)) or stored[-1]
     stats = agent.sleep(cycles=3)
     added = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns) - before
     episodes = {str(getattr(e, "episode_id", "")) for e in agent.hippocampus.experiences}
     assert 0 < added <= len(episodes)
     assert agent.cortex.night == 1
     # A cluster whose episodes were all counted earlier this night stores nothing and is not counted.
-    assert stats["total_patterns"] <= len(agent.cortex.patterns)
+    assert None in stored
+    assert stats["total_patterns"] == sum(1 for p in stored if p is not None) > 0
 
 
 def test_strength_is_capped_and_a_new_pattern_starts_below_the_cap():

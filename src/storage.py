@@ -137,7 +137,8 @@ class AgentStorage:
             "cortex_patterns": cortex.patterns,
             "cortex_night": int(getattr(cortex, "night", 0) or 0),
             # Waking reactivations not yet stamped by a night (transient, like the labile layer).
-            "cortex_awake_reactivated": sorted(list(sig) for sig in (getattr(cortex, "_awake_reactivated", None) or ())),
+            "cortex_awake_reactivated": sorted(
+                (list(sig) for sig in (getattr(cortex, "_awake_reactivated", None) or ())), key=repr),
             "selector_actions": selector.actions,
             "selector_confidence_threshold": selector.confidence_threshold,
             "selector_action_metadata": dict(getattr(selector, "action_metadata", {}) or {}),
@@ -565,7 +566,10 @@ class AgentStorage:
             pass
         awake = agent_state.get("cortex_awake_reactivated")
         if isinstance(awake, list):
-            cortex._awake_reactivated = {tuple(sig) for sig in awake if isinstance(sig, (list, tuple))}
+            cortex._awake_reactivated = {
+                tuple(sig) for sig in awake
+                if isinstance(sig, (list, tuple)) and all(isinstance(token, str) for token in sig)
+            }
         # Селектор действий не имеет весов - это non-learnable компонент
         # Восстанавливаем только конфигурацию
         if "selector_actions" in agent_state:
