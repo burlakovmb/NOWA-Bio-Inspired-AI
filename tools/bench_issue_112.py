@@ -287,8 +287,8 @@ def apply_cortex_settings(settings: list) -> None:
         return
     original_close = cls.close_night
 
-    def close_night(self):
-        stats = original_close(self)
+    def close_night(self, *args, **kwargs):
+        stats = original_close(self, *args, **kwargs)
         CORTEX_TOTALS.update(stats)
         return stats
 
