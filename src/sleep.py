@@ -120,7 +120,10 @@ class CortexMemory:
     # Forgetting parameters (issue #112). Engineering choices, not biological constants; each has an inert
     # value that reproduces the cortex before #112: strength_cap None, initial_strength 1.0.
     strength_cap: Optional[float] = 1.0  # the selector's clamp and the epigenome's PATTERN_STRENGTH_RANGE
-    initial_strength = 0.5  # a new trace starts weaker than a consolidated one
+    # A new trace starts below the cap, so reinforcement stays visible. The selector reads min(strength, 1.0),
+    # so the start sets how strongly a new pattern acts: of 0.7, 0.8 and 0.9 only 0.8 kept benches A 1x, A 3x
+    # and B at the level of #106 (Docs/qa/issue-112-cortical-forgetting).
+    initial_strength = 0.8
     strength_step = 0.1
     # Total evidence a pattern keeps (None: unbounded). Above it both masses shrink by one factor at the end
     # of the night, so the valence is kept and new outcomes keep at least 1/evidence_cap of the weight.

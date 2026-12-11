@@ -285,7 +285,7 @@ def test_a_real_night_counts_each_episode_once():
 def test_strength_is_capped_and_a_new_pattern_starts_below_the_cap():
     cortex = CortexMemory()
     first = cortex.store_pattern(GOOD)
-    assert first.strength == pytest.approx(0.5) and first.strength < cortex.strength_cap
+    assert first.strength == pytest.approx(0.8) and first.strength < cortex.strength_cap
     for _ in range(30):
         cortex.store_pattern(GOOD)
     assert first.strength == pytest.approx(1.0)
@@ -367,10 +367,10 @@ def _idle_life(valence_masses, start=None):
 
 
 def test_an_unused_pattern_is_pruned_after_the_expected_number_of_idle_nights():
-    # Start 0.5; nights 0-3 are reactivation and grace; ambivalent loses 15 % a night, strongly signed 7.5 %.
-    assert _idle_life((1.0, 1.0)) == 14  # 0.5 * 0.85 ** 10 < 0.1 on the 10th idle night after the grace
-    assert _idle_life((0.0, 2.0)) == 25  # 0.5 * 0.925 ** 21 < 0.1
-    assert _idle_life((2.0, 0.0)) == 25
+    # Start 0.8; nights 0-3 are reactivation and grace; ambivalent loses 15 % a night, strongly signed 7.5 %.
+    assert _idle_life((1.0, 1.0)) == 17  # 0.8 * 0.85 ** 13 < 0.1 on the 13th idle night after the grace
+    assert _idle_life((0.0, 2.0)) == 31  # 0.8 * 0.925 ** 27 < 0.1
+    assert _idle_life((2.0, 0.0)) == 31
 
 
 def test_decay_keeps_the_valence_and_a_reactivated_pattern_does_not_decay():
