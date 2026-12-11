@@ -758,8 +758,8 @@ class SleepManager:
 
             # 5. Consolidate clusters to cortex
             for cluster in clusters:
-                self._consolidate_cluster(cluster)
-                stats["patterns_consolidated"] += 1
+                if self._consolidate_cluster(cluster) is not None:
+                    stats["patterns_consolidated"] += 1
 
         # 4.5 Form temporal chains from recent experiences (Plan B)
         try:

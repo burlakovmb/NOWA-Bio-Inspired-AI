@@ -118,6 +118,39 @@ def test_legacy_pattern_masses_come_from_its_episode_count():
     assert (cortex.patterns[0].positive_mass, cortex.patterns[0].negative_mass) == (5.0, 0.0)
 
 
+def test_pattern_rows_and_snapshots_without_masses_take_the_episode_count():
+    factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
+    row = {"context_signature": "threat:near", "action": "evade_1", "strength": 0.8, "reinforcement_count": 5,
+           "last_reactivated_night": 3}
+    extracted = factory._extract_cortex_patterns(SimpleNamespace(patterns=[dict(row)]))[0]
+    assert (extracted["positive_mass"], extracted["last_reactivated_night"]) == (5.0, 3)
+    for bad_stamp in (-2, True, "x"):
+        extracted = factory._extract_cortex_patterns(
+            SimpleNamespace(patterns=[dict(row, last_reactivated_night=bad_stamp)]))[0]
+        assert "last_reactivated_night" not in extracted
+    snapshot = EpigenomeSnapshot.extract(
+        cortex_patterns=[dict(row)], action_metadata={}, value_profiles={}, source_generation=0,
+        source_lineage_id="", min_reinforcement=1, min_stability=0.0, min_confirmation=0.0)
+    assert [p.positive_mass for p in snapshot.patterns] == [5.0]
+
+
+def test_waking_reactivations_survive_a_save_before_the_night(tmp_path):
+    _factory, agent = _agent()
+    used = CorticalPattern(GOOD)
+    used.last_reactivated_night = 0
+    agent.cortex.patterns = [used]
+    agent.cortex.night = 4
+    agent.cortex.activate(["action:evade_1"])
+    storage = AgentStorage(save_dir=str(tmp_path))
+    path = storage.save_agent(agent.hippocampus, agent.cortex, agent.selector, filename="day.nowa", agent=agent)
+
+    _factory, other = _agent(4)
+    storage.load_agent(other.hippocampus, other.cortex, other.selector, path, agent=other)
+    stats = _close(other.cortex)
+    assert (stats["cortex_reactivated"], stats["cortex_decayed"]) == (1, 0)
+    assert other.cortex.patterns[0].last_reactivated_night == 4
+
+
 def test_masses_stamp_and_night_survive_save_and_load(tmp_path):
     _factory, agent = _agent()
     bad = CorticalPattern(BAD, source_experiences=5, positive_mass=1.0, negative_mass=4.0)
@@ -209,11 +242,13 @@ def test_a_real_night_counts_each_episode_once():
         reward = (0.5 if executed.startswith("evade") else -0.5) if threat else 0.0
         agent.commit_executed_transition(executed, reward=reward, context_events=ctx, decided_action=action)
     before = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns)
-    agent.sleep(cycles=3)
+    stats = agent.sleep(cycles=3)
     added = sum(p.positive_mass + p.negative_mass for p in agent.cortex.patterns) - before
     episodes = {str(getattr(e, "episode_id", "")) for e in agent.hippocampus.experiences}
     assert 0 < added <= len(episodes)
     assert agent.cortex.night == 1
+    # A cluster whose episodes were all counted earlier this night stores nothing and is not counted.
+    assert stats["total_patterns"] <= len(agent.cortex.patterns)
 
 
 def test_strength_is_capped_and_a_new_pattern_starts_below_the_cap():
@@ -361,15 +396,55 @@ def test_capacity_holds_and_the_eviction_order_is_the_specified_one():
 
 def test_among_idle_patterns_the_ambivalent_one_goes_first():
     cortex = CortexMemory()
-    bad = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=4.0)
-    ambivalent = cortex.store_pattern(GOOD, positive_evidence=2.0, negative_evidence=2.0)
+    # The signed pattern sorts first by signature, so only the |valence| weight keeps it.
+    signed = cortex.store_pattern(GOOD, positive_evidence=0.0, negative_evidence=4.0)
+    ambivalent = cortex.store_pattern(BAD, positive_evidence=2.0, negative_evidence=2.0)
     _close(cortex)
     cortex.capacity = 1
-    for p in (bad, ambivalent):
+    for p in (signed, ambivalent):
         p.strength = 1.0
     _close(cortex)
     # Same strength and idle nights: the score weights |valence| (1.0 against 0.0).
-    assert cortex.patterns == [bad]
+    assert cortex.patterns == [signed]
+
+
+def test_a_pattern_reactivated_tonight_outlasts_a_stronger_idle_one():
+    cortex = CortexMemory()
+    idle = cortex.store_pattern(BAD, positive_evidence=0.0, negative_evidence=4.0)
+    idle.strength = 1.0
+    _close(cortex)
+    tonight = cortex.store_pattern(GOOD, positive_evidence=1.0, negative_evidence=1.0)
+    cortex.capacity = 1
+    _close(cortex)
+    # By score alone the idle one wins (0.8 against 0.25); tonight's pattern goes last.
+    assert cortex.patterns == [tonight]
+
+
+def test_among_idle_patterns_the_longer_idle_one_goes_first():
+    cortex = CortexMemory()
+    old = cortex.store_pattern(("z:9", "action:x"), positive_evidence=2.0)
+    _close(cortex)
+    _close(cortex)
+    fresh = cortex.store_pattern(("a:1", "action:x"), positive_evidence=2.0)
+    _close(cortex)
+    cortex.capacity = 1
+    for p in (old, fresh):
+        p.strength = 1.0
+    _close(cortex)
+    # Equal strength and |valence|; 0.8 ** 3 against 0.8 ** 1, while the signature alone would keep "z:9".
+    assert cortex.patterns == [fresh]
+
+
+def test_pruning_comes_before_eviction_and_keeps_a_pattern_at_the_floor():
+    cortex = CortexMemory()
+    cortex.capacity = 3
+    weak, at_floor, a, b = (cortex.store_pattern(("place:%d" % k, "action:idle_1")) for k in range(4))
+    weak.strength, at_floor.strength = 0.05, cortex.prune_strength
+    a.strength = b.strength = 0.9
+    stats = _close(cortex)
+    # The weak pattern is a removal by disuse, not by capacity: the capacity share stays honest.
+    assert (stats["cortex_pruned"], stats["cortex_evicted"]) == (1, 0)
+    assert cortex.patterns == [at_floor, a, b]
 
 
 def test_eviction_repeats_and_is_skipped_without_a_capacity():

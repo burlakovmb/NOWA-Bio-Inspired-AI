@@ -41,7 +41,7 @@ def _legacy_positive_mass(reinforcement: int) -> float:
 
 
 def _reactivation_stamp(value: Any) -> Optional[int]:
-    """A night of last reactivation is a non-negative int; anything else reads as no stamp."""
+    """A night of last reactivation is a whole non-negative number (3.0 reads as 3); anything else is no stamp."""
     if isinstance(value, bool):
         return None
     try:
