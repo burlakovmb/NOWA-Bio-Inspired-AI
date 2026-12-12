@@ -7,7 +7,7 @@ import re
 from typing import Any
 
 from death_registry import AgentMemorial
-from .i18n import cause_label, get_language, has_label, label as ui_label, sex_label, tr
+from .i18n import cause_label, format_gene_row, gene_label, get_language, has_label, label as ui_label, sex_label, tr
 from .genome_portrait import (
     GENE_REGISTRY,
     LINEAGE_GENE_LABELS_RU,
@@ -2310,7 +2310,7 @@ class AgentInspectorOverlay:
             color = valence_colors.get(getattr(mut, "valence", "neutral"), INSPECTOR_MUTED_TEXT)
             prefix = magnitude_prefix.get(getattr(mut, "magnitude", "minor"), ".")
             delta = _safe_float(getattr(mut, "delta", 0.0), 0.0)
-            gene_name = ui_label("lineage_gene", str(getattr(mut, "gene_key", "") or ""), str(getattr(mut, "gene_key", "") or ""))
+            gene_name = gene_label(getattr(mut, "gene_key", "") or "")
             header = f"{prefix} {gene_name} {delta:+.3f}"
             surface.blit(font_small.render(header, True, color), (0, y))
             y += 15
@@ -2335,7 +2335,7 @@ class AgentInspectorOverlay:
             values = [point.gene_values[gene_key] for point in trend_points if gene_key in getattr(point, "gene_values", {})]
             if len(values) < 2:
                 continue
-            label = ui_label("lineage_gene", gene_key, gene_key.replace("_", " "))
+            label = gene_label(gene_key)
             value_chain = " → ".join(f"{float(value):.2f}" for value in values)
             description = describe_lineage_trend(trend_points, gene_key)
             text = f"{label}: {value_chain}; {description}"
@@ -2374,8 +2374,10 @@ class AgentInspectorOverlay:
             return y + 18
         y += 20
         for key, value in genes:
-            surface.blit(font_mono.render(f"{key:<28} {value:>8.5f}", True, INSPECTOR_TEXT), (0, y))
-            y += 15
+            row = format_gene_row(key, value)
+            for line in wrap_text(row, max_chars=62):
+                surface.blit(font_small.render(line, True, INSPECTOR_TEXT), (0, y))
+                y += 15
         return y + 6
 
     def _draw_tab_history(self, surface: Any, font: Any, font_small: Any) -> int:
