@@ -6,11 +6,15 @@ Russian version: [SPEC_ColonySwarmBridge.ru.md](SPEC_ColonySwarmBridge.ru.md)
 
 Scientific account of the colony: [COLONY_SPEC.en.md](COLONY_SPEC.en.md).
 
-This specification describes the current implementation of `ColonySwarmBridge`, which connects `SimulationRunner` to the NOWA swarm environment `SwarmEnvironment`. The bridge aligns string zone positions of agents with three-dimensional swarm coordinates, updates social signals, detects mortality and frees the slots of the dead, checks reproductive compatibility when a factory is present, and recomputes the ecology and resource share.
+This specification describes the current implementation of `ColonySwarmBridge`, which connects `SimulationRunner` to the NOWA swarm environment `SwarmEnvironment`. The bridge aligns string zone positions of agents with three-dimensional swarm coordinates, runs the core swarm signal pipeline each tick, detects mortality and frees the slots of the dead, and checks reproductive compatibility when a factory is present.
 
-The document states the order of calls inside the runner tick. Synchronisation of positions and signals precedes the agent step; a second synchronisation and the mortality check follow it, after which reproduction, the appearance of offspring, and ecology are processed. Placement in zones is deterministic, overflow is offset without divergence between runs, and coordinates are clamped to the cage bounds. The bridge does not execute an individual's step and does not assign action policy.
+In the colony demo, swarm social signals are **dormant** for behaviour and affect. `update_signals()` still calls core `collect_signals_for_agent` and `apply_social_signal`, which deliver payloads through `observe_external_input` into an external-observation cache. Colony decision code does not read that cache. Social influence in the colony comes from **alarm calls** and **fear contagion**, not from swarm broadcast into `affective_space`. The runner keeps `swarm.update_signals()` so geometry and the core path stay exercised; removing that call is a separate product decision.
 
-The scientific role of the bridge in the installation is to keep the spatial, social, and ecological organisation of the colony consistent with the life cycle of individuals. The specification separates swarm geometry and the detection of birth and death from cognitive action selection, preserving a single tick in which position, signals, and population composition remain mutually consistent.
+`update_ecology(agent_count)` remains on the bridge for tests and for the standalone swarm cycle. The simulation runner does **not** call it: swarm ecology state is not read by colony behaviour, saves, or the GUI.
+
+The document states the order of calls inside the runner tick. Synchronisation of positions and signals precedes the agent step; a second synchronisation and the mortality check follow it, after which reproduction and the appearance of offspring are processed, followed by optional resource refill. Placement in zones is deterministic, overflow is offset without divergence between runs, and coordinates are clamped to the cage bounds. The bridge does not execute an individual's step and does not assign action policy.
+
+The scientific role of the bridge in the installation is to keep spatial placement and population bookkeeping consistent with the life cycle of individuals, without a central cognitive dispatcher. The specification separates swarm geometry and the detection of birth and death from cognitive action selection, preserving a single tick in which position and population composition remain mutually consistent.
 
 Version: 2.2
 Updated: 2026-04-08
@@ -21,10 +25,10 @@ Updated: 2026-04-08
 
 Responsibilities:
 - synchronize zone string positions (`agent.position`) with 3D swarm positions;
-- update social signals between agents;
+- each tick, run core social-signal collection and delivery into external-observation storage (signals do not drive colony affect or action policy);
 - detect mortality and remove dead agents from swarm slots;
 - check reproduction compatibility (when factory is provided);
-- update ecology/resource share.
+- expose `update_ecology(agent_count)` for tests and swarm-cycle consumers (not called from `SimulationRunner.tick`).
 
 Non-responsibilities:
 - bridge does not execute `agent.sim_step(...)`;
@@ -47,8 +51,7 @@ Current `SimulationRunner.tick(dt)` order:
 7. runner removes dead agents and appends death log entries
 8. `swarm.check_reproduction()`
 9. spawn `pending_offspring_list`
-10. `swarm.update_ecology(len(agents))`
-11. optional resource refill
+10. optional resource refill
 
 ## 4. Position Model
 
