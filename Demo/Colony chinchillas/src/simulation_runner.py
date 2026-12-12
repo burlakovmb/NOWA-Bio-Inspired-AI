@@ -180,7 +180,6 @@ class SimulationRunner:
 
         self.swarm.check_reproduction()
         self._spawn_pending_offspring()
-        self.swarm.update_ecology(len(self.agents))
         if self._refill_enabled:
             self._maybe_refill_resources()
 
