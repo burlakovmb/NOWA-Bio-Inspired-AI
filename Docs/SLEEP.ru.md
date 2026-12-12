@@ -27,6 +27,8 @@ English: [SLEEP.en.md](SLEEP.en.md)
 
 После циклов — `consolidated = True`, `consolidated_reward`, `consolidated_revision`. Второй сон без новых эпизодов не меняет перечисленные поля отпечатка (кроме SHY при `cycles > 0`).
 
+Каждый `deep_sleep`, включая `cycles=0`, заканчивается `SleepManager._close_night()`: слабые временные цепочки забываются (#86), а кора закрывает ночь: свидетельства выше `20` пересчитываются с сохранением знака, паттерны, не реактивированные дольше 3 ночей, ослабевают, паттерны ниже `0.1` обрезаются, остальное держится в пределах `cortex.capacity`. Подробно: [specs/issue-112-cortical-forgetting.ru.md](specs/issue-112-cortical-forgetting.ru.md).
+
 `sleep(cycles=0)` — только двухуровневый проход и пометка, без `sleep_cycle`.
 
 ## Приоритет replay (только порядок)

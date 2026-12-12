@@ -319,7 +319,7 @@ AffectiveState ←→ Neuromodulators
               ↓
          Consolidation (modified by neuromodulators)
               ↓
-        Cortex patterns updated
+        Cortex patterns updated; unused ones fade and are pruned (#112)
 ```
 
 ---
