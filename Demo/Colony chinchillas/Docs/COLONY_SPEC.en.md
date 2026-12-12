@@ -24,7 +24,7 @@ The theoretical account of the core and the colony analysis in the preprint: [ar
 |---|---|
 | `src/colony_agent.py` | Cognitive step, homeostasis, social behaviour, reproduction, mortality |
 | `src/simulation_runner.py` | Population tick, births and deaths, resource refill |
-| `src/colony_swarm_bridge.py` | Swarm geometry sync; dormant swarm signals (external observations only); mortality slots; pair checks; bridge `update_ecology` not called from the runner |
+| `src/colony_swarm_bridge.py` | Swarm geometry sync; `update_signals` kept and not called from the runner; mortality slots; pair checks; bridge `update_ecology` not called from the runner |
 | `src/colony_gui/` | Display layer; reads snapshots and does not alter the decision |
 | `src/colony_storage.py` | Save and load of the runner and of individual state |
 | `src/colony_population_observer.py` | Passive snapshots, trends, extinction risk, cohesion |
