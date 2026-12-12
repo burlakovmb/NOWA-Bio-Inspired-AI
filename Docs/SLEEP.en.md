@@ -27,6 +27,8 @@ Each `sleep_cycle` advances canonical affect by one slice of simulated sleep tim
 
 After all cycles, episodes in the batch are marked `consolidated = True` with `consolidated_reward` and `consolidated_revision`. A **second** sleep with no new episodes must not change stable fingerprint fields (`value_layer`, `slow_affect`, `visit_counts`, `strategies`) except SHY/down-scale side effects when cycles &gt; 0.
 
+Every `deep_sleep`, `cycles=0` included, ends with `SleepManager._close_night()`: weak temporal chains are forgotten (#86), and the cortex closes its night: evidence above `20` is rescaled with the valence kept, patterns not reactivated for more than 3 nights weaken, those below `0.1` are pruned, and the rest is held at `cortex.capacity`. Details: [specs/issue-112-cortical-forgetting.en.md](specs/issue-112-cortical-forgetting.en.md).
+
 `sleep(cycles=0)` runs the two-tier pass and marking **without** `sleep_cycle` (no SHY, no cortex multiply from cycles).
 
 ## Replay priority (ordering only)

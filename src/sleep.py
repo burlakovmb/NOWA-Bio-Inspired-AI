@@ -33,6 +33,11 @@ def _evidence_mass(value) -> float:
     return max(0.0, mass)
 
 
+def _episode_key(exp) -> object:
+    """Identity of an episode within one night: its episode_id, or the object itself without one."""
+    return str(getattr(exp, "episode_id", "") or "") or id(exp)
+
+
 class CorticalPattern:
     """Consolidated pattern in cortex - abstract experience representation"""
 
@@ -40,6 +45,9 @@ class CorticalPattern:
     # Every such pattern acted as an endorsement, so it reads as valence +1.
     positive_mass = 1.0
     negative_mass = 0.0
+    # Night of the last reactivation (CortexMemory.night). None until the cortex closes its next night,
+    # which reads it as reactivated then, so a pattern from an older save does not turn stale on loading.
+    last_reactivated_night = None
 
     def __init__(
         self,
@@ -64,6 +72,7 @@ class CorticalPattern:
         self.last_activated = time.time()
         self.source_experiences = source_experiences
         self.activation_count = 0
+        self.last_reactivated_night = None
         if positive_mass is None:
             positive_mass = source_experiences
         self.positive_mass = 0.0
@@ -107,43 +116,77 @@ class CortexMemory:
     Stores abstract patterns consolidated from hippocampal experiences.
     NOT updated during waking activity.
     """
-    
+
+    # Forgetting parameters (issue #112). Engineering choices, not biological constants; each has an inert
+    # value that reproduces the cortex before #112: strength_cap None, initial_strength 1.0.
+    strength_cap: Optional[float] = 1.0  # the selector's clamp and the epigenome's PATTERN_STRENGTH_RANGE
+    # A new trace starts below the cap, so reinforcement stays visible. The selector reads min(strength, 1.0),
+    # so the start sets how strongly a new pattern acts: of 0.7, 0.8 and 0.9 only 0.8 kept benches A 1x, A 3x
+    # and B at the level of #106 (Docs/qa/issue-112-cortical-forgetting).
+    initial_strength = 0.8
+    strength_step = 0.1
+    # Total evidence a pattern keeps (None: unbounded). Above it both masses shrink by one factor at the end
+    # of the night, so the valence is kept and new outcomes keep at least 1/evidence_cap of the weight.
+    evidence_cap: Optional[float] = 20.0
+    # Disuse: a pattern not reactivated for more than idle_grace_nights loses idle_decay_per_night of its
+    # strength each night, half as fast when its outcomes agree (|valence| = 1); below prune_strength it is
+    # removed. Inert: idle_decay_per_night 0.0, prune_strength 0.0.
+    idle_grace_nights = 3
+    idle_decay_per_night = 0.15
+    prune_strength = 0.1
+    # Above `capacity` (set by the host: AgentFactory 256, the colony 128; unset means no bound) the lowest
+    # strength * (0.5 + 0.5 * |valence|) * eviction_recency ** idle_nights go first. A safety net for finite
+    # resources: decay and pruning should normally keep the cortex below it.
+    eviction_recency = 0.8
+
     def __init__(self):
+        self.removal_counts = {"pruned": 0, "evicted": 0}
         self.patterns = []
         self.consolidation_history = []
-    
+        # Nights are counted in sleeps, not in wall-clock time: close_night() advances the counter.
+        self.night = 0
+        # Signatures the waking context reactivated since the last night. A transient record: it reaches
+        # the patterns' stable stamp only in close_night(), during sleep.
+        self._awake_reactivated = set()
+
     def store_pattern(
         self,
         signature: tuple,
         source_experiences: int = 1,
         positive_evidence: Optional[float] = None,
         negative_evidence: float = 0.0,
+        reinforce_strength: bool = True,
     ) -> CorticalPattern:
         """
         Store consolidated pattern.
-        
+
         Reinforces existing pattern if seen before, else creates new.
-        
+
         Args:
             signature: Tuple of event names
             source_experiences: Number of experiences consolidated
             positive_evidence: Non-negative outcomes among them; defaults to
                 source_experiences
             negative_evidence: Punished outcomes among them
-        
+            reinforce_strength: Raise the strength of an existing pattern; sleep
+                passes False when the pattern was already reinforced this night
+
         Returns:
             CorticalPattern object
         """
         if positive_evidence is None:
             positive_evidence = source_experiences
+        night = int(getattr(self, "night", 0) or 0)
         # Check if pattern exists
         for p in self.patterns:
             if p.signature == signature:
-                p.strength += 0.1
+                if reinforce_strength:
+                    p.strength = self.cap_strength(p.strength + self.strength_step)
                 p.source_experiences += source_experiences
                 p.add_evidence(positive_evidence, negative_evidence)
+                p.last_reactivated_night = night
                 return p
-        
+
         # New pattern
         pattern = CorticalPattern(
             signature,
@@ -151,8 +194,114 @@ class CortexMemory:
             positive_mass=positive_evidence,
             negative_mass=negative_evidence,
         )
+        pattern.strength = self.cap_strength(self.initial_strength)
+        pattern.last_reactivated_night = night
         self.patterns.append(pattern)
         return pattern
+
+    def cap_strength(self, strength: float) -> float:
+        """Strength bounded by strength_cap (no bound when the cap is None)."""
+        cap = getattr(self, "strength_cap", None)
+        return strength if cap is None else min(float(cap), strength)
+
+    def close_night(self) -> Dict[str, int]:
+        """End of a night (issue #112): stamp what the waking context reactivated, then advance the night.
+
+        Called from SleepManager._close_night inside learning_allowed(): the stamp is stable memory, and
+        waking code only adds to the transient set. A pattern without a stamp (an older save) reads as
+        reactivated this night.
+        """
+        night = int(getattr(self, "night", 0) or 0)
+        awake = getattr(self, "_awake_reactivated", None) or set()
+        reactivated = 0
+        for p in self.patterns:
+            # A save from before the cap can hold strengths in the hundreds; they would outrank every new pattern.
+            p.strength = self.cap_strength(p.strength)
+            if p.signature in awake or getattr(p, "last_reactivated_night", None) is None:
+                p.last_reactivated_night = night
+                reactivated += 1
+        self._awake_reactivated = set()
+        stats = {"cortex_reactivated": reactivated, "cortex_rescaled": self._rescale_evidence()}
+        stats["cortex_decayed"] = self._decay_idle(night)
+        stats["cortex_pruned"] = self._prune()
+        stats["cortex_evicted"] = self._evict_over_capacity(night)
+        self.night = night + 1
+        return stats
+
+    def _evict_over_capacity(self, night: int) -> int:
+        """Keep at most `capacity` patterns. Patterns reactivated this night go last; the signature breaks ties."""
+        try:
+            capacity = int(getattr(self, "capacity", 0) or 0)
+        except (TypeError, ValueError):
+            capacity = 0
+        excess = len(self.patterns) - capacity
+        if capacity <= 0 or excess <= 0:
+            return 0
+        recency = min(1.0, max(0.0, float(getattr(self, "eviction_recency", 0.8))))
+
+        def retention(p):
+            idle = self._idle_nights(p, night)
+            score = float(p.strength) * (0.5 + 0.5 * abs(p.valence)) * recency ** idle
+            return (idle == 0, score, repr(p.signature))
+
+        dropped = {id(p) for p in sorted(self.patterns, key=retention)[:excess]}
+        self.patterns = [p for p in self.patterns if id(p) not in dropped]
+        self._count_removals("evicted", excess)
+        return excess
+
+    def _idle_nights(self, pattern, night: int) -> int:
+        stamp = getattr(pattern, "last_reactivated_night", None)
+        return 0 if stamp is None else max(0, night - int(stamp))
+
+    def _decay_idle(self, night: int) -> int:
+        """Weaken patterns idle for more than the grace period. The masses, and so the valence, stay."""
+        rate = float(getattr(self, "idle_decay_per_night", 0.0) or 0.0)
+        if rate <= 0.0:
+            return 0
+        grace = int(getattr(self, "idle_grace_nights", 0) or 0)
+        decayed = 0
+        for p in self.patterns:
+            if self._idle_nights(p, night) > grace:
+                p.strength *= max(0.0, 1.0 - rate * (1.0 - 0.5 * abs(p.valence)))
+                decayed += 1
+        return decayed
+
+    def _prune(self) -> int:
+        floor = float(getattr(self, "prune_strength", 0.0) or 0.0)
+        if floor <= 0.0:
+            return 0
+        kept = [p for p in self.patterns if p.strength >= floor]
+        pruned = len(self.patterns) - len(kept)
+        if pruned:
+            self.patterns = kept
+            self._count_removals("pruned", pruned)
+        return pruned
+
+    def _count_removals(self, kind: str, count: int) -> None:
+        counts = self.__dict__.setdefault("removal_counts", {"pruned": 0, "evicted": 0})
+        counts[kind] = int(counts.get(kind, 0)) + int(count)
+
+    def _rescale_evidence(self) -> int:
+        """Shrink both masses of a pattern whose total exceeds evidence_cap by one factor; the valence is kept.
+
+        A per-night leak of both masses is not used: near zero total the valence falls back to +1, and an old
+        bad memory would turn into an endorsement.
+        """
+        cap = getattr(self, "evidence_cap", None)
+        if cap is None or not float(cap) > 0.0:
+            return 0
+        cap = float(cap)
+        rescaled = 0
+        for p in self.patterns:
+            positive = _evidence_mass(p.positive_mass)
+            negative = _evidence_mass(p.negative_mass)
+            total = positive + negative
+            if total > cap:
+                factor = cap / total
+                p.positive_mass = positive * factor
+                p.negative_mass = negative * factor
+                rescaled += 1
+        return rescaled
 
     # Backward-compatibility wrapper
     def store(self, events: list):
@@ -163,10 +312,12 @@ class CortexMemory:
     def activate(self, context: list) -> list:
         """Get patterns matching context during waking"""
         activated = []
+        awake = self.__dict__.setdefault("_awake_reactivated", set())
         for p in self.patterns:
             if all(c in p.signature for c in context):
                 p.activate()
                 activated.append(p)
+                awake.add(p.signature)
         return activated
     
     def get_statistics(self) -> dict:
@@ -612,8 +763,8 @@ class SleepManager:
 
             # 5. Consolidate clusters to cortex
             for cluster in clusters:
-                self._consolidate_cluster(cluster)
-                stats["patterns_consolidated"] += 1
+                if self._consolidate_cluster(cluster) is not None:
+                    stats["patterns_consolidated"] += 1
 
         # 4.5 Form temporal chains from recent experiences (Plan B)
         try:
@@ -793,9 +944,12 @@ class SleepManager:
             da = getattr(nm, 'dopamine', 0.0)
             if da > 0.05 and hasattr(self.cortex, 'patterns'):
                 factor = 1.0 + (da * 0.05)
+                cap = getattr(self.cortex, 'cap_strength', None)
                 for p in getattr(self.cortex, 'patterns', []):
                     try:
                         p.strength = p.strength * factor
+                        if cap is not None:
+                            p.strength = cap(p.strength)
                     except Exception:
                         pass
         except Exception:
@@ -2823,11 +2977,12 @@ class SleepManager:
             cluster: List of similar experiences
         
         Returns:
-            Created CorticalPattern
+            Created CorticalPattern, or None when every episode of the cluster
+            was already counted this night
         """
         if not cluster:
             return None
-        
+
         # Find common events
         if len(cluster) == 1:
             signature = cluster[0].path.signature()
@@ -2839,16 +2994,29 @@ class SleepManager:
             
             signature = tuple(sorted(common))
         
-        # Store pattern in cortex. A neutral outcome counts as positive evidence,
-        # the endorsement every pattern carried before patterns had a sign.
-        punished = sum(1 for exp in cluster if self._episode_has_negative_outcome(exp))
-        pattern = self.cortex.store_pattern(
-            signature,
-            source_experiences=len(cluster),
-            positive_evidence=len(cluster) - punished,
-            negative_evidence=punished,
-        )
-        
+        # Every cycle of a night clusters the same candidates, so inside deep_sleep an episode adds its
+        # evidence once per night, and a pattern gets one strength step per night (issue #112).
+        counted = getattr(self, "_night_episodes", None)
+        reinforced = getattr(self, "_night_reinforced", None)
+        fresh = list(cluster)
+        if counted is not None:
+            fresh = [exp for exp in cluster if _episode_key(exp) not in counted]
+            counted.update(_episode_key(exp) for exp in fresh)
+        pattern = None
+        if fresh:
+            # A neutral outcome counts as positive evidence, the endorsement
+            # every pattern carried before patterns had a sign.
+            punished = sum(1 for exp in fresh if self._episode_has_negative_outcome(exp))
+            pattern = self.cortex.store_pattern(
+                signature,
+                source_experiences=len(fresh),
+                positive_evidence=len(fresh) - punished,
+                negative_evidence=punished,
+                reinforce_strength=reinforced is None or signature not in reinforced,
+            )
+            if reinforced is not None:
+                reinforced.add(signature)
+
         # Update stability of experiences (mark as consolidated)
         for exp in cluster:
             exp.stability = min(1.0, exp.stability + 0.2)
@@ -3136,11 +3304,17 @@ class SleepManager:
         self._transfer_labile_visits()
 
     def _close_night(self) -> Dict[str, int]:
-        """End of a night: forget weak temporal chains and fade stable visit counts (issue #86).
+        """End of a night: forget weak temporal chains and fade stable visit counts (issue #86), close the
+        cortical night (issue #112).
 
         Runs once per deep_sleep, after the cycles, inside learning_allowed(): it rewrites stable memory.
         """
         stats = {"chains_pruned": 0, "chains_evicted": 0, "visit_rows_dropped": 0}
+        self._night_episodes = None
+        self._night_reinforced = None
+        cortex = getattr(self, "cortex", None)
+        if cortex is not None and hasattr(cortex, "close_night"):
+            stats.update(cortex.close_night())
         memory = getattr(self, "chain_memory", None)
         night = int(getattr(memory, "sleep_index", 0))
         if memory is not None and hasattr(memory, "close_night"):
@@ -3315,6 +3489,9 @@ class SleepManager:
         with learning_allowed():
             self._consolidate_two_tier_once()
 
+        # Episodes counted into cortex and patterns reinforced this night; _close_night clears both.
+        self._night_episodes = set()
+        self._night_reinforced = set()
         self._affective_sleep_dt = _per_cycle_sleep_seconds(cycles, sleep_duration_seconds)
         try:
             for _ in range(cycles):
@@ -3396,6 +3573,11 @@ class SleepManager:
                     total_stats["intent_degraded"] = True
                 if stats.get("intent_stats"):
                     total_stats["intent_stats"] = stats["intent_stats"]
+        except BaseException:
+            # No _close_night will clear the night sets, and a later direct sleep_cycle would skip their episodes.
+            self._night_episodes = None
+            self._night_reinforced = None
+            raise
         finally:
             self._affective_sleep_dt = None
         

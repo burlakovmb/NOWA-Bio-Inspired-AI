@@ -28,7 +28,7 @@ English version: [AGENT_FACTORY.en.md](AGENT_FACTORY.en.md)
 Конфигурация уровня среды:
 - `actions`
 - `hippocampus_capacity`
-- `cortex_capacity`
+- `cortex_capacity` (соблюдается в конце каждой ночи `deep_sleep` вместе с забыванием без использования; хост, который вызывает только `sleep_cycle()`, ночь не закрывает, [issue #112](specs/issue-112-cortical-forgetting.ru.md))
 - `sleep_cycles_default`
 - `intent_memory_enabled`
 - `environment_id`

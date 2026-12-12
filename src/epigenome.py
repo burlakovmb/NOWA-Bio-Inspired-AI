@@ -105,6 +105,11 @@ def _evidence_mass(value, default: float) -> float:
     return max(0.0, _safe_float(value, default))
 
 
+def _legacy_positive_mass(reinforcement) -> float:
+    """Positive evidence of a record without masses: every episode behind it endorsed it."""
+    return float(max(1, _safe_int(reinforcement, 1)))
+
+
 @dataclass(frozen=True)
 class InheritedAction:
     action_id: str
@@ -199,7 +204,7 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=_clamp(strength_raw, *PATTERN_STRENGTH_RANGE),
                     reinforcement_count=reinforcement,
-                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    positive_mass=_evidence_mass(row.get("positive_mass"), _legacy_positive_mass(reinforcement)),
                     negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )
@@ -635,7 +640,7 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=strength,
                     reinforcement_count=reinforcement_count,
-                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    positive_mass=_evidence_mass(row.get("positive_mass"), _legacy_positive_mass(reinforcement_count)),
                     negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )
