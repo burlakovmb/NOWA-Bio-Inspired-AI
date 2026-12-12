@@ -78,10 +78,12 @@ class ActionChannel:
     habit_strength: float = 0.0           # [0..1] learned strength
     
     # Statistics
-    selection_count: int = 0              # How many times selected
+    selection_count: int = 0              # Evaluated outcomes, one per episode
     success_count: int = 0                # Successful outcomes
     failure_count: int = 0                # Failed outcomes
 ```
+
+`selection_count` is the number of evaluated outcomes by episode. A later rating of the same episode and the same action does not add another count. An empty action and `NO_ACTION` are not counted. The counter is bookkeeping: it is not a stable weight, and the action gate does not read it.
 
 #### BasalGangliaGate
 Makes the actual decision:

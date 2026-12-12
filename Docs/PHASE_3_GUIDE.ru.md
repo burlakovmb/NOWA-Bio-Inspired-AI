@@ -78,10 +78,12 @@ class ActionChannel:
     habit_strength: float = 0.0           # [0..1] learned strength
     
     # Statistics
-    selection_count: int = 0              # How many times selected
+    selection_count: int = 0              # Evaluated outcomes, one per episode
     success_count: int = 0                # Successful outcomes
     failure_count: int = 0                # Failed outcomes
 ```
+
+`selection_count` — число оценённых исходов по эпизодам. Повторная оценка того же эпизода с тем же действием счётчик не увеличивает. Пустое действие и `NO_ACTION` не считаются. Счётчик — бухгалтерия: это не стабильный вес, и шлюз выбора действия его не читает.
 
 #### BasalGangliaGate
 Принимает собственно решение:

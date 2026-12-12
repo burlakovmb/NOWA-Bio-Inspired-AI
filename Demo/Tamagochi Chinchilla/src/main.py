@@ -1486,7 +1486,10 @@ class ChinchillaAgent:
             except Exception:
                 pass
 
-            if prev_chain in self.bg_channels:
+            # Core already counted this chain when the commit returned a
+            # result. Keep the demo count only when the host is missing or
+            # the core call failed ({}).
+            if prev_chain in self.bg_channels and not self._last_value_update:
                 self.bg_channels[prev_chain].record_outcome(self._last_chain_reward)
 
             # Record outcome on BG gate (so gate-level APIs see it)
