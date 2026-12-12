@@ -160,7 +160,6 @@ class SimulationRunner:
         self.sim_time += dt
 
         self.swarm.sync_positions()
-        self.swarm.update_signals()
 
         # One snapshot per tick (issue #28): every animal perceives the colony as it stood at the start of the tick,
         # through the zone adjacency matrix, so what it perceives does not depend on the turn order.
