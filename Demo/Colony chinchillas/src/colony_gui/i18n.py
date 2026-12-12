@@ -428,6 +428,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "af_decay_trust": "Trust persistence",
             "af_decay_attachment": "Attachment persistence",
             "af_lambda_reg": "Affect regulation",
+            "af_baseline_adapt_rate": "Affective baseline adaptation",
             "nm_decay_half_life": "Neuromodulator persistence",
             "nm_da_ne_weight": "Dopamine–norepinephrine link",
             "nm_ne_da_weight": "Norepinephrine–dopamine link",
@@ -443,11 +444,21 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "dr_curiosity_baseline": "Curiosity baseline",
             "dr_social_drive_baseline": "Sociability",
             "dr_perception_radius_factor": "Perception range",
+            "dr_exploration_baseline": "Exploration baseline",
+            "dr_energy_recovery_rate": "Energy recovery",
+            "dr_cognitive_cost": "Cognitive energy cost",
+            "dr_curiosity_threshold": "Curiosity threshold",
+            "dr_social_threshold": "Social threshold",
             "lr_gamma": "Future discount",
             "lr_alpha": "Learning rate",
+            "lr_alpha_online": "Learning rate",
             "lr_similarity_threshold": "Memory match threshold",
             "lr_tonic_slow_rate": "Slow learning rate",
             "lr_consolidation_threshold": "Consolidation threshold",
+            "im_goal_bias": "Imagination goal bias",
+            "im_confidence_decay": "Imagination confidence decay",
+            "im_novelty_weight": "Imagination novelty weight",
+            "im_value_blend": "Memory–imagination blend",
             "lt_max_lifespan_factor": "Longevity",
         },
         "ru": {
@@ -459,6 +470,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "af_decay_trust": "Удержание доверия",
             "af_decay_attachment": "Удержание привязанности",
             "af_lambda_reg": "Аффективная регуляция",
+            "af_baseline_adapt_rate": "Адаптация аффективной базы",
             "nm_decay_half_life": "Длительность нейромодуляторов",
             "nm_da_ne_weight": "Связь дофамин–норадреналин",
             "nm_ne_da_weight": "Связь норадреналин–дофамин",
@@ -474,11 +486,21 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "wk_circadian_phase": "Фаза суточного ритма",
             "dr_curiosity_baseline": "Базовое любопытство",
             "dr_perception_radius_factor": "Радиус восприятия",
+            "dr_exploration_baseline": "Базовое исследование",
+            "dr_energy_recovery_rate": "Восстановление энергии",
+            "dr_cognitive_cost": "Когнитивная затрата энергии",
+            "dr_curiosity_threshold": "Порог любопытства",
+            "dr_social_threshold": "Порог социальности",
             "lr_gamma": "Дисконт будущего",
             "lr_alpha": "Темп обучения",
+            "lr_alpha_online": "Темп обучения",
             "lr_similarity_threshold": "Порог сходства памяти",
             "lr_tonic_slow_rate": "Медленный темп обучения",
             "lr_consolidation_threshold": "Порог консолидации",
+            "im_goal_bias": "Целевой уклон воображения",
+            "im_confidence_decay": "Затухание уверенности воображения",
+            "im_novelty_weight": "Вес новизны воображения",
+            "im_value_blend": "Смешение памяти и воображения",
             "lt_max_lifespan_factor": "Долгожитие",
         },
     },
@@ -566,6 +588,29 @@ def label(table: str, key: str, default: str | None = None) -> str:
     if default is not None:
         return default
     return str(key)
+
+
+def gene_label(key: object) -> str:
+    """Human gene name in the active language. Never the technical key."""
+
+    raw = str(key or "").strip()
+    books = TABLES["lineage_gene"]
+    lang = get_language()
+    chosen = books.get(lang) or books["en"]
+    text = ""
+    if raw and raw in chosen and str(chosen[raw]).strip():
+        text = str(chosen[raw]).strip()
+    elif raw and raw in books["en"] and str(books["en"][raw]).strip():
+        text = str(books["en"][raw]).strip()
+    if text and text != raw:
+        return text
+    return tr("неизвестный ген")
+
+
+def format_gene_row(key: object, value: object) -> str:
+    """Localized gene name and its value. The technical key is not included."""
+
+    return f"{gene_label(key)}  {float(value):.5f}"
 
 
 def has_label(table: str, key: str) -> bool:
@@ -1005,8 +1050,9 @@ for _ru, _en in {
     "линия без выраженного сдвига": "the line has no clear shift",
     "{direction}: {meaning}": "{direction}: {meaning}",
     "Генетические данные недоступны.": "Genetic data is unavailable.",
-    "↑ сдвиг гена {key}": "↑ gene shift {key}",
-    "↓ сдвиг гена {key}": "↓ gene shift {key}",
+    "↑ сдвиг: {name}": "↑ shift: {name}",
+    "↓ сдвиг: {name}": "↓ shift: {name}",
+    "неизвестный ген": "unknown gene",
     "Изменение на {delta} относительно родительского среднего.": "Change of {delta} relative to the parental midpoint.",
     "Сдвиг {delta} относительно родительского среднего.": "Shift of {delta} relative to the parental midpoint.",
     "Аналитика роя": "Swarm analytics",
@@ -1206,6 +1252,8 @@ __all__ = [
     "assert_catalog_parity",
     "cause_label",
     "character_id",
+    "format_gene_row",
+    "gene_label",
     "get_language",
     "has_label",
     "label",

@@ -10,7 +10,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from .i18n import get_language, label, tr
+from .i18n import gene_label, get_language, label, tr
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -945,7 +945,8 @@ def _make_mutation(key: str, parent_mid: float, current: float, delta: float) ->
     gene = GENE_REGISTRY.get(key)
     if gene is None:
         valence = "neutral"
-        short = tr("↑ сдвиг гена {key}" if direction == "up" else "↓ сдвиг гена {key}").format(key=key)
+        name = gene_label(key)
+        short = tr("↑ сдвиг: {name}" if direction == "up" else "↓ сдвиг: {name}").format(name=name)
         detail = tr("Изменение на {delta} относительно родительского среднего.").format(delta=f"{delta:+.3f}")
     else:
         # Determine valence

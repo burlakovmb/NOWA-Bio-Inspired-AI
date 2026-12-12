@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from math import sqrt
 from typing import Any
 
-from .i18n import label, tr
+from .i18n import gene_label, label, tr
 
 from .genome_portrait import GENE_REGISTRY
 from .nowa_interpreter import (
@@ -772,7 +772,7 @@ def _build_forecast(
         verdict=health.verdict.lower(),
         pressure=pressure,
         adapting=(
-            ", ".join(label("lineage_gene", key, key) for key in adapting[:3])
+            ", ".join(gene_label(key) for key in adapting[:3])
             if adapting
             else tr("выраженных генов под отбором нет")
         ),
