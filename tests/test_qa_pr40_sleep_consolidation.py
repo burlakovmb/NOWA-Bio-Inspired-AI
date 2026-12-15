@@ -142,7 +142,8 @@ def test_decayed_tag_is_captured_and_the_step_stays_0_07():
 
 
 def test_second_sleep_does_not_repeat_capture_and_states_shy_decay():
-    """cycles=0 repeats nothing. A later cycle only applies SHY, trace decay, cortex DA."""
+    """cycles=0 repeats nothing. A later cycle only applies SHY and trace decay; the cortex DA boost skips
+    a pattern that was not reactivated that night (issue #112)."""
     agent = _build(("go",), seed=1)
     _commit(agent, "go", 1.0, ["bin"])
     agent.sleep(cycles=0)
@@ -169,7 +170,7 @@ def test_second_sleep_does_not_repeat_capture_and_states_shy_decay():
     lived.sleep(cycles=1)
     before = stable_payload(lived)
     q_before = _q(lived, ["bin"], "go")
-    da = float(lived.neuromodulators.dopamine)
+    assert float(lived.neuromodulators.dopamine) > 0.05
     second = lived.sleep(cycles=1)
     after = stable_payload(lived)
     assert second["two_tier_consolidated"] == 0
@@ -191,9 +192,7 @@ def test_second_sleep_does_not_repeat_capture_and_states_shy_decay():
     assert after["intent_strengths"][0]["strength"] == pytest.approx(
         before["intent_strengths"][0]["strength"] * 0.8
     )
-    assert after["cortex"][0]["strength"] == pytest.approx(
-        before["cortex"][0]["strength"] * (1.0 + da * 0.05)
-    )
+    assert after["cortex"][0]["strength"] == pytest.approx(before["cortex"][0]["strength"])
 
 
 def test_same_rating_after_consolidation_is_a_noop_and_a_change_is_a_new_observation():

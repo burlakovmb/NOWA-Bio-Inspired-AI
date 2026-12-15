@@ -511,3 +511,56 @@ def test_eviction_repeats_and_is_skipped_without_a_capacity():
 def test_the_factory_capacity_reaches_the_cortex():
     _factory, agent = _agent()
     assert agent.cortex.capacity == 256
+
+
+def _boost(cortex, dopamine, cycles=3):
+    """The sleep dopamine boost of one night: once per consolidation cycle."""
+    manager = SleepManager(SimpleNamespace(experiences=[]), cortex)
+    manager.neuromodulators = SimpleNamespace(dopamine=dopamine)
+    for _ in range(cycles):
+        manager._apply_neuromodulators_during_sleep()
+
+
+def test_the_dopamine_boost_reaches_only_patterns_reactivated_tonight():
+    cortex = CortexMemory()
+    idle = cortex.store_pattern(BAD)
+    matched = cortex.store_pattern(GOOD)
+    _close(cortex)
+    cortex.activate(["action:evade_1"])
+    stored = cortex.store_pattern(("place:1", "action:idle_1"))
+    unstamped = CorticalPattern(("place:2", "action:idle_1"))
+    unstamped.strength = 0.5
+    cortex.patterns.append(unstamped)
+    start = cortex.initial_strength
+    _boost(cortex, dopamine=0.4, cycles=1)
+    assert idle.strength == pytest.approx(start)
+    assert matched.strength == pytest.approx(start * 1.02)
+    assert stored.strength == pytest.approx(start * 1.02)
+    # A pattern without a stamp reads as reactivated tonight, as in close_night.
+    assert unstamped.strength == pytest.approx(0.5 * 1.02)
+    # The inert setting boosts every pattern, as before #112.
+    cortex.dopamine_boost_reactivated_only = False
+    _boost(cortex, dopamine=0.4, cycles=1)
+    assert idle.strength == pytest.approx(start * 1.02)
+
+
+def _idle_life_with_dopamine(valence_masses, dopamine):
+    """Nights an unused pattern survives when every night has three boosts at this dopamine."""
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(BAD, positive_evidence=valence_masses[0], negative_evidence=valence_masses[1])
+    for night in range(1, 400):
+        _boost(cortex, dopamine)
+        _close(cortex)
+        if pattern not in cortex.patterns:
+            return night
+    return None
+
+
+def test_dopamine_does_not_keep_an_unused_pattern_alive():
+    # At dopamine 0.9 three boosts a night are x1.141, more than the decay of an ambivalent pattern (x0.85):
+    # with a boost of every pattern the trace would never be pruned. Only the night that stores the pattern
+    # boosts it (0.5 -> 0.571), which adds one night to the 14 and two to the 25 of the test above.
+    assert _idle_life_with_dopamine((1.0, 1.0), 0.0) == 14
+    assert _idle_life_with_dopamine((1.0, 1.0), 0.9) == 15
+    assert _idle_life_with_dopamine((0.0, 2.0), 0.0) == 25
+    assert _idle_life_with_dopamine((0.0, 2.0), 0.9) == 27

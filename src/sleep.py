@@ -138,6 +138,9 @@ class CortexMemory:
     # strength * (0.5 + 0.5 * |valence|) * eviction_recency ** idle_nights go first. A safety net for finite
     # resources: decay and pruning should normally keep the cortex below it.
     eviction_recency = 0.8
+    # The sleep dopamine boost strengthens only the patterns reactivated this night; an unused pattern gets
+    # none, so dopamine cannot cancel its disuse decay. Inert: False, the boost of every pattern.
+    dopamine_boost_reactivated_only = True
 
     def __init__(self):
         self.removal_counts = {"pruned": 0, "evicted": 0}
@@ -203,6 +206,16 @@ class CortexMemory:
         """Strength bounded by strength_cap (no bound when the cap is None)."""
         cap = getattr(self, "strength_cap", None)
         return strength if cap is None else min(float(cap), strength)
+
+    def reactivated_tonight(self, pattern) -> bool:
+        """Stored or reinforced this night, or matched by the waking context since the last one.
+
+        A pattern without a stamp counts too: close_night() will read it as reactivated this night.
+        """
+        stamp = getattr(pattern, "last_reactivated_night", None)
+        if stamp is None or pattern.signature in (getattr(self, "_awake_reactivated", None) or ()):
+            return True
+        return int(stamp) >= int(getattr(self, "night", 0) or 0)
 
     def close_night(self) -> Dict[str, int]:
         """End of a night (issue #112): stamp what the waking context reactivated, then advance the night.
@@ -933,7 +946,7 @@ class SleepManager:
         """Apply indirect, global effects of neuromodulators on consolidation.
 
         Effects are intentionally simple and non-decisional:
-        - Dopamine: modestly strengthen cortical patterns
+        - Dopamine: modestly strengthen the cortical patterns reactivated this night
         - Cortisol: increase forgetting of low-stability hippocampal traces
         - Norepinephrine: promote additional chain formation
         - Serotonin: slightly stabilize existing patterns
@@ -945,8 +958,13 @@ class SleepManager:
             if da > 0.05 and hasattr(self.cortex, 'patterns'):
                 factor = 1.0 + (da * 0.05)
                 cap = getattr(self.cortex, 'cap_strength', None)
+                tonight = None
+                if getattr(self.cortex, 'dopamine_boost_reactivated_only', False):
+                    tonight = getattr(self.cortex, 'reactivated_tonight', None)
                 for p in getattr(self.cortex, 'patterns', []):
                     try:
+                        if tonight is not None and not tonight(p):
+                            continue
                         p.strength = p.strength * factor
                         if cap is not None:
                             p.strength = cap(p.strength)
