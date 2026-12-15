@@ -60,7 +60,7 @@ The minimal unit of choice.
 - `go_weight ∈ [0,1]`
 - `nogo_weight ∈ [0,1]`
 - `habit_strength ∈ [0,1]`
-- statistics (selection_count, success_rate)
+- statistics (`selection_count`, `success_rate`). `selection_count` is the number of evaluated outcomes by episode.
 
 **Invariants:**
 - a channel does not know about other channels

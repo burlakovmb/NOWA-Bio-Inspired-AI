@@ -60,7 +60,7 @@ PFC:
 - `go_weight ∈ [0,1]`
 - `nogo_weight ∈ [0,1]`
 - `habit_strength ∈ [0,1]`
-- статистика (selection_count, success_rate)
+- статистика (`selection_count`, `success_rate`). `selection_count` — число оценённых исходов по эпизодам.
 
 **Инварианты:**
 - канал не знает о других каналах

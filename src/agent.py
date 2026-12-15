@@ -3079,10 +3079,12 @@ class Agent:
         novelty: float = 0.0,
         conflict: float = 0.0,
     ) -> dict:
-        """Write one known outcome into the labile tier and the sleep log.
+        """Write one known outcome into the labile tier.
 
         Stable Q, Go/NoGo and habit strength are not touched. A second call
         for the same episode replaces that episode's labile contribution.
+        ``selection_count`` is bookkeeping: one evaluated outcome per episode
+        and action. This path does not append ``bg_sleep_memories``.
         """
         action_name = str(action_id or "")
         if not isinstance(state_snapshot, dict):
@@ -3182,6 +3184,7 @@ class Agent:
                 layer.last_dopamine_delta = float(layer.compute_dopamine_delta(td_error))
             except Exception:
                 pass
+        self._count_evaluated_outcome(episode_id, action_name, outcome)
         return {
             "td_error": float(td_error),
             "state_key": state_key,
@@ -3201,6 +3204,48 @@ class Agent:
             "go_delta": float(applied.get("go_delta", 0.0)),
             "nogo_delta": float(applied.get("nogo_delta", 0.0)),
         }
+
+    def _count_evaluated_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
+        """Count one evaluated outcome. Bookkeeping, not a stable-tier write.
+
+        ``selection_count`` is the number of evaluated outcomes by episode.
+        One episode and one action increment once. A later rating of that
+        pair does not increment. A changed action increments the new channel
+        and leaves the previous count. An empty action and ``NO_ACTION``
+        are skipped. With no episode id the count increments and no dedup
+        slot is stored.
+
+        The slot stays ``(action_id, index)`` so an old save still loads.
+        ``-1`` means the slot is not a row of ``bg_sleep_memories``. This
+        method does not write that log.
+        """
+        action_name = str(action_id or "")
+        if not action_name or action_name == NO_ACTION:
+            return
+        slots = getattr(self, "_bg_outcome_slots", None)
+        if not isinstance(slots, dict):
+            slots = {}
+            self._bg_outcome_slots = slots
+        episode_key = str(episode_id or "")
+        if episode_key:
+            slot = slots.get(episode_key)
+            if (
+                isinstance(slot, (tuple, list))
+                and len(slot) == 2
+                and str(slot[0]) == action_name
+            ):
+                return
+        channels = getattr(self, "bg_action_channels", None)
+        channel = channels.get(action_name) if isinstance(channels, dict) else None
+        if channel is None or not hasattr(channel, "record_outcome"):
+            return
+        try:
+            numeric = float(outcome)
+            channel.record_outcome(numeric)
+        except Exception:
+            return
+        if episode_key:
+            slots[episode_key] = (action_name, -1)
 
     def _remember_bg_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
         """Keep one sleep-log row per episode so a revised rating does not stack.

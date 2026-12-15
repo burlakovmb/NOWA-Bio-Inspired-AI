@@ -197,6 +197,20 @@ def test_runner_tick_integrates_swarm_and_logs_death() -> None:
     assert len(runner._death_log) == 1
 
 
+def test_runner_tick_does_not_call_update_signals() -> None:
+    runner = SimulationRunner()
+    runner.add_agent(ChinchillaAgent(sex="F"))
+    calls = {"n": 0}
+
+    def _count() -> int:
+        calls["n"] += 1
+        return 0
+
+    runner.swarm.update_signals = _count  # type: ignore[method-assign]
+    runner.tick(SimulationRunner.SIM_DT)
+    assert calls["n"] == 0
+
+
 def test_runner_writes_death_journal_with_cause(tmp_path) -> None:
     journal_path = tmp_path / "deaths.jsonl"
     runner = SimulationRunner(death_journal_path=journal_path)

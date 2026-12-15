@@ -14,7 +14,7 @@ Movement follows the shortest transition on `ADJACENT_ZONES`. Actions other than
 
 ### 2. Population tick
 
-`SimulationRunner.tick(dt)` performs: swarm synchronisation and signal update; shuffled calls of `agent.sim_step(dt)`; mortality checks and removal; reproduction checks and appearance of pending offspring; ecology update and periodic refill.
+`SimulationRunner.tick(dt)` performs: swarm synchronisation; shuffled calls of `agent.sim_step(dt)`; mortality checks and removal; reproduction checks and appearance of pending offspring; periodic resource refill. The runner does not call `swarm.update_signals` or `swarm.update_ecology`. Social perception in the colony goes through zones and the alarm call (`ChinchillaAgent._perceive`, `_perceive_alarm_calls`); extending it is #121.
 
 Deaths are appended to the runner memory and to the journal `logs/deaths.jsonl`. Each tick updates `births_this_step`, `deaths_this_step`, `total_births`, and `total_deaths`.
 
@@ -22,7 +22,7 @@ Refill is set by `REFILL_DAY_S` (600 s) and restores `food_pellets`, `hay`, and 
 
 ### 3. Swarm, interface, persistence, observer
 
-`ColonySwarmBridge` synchronises zones with three-dimensional coordinates and occupancy offsets, carries social signals through `SwarmEnvironment`, checks pairs against a compatibility threshold when a factory is present, and updates the ecological share.
+`ColonySwarmBridge` synchronises zones with three-dimensional coordinates and occupancy offsets, keeps `update_signals` for tests and callers outside the runner (the colony tick does not call it), checks pairs against a compatibility threshold when a factory is present, and exposes `update_ecology` for tests and the standalone swarm cycle.
 
 Interface: `src/gui.py` is the canonical launch; `src/colony_gui/app.py` is the pygame loop; `src/colony_gui/colony_gui.py` is the snapshot read-model. Display names are brought to the form with a sex suffix. The cage scene uses a background cache. Visual exclusivity of the wheel is aligned with the runtime lock. Sprite movement is smoothed between simulation ticks. Action sound is controlled by the key `M`. Mutual `mount_display` is accompanied by an overlay. A consolidated statistics panel is placed under the cage frame and shows time, abundance, mean age, mature females and males, females in estrus, pregnancy, births and deaths, social pairs, and bars for stress, energy, cohesion, extinction risk, and the levels of food, hay, and water. Panel text surfaces are cached.
 

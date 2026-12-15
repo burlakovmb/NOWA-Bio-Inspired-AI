@@ -42,7 +42,7 @@ class ActionChannel:
     nogo_weight: float = 0.5
     habit_strength: float = 0.0
 
-    selection_count: int = 0
+    selection_count: int = 0  # evaluated outcomes, one per episode
     success_count: int = 0
     failure_count: int = 0
     last_outcome: Optional[float] = None
