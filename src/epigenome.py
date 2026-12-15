@@ -371,6 +371,9 @@ class EpigenomeSnapshot:
 
                 existing_strength = _safe_float(existing.get("strength"), -1.0)
                 if noisy_strength > existing_strength:
+                    # The trace the agent already had keeps its disuse clock: a blend is not a use of it.
+                    if existing.get("last_reactivated_night") is not None:
+                        inherited["last_reactivated_night"] = existing["last_reactivated_night"]
                     target_cortex_patterns[existing_idx] = inherited
                     stats["patterns_injected"] += 1
                 else:

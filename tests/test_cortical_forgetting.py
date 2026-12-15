@@ -101,7 +101,11 @@ def _strip_masses(node):
 
 
 def test_legacy_pattern_masses_come_from_its_episode_count():
-    """A pattern saved before the sign was built from 5 episodes: 2 punished ones must not flip it."""
+    """A pattern saved before the sign was built from 5 episodes: 2 punished ones must not flip it.
+
+    A record that has only `negative_mass` is not such a save (no version wrote one): the codec leaves its positive
+    mass at the class default of 1.0 and does not take the episode count.
+    """
     encoded = encode_tree([CorticalPattern(GOOD, source_experiences=5)])
     _strip_masses(encoded)
     restored = decode_tree(encoded)[0]
@@ -564,3 +568,85 @@ def test_dopamine_does_not_keep_an_unused_pattern_alive():
     assert _idle_life_with_dopamine((1.0, 1.0), 0.9) == 15
     assert _idle_life_with_dopamine((0.0, 2.0), 0.0) == 25
     assert _idle_life_with_dopamine((0.0, 2.0), 0.9) == 27
+
+
+def test_an_empty_waking_context_reactivates_nothing():
+    cortex = CortexMemory()
+    pattern = cortex.store_pattern(GOOD)
+    _close(cortex)
+    _close(cortex)
+    # An empty context matches every pattern, as before #112, but it is not a use of any of them.
+    assert cortex.activate([]) == [pattern]
+    assert cortex._awake_reactivated == set()
+    stats = _close(cortex)
+    assert stats["cortex_reactivated"] == 0
+    assert pattern.last_reactivated_night == 0
+
+
+def test_an_epigenome_blend_keeps_the_stamp_of_a_pattern_the_agent_already_had():
+    factory, agent = _agent()
+    had = CorticalPattern(GOOD, source_experiences=3, positive_mass=2.0)
+    had.strength = 0.3
+    had.last_reactivated_night = 6
+    fresh = CorticalPattern(BAD, source_experiences=3, positive_mass=2.0)
+    fresh.strength = 0.3
+    agent.cortex.patterns = [had, fresh]
+    agent.cortex.night = 9
+    snapshot = EpigenomeSnapshot.from_dict({"patterns": [
+        {"context_signature": "threat:near", "action": "evade_1", "strength": 0.9, "reinforcement_count": 4},
+    ]})
+    stats = factory._inject_epigenome(agent, snapshot, 0.0, random.Random(1))
+    assert stats["patterns_injected"] == 1
+    blended = agent.cortex.patterns[0]
+    assert blended.strength == pytest.approx(0.9)
+    assert blended.last_reactivated_night == 6
+
+
+def test_the_capacity_is_declared_on_the_class_and_unset_by_default():
+    assert CortexMemory.capacity is None
+    cortex = CortexMemory()
+    for k in range(9):
+        cortex.store_pattern(("place:%02d" % k, "action:idle_1"))
+    assert _close(cortex)["cortex_evicted"] == 0 and len(cortex.patterns) == 9
+
+
+INERT = {
+    "strength_cap": None,
+    "initial_strength": 1.0,
+    "evidence_cap": None,
+    "idle_decay_per_night": 0.0,
+    "prune_strength": 0.0,
+    "capacity": None,
+    "dopamine_boost_reactivated_only": False,
+}
+
+
+def test_all_inert_settings_reproduce_the_cortex_before_issue_112_over_many_nights():
+    """Before #112: a new pattern at 1.0, +0.1 per store, every pattern times 1 + 0.05 * dopamine in each cycle,
+    masses that only add up, and nothing bounded or removed. The stamp and the night counter are bookkeeping.
+    Not covered by an inert value: one count per episode and one strength step per night inside deep_sleep.
+    """
+    cortex = CortexMemory()
+    for key, value in INERT.items():
+        setattr(cortex, key, value)
+    used = cortex.store_pattern(GOOD, source_experiences=30, positive_evidence=30.0)
+    idle = [
+        cortex.store_pattern(("place:%03d" % k, "action:idle_1"), positive_evidence=1.0, negative_evidence=1.0)
+        for k in range(300)
+    ]
+    nights, cycles, dopamine = 40, 3, 0.4
+    factor = (1.0 + 0.05 * dopamine) ** cycles
+    expected_used = 1.0
+    for _ in range(nights):
+        cortex.store_pattern(GOOD, source_experiences=5, positive_evidence=4.0, negative_evidence=1.0)
+        _boost(cortex, dopamine, cycles)
+        stats = _close(cortex)
+        assert (stats["cortex_rescaled"], stats["cortex_decayed"], stats["cortex_pruned"], stats["cortex_evicted"]) == (
+            0, 0, 0, 0)
+        expected_used = (expected_used + 0.1) * factor
+    assert len(cortex.patterns) == 301 and cortex.removal_counts == {"pruned": 0, "evicted": 0}
+    assert used.strength == pytest.approx(expected_used)
+    assert (used.positive_mass, used.negative_mass) == (30.0 + 4.0 * nights, 1.0 * nights)
+    for pattern in idle:
+        assert pattern.strength == pytest.approx(factor ** nights)
+        assert (pattern.positive_mass, pattern.negative_mass) == (1.0, 1.0)

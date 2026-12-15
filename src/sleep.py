@@ -134,9 +134,10 @@ class CortexMemory:
     idle_grace_nights = 3
     idle_decay_per_night = 0.15
     prune_strength = 0.1
-    # Above `capacity` (set by the host: AgentFactory 256, the colony 128; unset means no bound) the lowest
+    # Above `capacity` (set by the host: AgentFactory 256, the colony 128; None or 0 means no bound) the lowest
     # strength * (0.5 + 0.5 * |valence|) * eviction_recency ** idle_nights go first. A safety net for finite
     # resources: decay and pruning should normally keep the cortex below it.
+    capacity: Optional[int] = None
     eviction_recency = 0.8
     # The sleep dopamine boost strengthens only the patterns reactivated this night; an unused pattern gets
     # none, so dopamine cannot cancel its disuse decay. Inert: False, the boost of every pattern.
@@ -330,7 +331,9 @@ class CortexMemory:
             if all(c in p.signature for c in context):
                 p.activate()
                 activated.append(p)
-                awake.add(p.signature)
+                # An empty context matches every pattern and uses none of them.
+                if context:
+                    awake.add(p.signature)
         return activated
     
     def get_statistics(self) -> dict:
