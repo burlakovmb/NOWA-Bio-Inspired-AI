@@ -163,7 +163,8 @@ def test_punished_episodes_are_stored_in_cortex_with_negative_valence():
         assert bad, "Punished forage episodes must consolidate into cortex, not be dropped"
         assert all(p.valence > 0.0 for p in good)
         assert all(p.valence < 0.0 for p in bad)
-        assert all(float(p.strength) >= 1.0 for p in bad)
+        # Not weakened by the punishment: at least the strength of a fresh trace (issue #112 starts it below 1.0).
+        assert all(float(p.strength) >= agent.cortex.initial_strength for p in bad)
         # Offline replay still trains Go/NoGo from the punished episodes.
         assert agent.bg_action_channels["forage"].nogo_weight > 0.5
 
@@ -225,7 +226,8 @@ def test_cortical_pattern_without_a_sign_reads_as_an_endorsement():
 
     old_record = {"patterns": [{"context_signature": "threat:none", "action": "forage", "strength": 0.8, "reinforcement_count": 3}]}
     restored = EpigenomeSnapshot.from_dict(old_record).patterns[0]
-    assert (restored.positive_mass, restored.negative_mass) == (1.0, 0.0)
+    # Issue #112: the positive mass of a record without masses is its episode count, at least 1.
+    assert (restored.positive_mass, restored.negative_mass) == (3.0, 0.0)
 
     factory = AgentFactory(AgentConfig(actions=list(ACTIONS)))
     cortex = SimpleNamespace(patterns=[])

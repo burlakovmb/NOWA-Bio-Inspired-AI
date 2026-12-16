@@ -105,6 +105,11 @@ def _evidence_mass(value, default: float) -> float:
     return max(0.0, _safe_float(value, default))
 
 
+def _legacy_positive_mass(reinforcement) -> float:
+    """Positive evidence of a record without masses: every episode behind it endorsed it."""
+    return float(max(1, _safe_int(reinforcement, 1)))
+
+
 @dataclass(frozen=True)
 class InheritedAction:
     action_id: str
@@ -199,7 +204,7 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=_clamp(strength_raw, *PATTERN_STRENGTH_RANGE),
                     reinforcement_count=reinforcement,
-                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    positive_mass=_evidence_mass(row.get("positive_mass"), _legacy_positive_mass(reinforcement)),
                     negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )
@@ -366,6 +371,9 @@ class EpigenomeSnapshot:
 
                 existing_strength = _safe_float(existing.get("strength"), -1.0)
                 if noisy_strength > existing_strength:
+                    # The trace the agent already had keeps its disuse clock: a blend is not a use of it.
+                    if existing.get("last_reactivated_night") is not None:
+                        inherited["last_reactivated_night"] = existing["last_reactivated_night"]
                     target_cortex_patterns[existing_idx] = inherited
                     stats["patterns_injected"] += 1
                 else:
@@ -635,7 +643,7 @@ class EpigenomeSnapshot:
                     action=action,
                     strength=strength,
                     reinforcement_count=reinforcement_count,
-                    positive_mass=_evidence_mass(row.get("positive_mass"), 1.0),
+                    positive_mass=_evidence_mass(row.get("positive_mass"), _legacy_positive_mass(reinforcement_count)),
                     negative_mass=_evidence_mass(row.get("negative_mass"), 0.0),
                 )
             )

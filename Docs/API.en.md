@@ -840,7 +840,7 @@ Behavior notes:
 1. `inject(...)` mutates targets in place.
 2. `noise_level` is clamped to `[0.0, 1.0]`.
 3. Existing action/value keys are preserved (no overwrite).
-4. Pattern entries are replaced only if inherited `strength` is higher.
+4. Pattern entries are replaced only if inherited `strength` is higher. A replaced entry keeps its `last_reactivated_night` (issue #112).
 5. Returns transfer counters:
    - `patterns_injected`, `patterns_skipped`
    - `actions_injected`, `actions_skipped`

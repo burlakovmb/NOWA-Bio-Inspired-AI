@@ -28,7 +28,7 @@ Key goals:
 Environment-level configuration:
 - `actions`
 - `hippocampus_capacity`
-- `cortex_capacity`
+- `cortex_capacity` (enforced at the end of every `deep_sleep` night together with disuse forgetting; a host that only calls `sleep_cycle()` never closes a night, [issue #112](specs/issue-112-cortical-forgetting.en.md))
 - `sleep_cycles_default`
 - `intent_memory_enabled`
 - `environment_id`

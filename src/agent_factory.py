@@ -35,6 +35,22 @@ def _clamp(value: float, min_val: float, max_val: float) -> float:
     return max(min_val, min(max_val, float(value)))
 
 
+def _legacy_positive_mass(reinforcement: int) -> float:
+    """Positive evidence of a pattern row without masses: every episode behind it endorsed it."""
+    return float(max(1, int(reinforcement)))
+
+
+def _reactivation_stamp(value: Any) -> Optional[int]:
+    """A night of last reactivation is a whole non-negative number (3.0 reads as 3); anything else is no stamp."""
+    if isinstance(value, bool):
+        return None
+    try:
+        night = int(value)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return night if night >= 0 and night == value else None
+
+
 # Neuromodulator interaction matrix convention in NeuromodulatorField.update():
 # interaction[target] += W[target][source] * centered[source]
 # i.e. row = target modulator, column = source modulator.
@@ -845,10 +861,16 @@ class AgentFactory:
                             0,
                             int(_safe_float(pattern.get("reinforcement_count"), 0.0)),
                         ),
-                        "positive_mass": max(0.0, _safe_float(pattern.get("positive_mass"), 1.0)),
+                        "positive_mass": max(0.0, _safe_float(
+                            pattern.get("positive_mass"),
+                            _legacy_positive_mass(_safe_float(pattern.get("reinforcement_count"), 0.0)),
+                        )),
                         "negative_mass": max(0.0, _safe_float(pattern.get("negative_mass"), 0.0)),
                     }
                 )
+                stamp = _reactivation_stamp(pattern.get("last_reactivated_night"))
+                if stamp is not None:
+                    rows[-1]["last_reactivated_night"] = stamp
                 continue
 
             signature = tuple(getattr(pattern, "signature", ()) or ())
@@ -875,6 +897,9 @@ class AgentFactory:
                     "negative_mass": max(0.0, _safe_float(getattr(pattern, "negative_mass", 0.0), 0.0)),
                 }
             )
+            stamp = _reactivation_stamp(getattr(pattern, "last_reactivated_night", None))
+            if stamp is not None:
+                rows[-1]["last_reactivated_night"] = stamp
         return rows
 
     def _apply_cortex_patterns(self, cortex: Any, cortex_patterns: List[dict]) -> None:
@@ -894,15 +919,17 @@ class AgentFactory:
                 else (context_signature,)
             )
             reinforcement = max(1, int(_safe_float(row.get("reinforcement_count"), 1.0)))
-            # A row without masses comes from before patterns had a sign: an endorsement.
+            # A row without masses comes from before patterns had a sign: an endorsement by each episode.
             pattern = CorticalPattern(
                 signature=signature,
                 source_experiences=reinforcement,
-                positive_mass=max(0.0, _safe_float(row.get("positive_mass"), 1.0)),
+                positive_mass=max(0.0, _safe_float(row.get("positive_mass"), _legacy_positive_mass(reinforcement))),
                 negative_mass=max(0.0, _safe_float(row.get("negative_mass"), 0.0)),
             )
             pattern.strength = _safe_float(row.get("strength"), pattern.strength)
             pattern.activation_count = max(0, int(_safe_float(row.get("reinforcement_count"), 0.0)))
+            # Without a stamp (an inherited trace, an older row) the pattern reads as reactivated on the next night.
+            pattern.last_reactivated_night = _reactivation_stamp(row.get("last_reactivated_night"))
             materialized.append(pattern)
         setattr(cortex, "patterns", materialized)
 

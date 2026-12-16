@@ -322,10 +322,11 @@ python -m pytest -q
 ```python
 factor = 1.0 + (da * 0.05)
 for pattern in cortex.patterns:
-    pattern.strength *= factor
+    if cortex.reactivated_tonight(pattern):
+        pattern.strength = cortex.cap_strength(pattern.strength * factor)
 ```
 
-**Result:** Patterns under high DA are strengthened by 5–7%
+**Result:** Under high DA the patterns reactivated that night are strengthened by up to 5 % per cycle, up to the cap of 1.0. A pattern that was not used gets no boost, so dopamine does not cancel its disuse decay ([issue #112](specs/issue-112-cortical-forgetting.en.md)).
 
 ### Cortisol Effect (CORT > 0.4)
 

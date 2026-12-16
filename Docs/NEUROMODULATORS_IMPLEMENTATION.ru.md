@@ -324,10 +324,11 @@ python -m pytest -q
 ```python
 factor = 1.0 + (da * 0.05)
 for pattern in cortex.patterns:
-    pattern.strength *= factor
+    if cortex.reactivated_tonight(pattern):
+        pattern.strength = cortex.cap_strength(pattern.strength * factor)
 ```
 
-**Результат:** Паттерны с высоким DA усиливаются на 5-7%
+**Результат:** При высоком DA паттерны, реактивированные в эту ночь, усиливаются до 5 % за цикл, но не выше потолка 1.0. Неиспользованный паттерн надбавки не получает, поэтому дофамин не отменяет его затухание ([issue #112](specs/issue-112-cortical-forgetting.ru.md)).
 
 ### Эффект кортизола (CORT > 0.4)
 

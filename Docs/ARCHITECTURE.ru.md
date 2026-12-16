@@ -38,7 +38,8 @@ NOWA — универсальное когнитивное ядро, котор�
 │  Cortex (Semantic)             │
 │  ├─ Consolidated patterns       │
 │  ├─ Abstract knowledge          │
-│  └─ Modified only in sleep      │
+│  ├─ Modified only in sleep      │
+│  └─ Unused patterns fade (#112) │
 │                                 │
 └─────────────────────────────────┘
 ```
@@ -319,7 +320,7 @@ AffectiveState ←→ Neuromodulators
               ↓
          Consolidation (modified by neuromodulators)
               ↓
-        Cortex patterns updated
+        Cortex patterns updated; unused ones fade and are pruned (#112)
 ```
 
 ---

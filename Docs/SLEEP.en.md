@@ -27,6 +27,20 @@ Each `sleep_cycle` advances canonical affect by one slice of simulated sleep tim
 
 After all cycles, episodes in the batch are marked `consolidated = True` with `consolidated_reward` and `consolidated_revision`. A **second** sleep with no new episodes must not change stable fingerprint fields (`value_layer`, `slow_affect`, `visit_counts`, `strategies`) except SHY/down-scale side effects when cycles &gt; 0.
 
+Every `deep_sleep`, `cycles=0` included, ends with `SleepManager._close_night()`: weak temporal chains are forgotten (#86), and the cortex closes its night (`CortexMemory.close_night()`, next section).
+
+## Cortical forgetting (#112)
+
+The cortex counts time in nights (`CortexMemory.night`), one per `deep_sleep` call. A host that only calls `sleep_cycle()` never closes a night and gets no forgetting. In the colony one sleep bout holds several `deep_sleep` calls, so several cortical nights.
+
+- **Use.** A pattern is reactivated in a night when sleep stores or reinforces it, or when a non-empty waking context matched it (`CortexMemory.activate`). The waking match is only noted in a transient set; the stamp `last_reactivated_night` is written at the end of the night.
+- **Strength.** A new pattern starts at `0.5`, a store adds `0.1` once per night, and the cap is `1.0`. The sleep dopamine boost (`× (1 + 0.05 · dopamine)` per cycle) reaches only the patterns reactivated that night.
+- **Evidence.** When the two masses of a pattern total more than `20`, both shrink by one factor, so the valence is kept.
+- **Disuse.** A pattern not reactivated for more than 3 nights loses 15 % of its strength a night, or 7.5 % when its outcomes agree. Below `0.1` it is pruned: 14 or 25 nights after its last use.
+- **Capacity.** Above `cortex.capacity` the least retained patterns are evicted. This is a safety net for finite resources.
+
+Parameters, inert values and the biological basis: [specs/issue-112-cortical-forgetting.en.md](specs/issue-112-cortical-forgetting.en.md).
+
 `sleep(cycles=0)` runs the two-tier pass and marking **without** `sleep_cycle` (no SHY, no cortex multiply from cycles).
 
 ## Replay priority (ordering only)
