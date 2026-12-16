@@ -35,6 +35,71 @@ def _clamp(value: float, min_val: float, max_val: float) -> float:
     return max(min_val, min(max_val, float(value)))
 
 
+def _wakefulness_from_params(params: dict) -> tuple[float, float, float, float]:
+    """Circadian amplitude, phase, accumulation rate, and recovery rate.
+
+    Rates are ``WakefulnessState`` class constants times the gene factors.
+    A host that compresses simulation time keeps that scale outside these rates.
+    """
+    wakefulness_params = (params or {}).get("wakefulness", {}) or {}
+    amplitude = _safe_float(
+        wakefulness_params.get(
+            "circadian_amplitude",
+            GENE_REGISTRY["wk_circadian_amplitude"].default,
+        ),
+        GENE_REGISTRY["wk_circadian_amplitude"].default,
+    )
+    phase = _safe_float(
+        wakefulness_params.get(
+            "circadian_phase",
+            GENE_REGISTRY["wk_circadian_phase"].default,
+        ),
+        GENE_REGISTRY["wk_circadian_phase"].default,
+    )
+    accumulation_factor = _safe_float(
+        wakefulness_params.get(
+            "accumulation_rate_factor",
+            GENE_REGISTRY["wk_accumulation_factor"].default,
+        ),
+        GENE_REGISTRY["wk_accumulation_factor"].default,
+    )
+    recovery_factor = _safe_float(
+        wakefulness_params.get(
+            "recovery_rate_factor",
+            GENE_REGISTRY["wk_recovery_factor"].default,
+        ),
+        GENE_REGISTRY["wk_recovery_factor"].default,
+    )
+    accumulation_rate = max(
+        0.0,
+        float(WakefulnessState.ACCUMULATION_RATE) * max(0.0, accumulation_factor),
+    )
+    recovery_rate = max(
+        0.0,
+        float(WakefulnessState.RECOVERY_RATE) * max(0.0, recovery_factor),
+    )
+    return max(0.0, amplitude), phase, accumulation_rate, recovery_rate
+
+
+def _apply_wakefulness_from_params(wakefulness: WakefulnessState, params: dict) -> None:
+    amplitude, phase, accumulation_rate, recovery_rate = _wakefulness_from_params(params)
+    wakefulness.circadian_amplitude = amplitude
+    wakefulness.circadian_phase = phase
+    wakefulness.accumulation_rate = accumulation_rate
+    wakefulness.recovery_rate = recovery_rate
+
+
+def _hippocampus_similarity_threshold(params: dict) -> float:
+    threshold = _safe_float(
+        ((params or {}).get("hippocampus", {}) or {}).get(
+            "similarity_threshold",
+            GENE_REGISTRY["lr_similarity_threshold"].default,
+        ),
+        GENE_REGISTRY["lr_similarity_threshold"].default,
+    )
+    return _clamp(threshold, 0.0, 1.0)
+
+
 def _legacy_positive_mass(reinforcement: int) -> float:
     """Positive evidence of a pattern row without masses: every episode behind it endorsed it."""
     return float(max(1, int(reinforcement)))
@@ -281,16 +346,9 @@ class AgentFactory:
             return EpigenomeSnapshot.empty()
 
     def _build_hippocampus(self, params: dict) -> NOWAHippocampus:
-        threshold = _safe_float(
-            ((params or {}).get("hippocampus", {}) or {}).get(
-                "similarity_threshold",
-                GENE_REGISTRY["lr_similarity_threshold"].default,
-            ),
-            GENE_REGISTRY["lr_similarity_threshold"].default,
-        )
         return NOWAHippocampus(
             max_experiences=max(1, int(self.config.hippocampus_capacity)),
-            activation_similarity_threshold=_clamp(threshold, 0.0, 1.0),
+            activation_similarity_threshold=_hippocampus_similarity_threshold(params),
         )
 
     def _build_cortex(self, params: dict) -> CortexMemory:
@@ -326,47 +384,8 @@ class AgentFactory:
         return manager
 
     def _build_wakefulness(self, params: dict) -> WakefulnessState:
-        wakefulness_params = (params or {}).get("wakefulness", {}) or {}
-        amplitude = _safe_float(
-            wakefulness_params.get(
-                "circadian_amplitude",
-                GENE_REGISTRY["wk_circadian_amplitude"].default,
-            ),
-            GENE_REGISTRY["wk_circadian_amplitude"].default,
-        )
-        phase = _safe_float(
-            wakefulness_params.get(
-                "circadian_phase",
-                GENE_REGISTRY["wk_circadian_phase"].default,
-            ),
-            GENE_REGISTRY["wk_circadian_phase"].default,
-        )
-        accumulation_factor = _safe_float(
-            wakefulness_params.get(
-                "accumulation_rate_factor",
-                GENE_REGISTRY["wk_accumulation_factor"].default,
-            ),
-            GENE_REGISTRY["wk_accumulation_factor"].default,
-        )
-        recovery_factor = _safe_float(
-            wakefulness_params.get(
-                "recovery_rate_factor",
-                GENE_REGISTRY["wk_recovery_factor"].default,
-            ),
-            GENE_REGISTRY["wk_recovery_factor"].default,
-        )
-        wakefulness = WakefulnessState(
-            circadian_amplitude=max(0.0, amplitude),
-            circadian_phase=phase,
-        )
-        wakefulness.accumulation_rate = max(
-            0.0,
-            float(WakefulnessState.ACCUMULATION_RATE) * max(0.0, accumulation_factor),
-        )
-        wakefulness.recovery_rate = max(
-            0.0,
-            float(WakefulnessState.RECOVERY_RATE) * max(0.0, recovery_factor),
-        )
+        wakefulness = WakefulnessState()
+        _apply_wakefulness_from_params(wakefulness, params)
         return wakefulness
 
     def _apply_genome_to_agent(self, agent: Agent, params: dict) -> None:
@@ -556,6 +575,25 @@ class AgentFactory:
                 ),
             ),
         )
+
+        _warn_and_continue(
+            "wakefulness",
+            lambda: _apply_wakefulness_from_params(agent.wakefulness, params),
+        )
+        _warn_and_continue(
+            "hippocampus.similarity_threshold",
+            lambda: setattr(
+                agent.hippocampus,
+                "activation_similarity_threshold",
+                _hippocampus_similarity_threshold(params),
+            ),
+        )
+        # sleep.consolidation_threshold stays on the manager built in
+        # _build_sleep_manager. This method does not write
+        # stability_index_threshold, so a second apply is idempotent for a
+        # factory agent and a host that keeps its own gate is not moved to
+        # the registry default (0.3). Порог 0.3 включается только после
+        # сравнения C2.
 
         autonomous_params = (params or {}).get("autonomous", {}) or {}
         _warn_and_continue(
