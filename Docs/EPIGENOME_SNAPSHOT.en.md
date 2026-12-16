@@ -93,6 +93,7 @@ Behaviour:
 Conflict policy:
 1. actions and values: existing keys are not overwritten
 2. patterns: an existing context entry is replaced only if the inherited `strength` is higher
+3. a replaced entry keeps its own `last_reactivated_night`, and a new entry has none: the parent's night counter means nothing to the receiver, so an inherited trace reads as reactivated on the receiver's next night ([issue #112](specs/issue-112-cortical-forgetting.en.md))
 
 Noise behaviour:
 1. `noise_level` is clamped to `[0.0, 1.0]`

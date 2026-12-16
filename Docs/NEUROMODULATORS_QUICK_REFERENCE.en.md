@@ -35,12 +35,12 @@ Where:
 | Parameter | Value |
 |----------|----------|
 | Increases when | Positive reward (reward > 0) |
-| Affects | Strengthening of cortical patterns during sleep |
+| Affects | Strengthening during sleep of the cortical patterns reactivated that night |
 | Range | 0.0 – 1.0 |
 | Growth coefficient | +0.25 when reward > 0; −0.10×\|reward\| when reward < 0 |
 | Decay | Exponential toward 0.1 |
 
-**Effect during sleep:**
+**Effect during sleep** (only for a pattern reactivated that night; the strength is capped at 1.0, issue #112):
 ```
 pattern.strength *= (1.0 + dopamine * 0.05)
 ```

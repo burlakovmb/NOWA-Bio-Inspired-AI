@@ -36,7 +36,8 @@ See [Docs/architecture/two-tier-plasticity.en.md](../Docs/architecture/two-tier-
 │  Cortex (Semantic)             │
 │  ├─ Consolidated patterns       │
 │  ├─ Abstract knowledge          │
-│  └─ Modified only in sleep      │
+│  ├─ Modified only in sleep      │
+│  └─ Unused patterns fade (#112) │
 │                                 │
 └─────────────────────────────────┘
 ```

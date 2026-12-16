@@ -28,6 +28,8 @@ A NO_ACTION decision is executed as the last executed action (the host default),
 
 ``--cortex KEY=VALUE`` (repeatable) runs a variant of the #112 forgetting for the Phase 6 sweep; see
 ``apply_cortex_settings``. A ``nights`` sample carries ``removals``: the ``close_night`` statistics summed so far.
+The row also carries ``removed`` (what pruning and capacity removed, by action, valence, idle nights and waking use)
+and ``night_runs`` (how many nights in a row passed between two waking uses of the cortex).
 """
 
 from __future__ import annotations
@@ -38,6 +40,7 @@ import os
 import random
 import sys
 import time
+import weakref
 from collections import Counter
 from pathlib import Path
 from unittest.mock import patch
@@ -54,6 +57,10 @@ ARMS = {
 }
 TAIL_BLOCKS = 3
 CORTEX_TOTALS: Counter = Counter()
+# What close_night removed: "kind|action|valence class|idle nights class|used or never matched awake" -> count.
+CORTEX_REMOVED: Counter = Counter()
+# Nights in a row without a waking match in between -> how often; 12 means 12+. A run still open at the end is not counted.
+CORTEX_NIGHT_RUNS: Counter = Counter()
 SLEEP_SECONDS = 300.0
 STEP_SECONDS = 1.5
 
@@ -225,6 +232,8 @@ def run_nights(seed: int, world: str, nights: int, places: int, drift_every: int
     clock = [1_000_000.0]
     samples = []
     CORTEX_TOTALS.clear()
+    CORTEX_REMOVED.clear()
+    CORTEX_NIGHT_RUNS.clear()
     with patch("time.time", side_effect=lambda: clock[0]):
         agent = spawn(seed, 128, 96)
         driver = Driver(agent, clock)
@@ -254,7 +263,8 @@ def run_nights(seed: int, world: str, nights: int, places: int, drift_every: int
                 if world == "reversal":
                     row["threat_forage_valence"] = threat_forage_valence(agent)
                 samples.append(row)
-    return {"seed": seed, "world": world, "nights": nights, "samples": samples}
+    return {"seed": seed, "world": world, "nights": nights, "samples": samples,
+            "removed": dict(CORTEX_REMOVED), "night_runs": {str(k): v for k, v in CORTEX_NIGHT_RUNS.items()}}
 
 
 def apply_cortex_settings(settings: list) -> None:
@@ -269,7 +279,8 @@ def apply_cortex_settings(settings: list) -> None:
     - ``salience=evidence``: the decay factor uses ``min(1, (pos + neg) / evidence_cap)`` instead of ``|valence|``.
 
     The statistics of every ``close_night`` are summed into ``CORTEX_TOTALS``, so a colony counts the animals that
-    died as well.
+    died as well. ``CORTEX_REMOVED`` records every pattern removed by pruning or by capacity, and
+    ``CORTEX_NIGHT_RUNS`` the number of nights that passed in a row with no waking match in between.
     """
     import sleep  # noqa: E402
 
@@ -286,8 +297,14 @@ def apply_cortex_settings(settings: list) -> None:
     if not hasattr(cls, "close_night"):
         return
     original_close = cls.close_night
+    nights_in_a_row = weakref.WeakKeyDictionary()
 
     def close_night(self, *args, **kwargs):
+        run = nights_in_a_row.get(self, 0)
+        if run and getattr(self, "_awake_reactivated", None):
+            CORTEX_NIGHT_RUNS[min(run, 12)] += 1
+            run = 0
+        nights_in_a_row[self] = run + 1
         stats = original_close(self, *args, **kwargs)
         CORTEX_TOTALS.update(stats)
         return stats
@@ -319,6 +336,34 @@ def apply_cortex_settings(settings: list) -> None:
             return decayed
 
         cls._decay_idle = decay_idle
+    cls._prune = _tracked_removal("pruned", cls._prune)
+    cls._evict_over_capacity = _tracked_removal("evicted", cls._evict_over_capacity)
+
+
+def _tracked_removal(kind: str, original):
+    """Wrap a removal step of ``CortexMemory`` so that every removed pattern is counted in ``CORTEX_REMOVED``."""
+
+    def step(self, *args):
+        before = list(self.patterns)
+        count = original(self, *args)
+        if count:
+            kept = {id(p) for p in self.patterns}
+            night = int(getattr(self, "night", 0) or 0)
+            for p in before:
+                if id(p) not in kept:
+                    CORTEX_REMOVED[_removed_key(kind, p, self._idle_nights(p, night))] += 1
+        return count
+
+    return step
+
+
+def _removed_key(kind: str, pattern, idle: int) -> str:
+    action = next((str(t)[7:] for t in pattern.signature if str(t).startswith("action:")), "-")
+    valence = float(pattern.valence)
+    sign = "neg" if valence <= -1.0 / 3.0 else "pos" if valence >= 1.0 / 3.0 else "mixed"
+    idle_class = "0" if idle <= 0 else "1-3" if idle <= 3 else "4-7" if idle <= 7 else "8+"
+    used = "used" if int(getattr(pattern, "activation_count", 0)) > 0 else "never"
+    return "|".join((kind, action, sign, idle_class, used))
 
 
 class _null:

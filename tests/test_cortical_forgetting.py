@@ -561,13 +561,33 @@ def _idle_life_with_dopamine(valence_masses, dopamine):
 
 
 def test_dopamine_does_not_keep_an_unused_pattern_alive():
-    # At dopamine 0.9 three boosts a night are x1.141, more than the decay of an ambivalent pattern (x0.85):
-    # with a boost of every pattern the trace would never be pruned. Only the night that stores the pattern
-    # boosts it (0.5 -> 0.571), which adds one night to the 14 and two to the 25 of the test above.
+    # At dopamine 0.9 three boosts a night are x1.141. A boost of every pattern outweighs the decay of a
+    # strongly signed pattern (x0.925), which is then never pruned, and keeps an ambivalent one (x0.85) for
+    # 75 nights. Only the night that stores the pattern boosts it (0.5 -> 0.571), which adds one night to
+    # the 14 and two to the 25 of the test above.
     assert _idle_life_with_dopamine((1.0, 1.0), 0.0) == 14
     assert _idle_life_with_dopamine((1.0, 1.0), 0.9) == 15
     assert _idle_life_with_dopamine((0.0, 2.0), 0.0) == 25
     assert _idle_life_with_dopamine((0.0, 2.0), 0.9) == 27
+
+
+def test_a_real_night_boosts_what_was_reactivated_before_it_closes():
+    """deep_sleep boosts in its cycles, before close_night advances the night, and passes an idle pattern by."""
+    _factory, agent = _agent(5)
+    cortex = agent.cortex
+    idle = cortex.store_pattern(BAD)
+    matched = cortex.store_pattern(GOOD)
+    reinforced = cortex.store_pattern(("place:1", "action:idle_1"))
+    _close(cortex)
+    cortex.activate(["action:evade_1"])
+    cortex.store_pattern(("place:1", "action:idle_1"))
+    agent.sleep_manager.neuromodulators.dopamine = 0.9
+    agent.sleep(cycles=3)
+    start = cortex.initial_strength
+    assert cortex.night == 2
+    assert idle.strength == pytest.approx(start)
+    assert matched.strength == pytest.approx(start * 1.045 ** 3)
+    assert reinforced.strength == pytest.approx((start + 0.1) * 1.045 ** 3)
 
 
 def test_an_empty_waking_context_reactivates_nothing():
@@ -600,6 +620,11 @@ def test_an_epigenome_blend_keeps_the_stamp_of_a_pattern_the_agent_already_had()
     blended = agent.cortex.patterns[0]
     assert blended.strength == pytest.approx(0.9)
     assert blended.last_reactivated_night == 6
+    bare = CorticalPattern(GOOD, source_experiences=3, positive_mass=2.0)  # no stamp: the blend adds none
+    bare.strength = 0.3
+    agent.cortex.patterns = [bare]
+    assert factory._inject_epigenome(agent, snapshot, 0.0, random.Random(1))["patterns_injected"] == 1
+    assert agent.cortex.patterns[0].last_reactivated_night is None
 
 
 def test_the_capacity_is_declared_on_the_class_and_unset_by_default():
