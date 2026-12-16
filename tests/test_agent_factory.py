@@ -310,3 +310,66 @@ def test_spawn_uses_lifespan_factor_from_genome():
 
     assert agent.mortality_system.max_lifespan_steps == 6000
     assert agent.expected_lifetime_steps == 6000
+
+
+def _component_genes(agent) -> tuple:
+    wake = agent.wakefulness
+    return (
+        wake.circadian_amplitude,
+        wake.circadian_phase,
+        wake.accumulation_rate,
+        wake.recovery_rate,
+        agent.hippocampus.activation_similarity_threshold,
+        agent.sleep_manager.stability_index_threshold,
+    )
+
+
+def test_apply_genome_matches_build_and_second_apply_is_idempotent():
+    from wakefulness import WakefulnessState
+
+    factory = _make_factory()
+    genome = _make_custom_genome(
+        wk_circadian_amplitude=0.42,
+        wk_circadian_phase=0.8,
+        wk_accumulation_factor=1.5,
+        wk_recovery_factor=0.5,
+        lr_similarity_threshold=0.45,
+        lr_consolidation_threshold=0.22,
+    )
+    agent = factory.spawn(genome)
+
+    assert abs(agent.wakefulness.circadian_amplitude - 0.42) < 1e-12
+    assert abs(agent.wakefulness.circadian_phase - 0.8) < 1e-12
+    assert abs(agent.wakefulness.accumulation_rate - (WakefulnessState.ACCUMULATION_RATE * 1.5)) < 1e-12
+    assert abs(agent.wakefulness.recovery_rate - (WakefulnessState.RECOVERY_RATE * 0.5)) < 1e-12
+    assert abs(agent.hippocampus.activation_similarity_threshold - 0.45) < 1e-12
+    assert abs(agent.sleep_manager.stability_index_threshold - 0.22) < 1e-12
+
+    hippocampus_id = id(agent.hippocampus)
+    sleep_id = id(agent.sleep_manager)
+    wake_id = id(agent.wakefulness)
+    agent.wakefulness.wakefulness = 0.4
+    before = _component_genes(agent)
+
+    factory._apply_genome_to_agent(agent, genome.to_agent_params())
+
+    assert _component_genes(agent) == before
+    assert abs(agent.wakefulness.wakefulness - 0.4) < 1e-12
+    assert id(agent.hippocampus) == hippocampus_id
+    assert id(agent.sleep_manager) == sleep_id
+    assert id(agent.wakefulness) == wake_id
+    assert agent.sleep_manager.hippocampus is agent.hippocampus
+
+
+def test_second_apply_leaves_factory_consolidation_on_the_gene():
+    factory = _make_factory()
+    agent = factory.spawn(GenomeVector.default())
+    gene_default = float(GENE_REGISTRY["lr_consolidation_threshold"].default)
+
+    assert abs(agent.sleep_manager.stability_index_threshold - gene_default) < 1e-12
+    assert abs(gene_default - 0.5) > 1e-9
+
+    factory._apply_genome_to_agent(agent, agent.genome.to_agent_params())
+
+    assert abs(agent.sleep_manager.stability_index_threshold - gene_default) < 1e-12
+    assert abs(agent.hippocampus.activation_similarity_threshold - 0.6) < 1e-12

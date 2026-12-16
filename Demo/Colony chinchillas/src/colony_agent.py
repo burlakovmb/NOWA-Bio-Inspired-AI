@@ -84,6 +84,10 @@ SLEEP_RECOVERY_DURATION_FACTOR = 22.0
 SLEEP_CONSOLIDATION_INTERVAL_S = 900.0
 SLEEP_MAX_CONSOLIDATION_CYCLES_PER_TICK = 2
 WAKEFULNESS_ACCUMULATION_FACTOR = 30.0
+# Colony consolidation gate. ``lr_consolidation_threshold`` (registry
+# default 0.3) is not copied onto this host. Порог 0.3 включается только
+# после сравнения C2.
+COLONY_STABILITY_INDEX_THRESHOLD = 0.5
 # UI speed 1 uses this step (colony_gui.app.SIM_BASE_STEP_S). A faster
 # setting stretches one decision over a longer dt. The body still
 # integrates in these slices, so rest and cost stay on the 1x clock.
@@ -177,12 +181,23 @@ def colony_expected_wake_interval_s() -> float:
     ``WAKEFULNESS_ACCUMULATION_FACTOR`` physiological seconds, and
     physiological sleep pressure climbs at ``WakefulnessState.ACCUMULATION_RATE``.
     The value uses the same seconds ``sim_step`` passes as ``dt``.
+    ``wk_accumulation_factor`` scales an animal's own rate and does not
+    change this interval. The default factor 1.0 matches it.
     """
     span = SLEEP_WAKEFULNESS_THRESHOLD * (1.0 - SLEEP_HYSTERESIS)
     per_sim_second = WAKEFULNESS_ACCUMULATION_FACTOR * float(WakefulnessState.ACCUMULATION_RATE)
     if per_sim_second <= 0.0:
         return 3600.0
     return span / per_sim_second
+
+
+def pin_colony_consolidation_threshold(sleep_manager: SleepManager) -> None:
+    """Hold the colony consolidation gate at ``COLONY_STABILITY_INDEX_THRESHOLD``.
+
+    ``lr_consolidation_threshold`` is not applied. Порог 0.3 включается
+    только после сравнения C2.
+    """
+    sleep_manager.stability_index_threshold = float(COLONY_STABILITY_INDEX_THRESHOLD)
 
 
 def _host_dt(dt: float) -> float:
@@ -313,6 +328,7 @@ class ChinchillaAgent(Agent):
         selector = ActionSelector(actions=list(self.base_abilities))
         intent_memory = IntentMemory()
         sleep_manager = SleepManager(hippocampus, cortex, intent_memory=intent_memory)
+        pin_colony_consolidation_threshold(sleep_manager)
 
         super().__init__(
             hippocampus=hippocampus,
@@ -506,6 +522,7 @@ class ChinchillaAgent(Agent):
                     )
             except Exception:
                 pass
+            pin_colony_consolidation_threshold(self.sleep_manager)
         self._anchor_alarm_stress()
 
     @property
@@ -3496,6 +3513,7 @@ class ChinchillaAgent(Agent):
                     )._apply_genome_to_agent(
                         self, params
                     )
+                pin_colony_consolidation_threshold(self.sleep_manager)
             except (TypeError, ValueError, AttributeError, ArithmeticError, RuntimeError) as exc:
                 logger.warning(
                     "genome recombination failed for offspring of %s: %s",

@@ -36,6 +36,8 @@ The wall-clock fallback in `Agent._advance_host_clock` is not used and is not mo
 
 That is `0.21 * 16 * 3600 / 30 = 403.2` simulation seconds: the steady gap between sleep bouts, in the same units as `dt`. `tau_labile_s` stays the core default (`1.0 *` that interval). The first bout from full rest is longer; the configured value is the repeating wake, not the 3600 s core fallback.
 
+A genome scales the instance rates on top of that clock. `wk_accumulation_factor` multiplies `WakefulnessState.ACCUMULATION_RATE`, and `wk_recovery_factor` multiplies `WakefulnessState.RECOVERY_RATE`. Neither factor replaces `WAKEFULNESS_ACCUMULATION_FACTOR` (30) or `SLEEP_RECOVERY_DURATION_FACTOR` (22). `colony_expected_wake_interval_s()` stays on the class accumulation rate, so the default factor 1.0 still matches the 403.2 s interval.
+
 Colony sleep consolidation is unchanged: `_apply_sleep_recovery` still calls `Agent.sleep(cycles, sleep_duration_seconds=0.0)` after `SLEEP_CONSOLIDATION_INTERVAL_S` of compressed sleep. That call is the stable writer.
 
 ## 3. What may be written while awake
@@ -47,7 +49,7 @@ Fast affect (axis position on `affective_space`) remains state and may move whil
 ## 4. Initialization and load
 
 - `register_action_channel` enters `initializing()` itself (core, owner decision after PR B). The colony does not assign `go_weight` / `nogo_weight` / `habit_strength` directly.
-- A genome passed to the constructor, and a recombined genome on a newborn, is applied inside `initializing()`.
+- A genome passed to the constructor, and a recombined genome on a newborn, is applied inside `initializing()`. The same application runs on load. It writes wakefulness amplitude, phase, and the two rate factors, and `hippocampus.activation_similarity_threshold`. `lr_consolidation_threshold` is not copied onto the colony `SleepManager`. The gate stays `COLONY_STABILITY_INDEX_THRESHOLD` (0.5). Порог 0.3 включается только после сравнения C2. No genome keeps the constructor: hippocampus threshold 0.6, consolidation 0.5, and a default `WakefulnessState`. A default genome matches those values; consolidation stays 0.5 even though the gene's registry default is 0.3.
 - `ColonyStorage` builds a new agent (habit seed and channels included) and restores saved physiology, fast affect, and social fields inside `initializing()`. The colony JSON does not store Q/V or habit tables; those stay on the fresh agent until the next `Agent.sleep()`.
 
 ## 5. Check
