@@ -30,7 +30,7 @@ from intent_memory import IntentMemory, IntentTrace
 from labile_layer import PlasticityConfig
 from learning_guard import initializing
 from mortality import MortalitySystem
-from reproduction import ReproductiveSystem
+from reproduction import ReproductiveSystem, compute_compatibility
 from selector import ActionSelector
 from sleep import SleepManager
 from wakefulness import WakefulnessState
@@ -119,6 +119,8 @@ MOUNT_DISPLAY_INITIATOR_MIN_AFFINITY = 0.22
 MOUNT_DISPLAY_ACCEPT_MIN_AFFINITY = 0.18
 MOUNT_DISPLAY_ESTRUS_MIN_VALUE = 0.35
 MOUNT_DISPLAY_MIN_DRIVE_SCORE = 0.20
+# Added to an already eligible mount_display score. It never rejects a partner.
+COMPATIBILITY_WEIGHT = 0.25
 
 # Energy penalties when resources are missing (per metabolism tick ~1s)
 RESOURCE_MISSING_ENERGY_PENALTY_PER_S = 0.02
@@ -206,6 +208,51 @@ def _host_dt(dt: float) -> float:
 
 def _clamp(value: float, lower: float, upper: float) -> float:
     return max(lower, min(upper, value))
+
+
+def _snapshot_float(value: object, default: float = 0.0) -> float:
+    """Same cast as ``ColonySwarmBridge._safe_float``."""
+    try:
+        return float(value)  # host state is untyped
+    except (TypeError, ValueError):
+        return default
+
+
+def _pair_genome_distance(agent_a: object, agent_b: object) -> float | None:
+    """Same pairwise distance as ``ColonySwarmBridge._genome_distance``.
+
+    A missing genome leaves the distance unset. ``compute_compatibility`` then
+    uses a genome bonus of 0.5.
+    """
+    genome_a = getattr(agent_a, "genome", None)
+    genome_b = getattr(agent_b, "genome", None)
+    if genome_a is None or genome_b is None or not hasattr(genome_a, "distance"):
+        return None
+    try:
+        return _clamp(float(genome_a.distance(genome_b)), 0.0, 1.0)
+    except Exception:
+        return None
+
+
+def _reproduction_snapshot(agent: object, genome_distance: float | None) -> dict[str, object]:
+    """Same fields as ``ColonySwarmBridge._build_reproduction_snapshot``."""
+    affective_axes = getattr(getattr(agent, "affective_space", None), "axes", {}) or {}
+    reproductive = getattr(agent, "reproductive_system", None)
+    getter = getattr(affective_axes, "get", lambda *_args: 0.0)
+    return {
+        "genome_distance": genome_distance,
+        "valence": _clamp(_snapshot_float(getter("valence", 0.0), 0.0), -1.0, 1.0),
+        "cortisol": _clamp(
+            _snapshot_float(getattr(getattr(agent, "neuromodulators", None), "cortisol", 0.0), 0.0),
+            0.0,
+            1.0,
+        ),
+        "reproductive_drive": _clamp(
+            _snapshot_float(getattr(reproductive, "reproductive_drive", 0.0), 0.0),
+            0.0,
+            1.0,
+        ),
+    }
 
 
 def _coerce_finite(value: object, default: float = 0.0) -> float:
@@ -1333,9 +1380,23 @@ class ChinchillaAgent(Agent):
             bias += 0.65
         return bias
 
+    def _mating_compatibility(self, other: "ChinchillaAgent") -> float | None:
+        """Pair compatibility used only to rank. ``None`` means the call failed."""
+        distance = _pair_genome_distance(self, other)
+        try:
+            return float(
+                compute_compatibility(
+                    _reproduction_snapshot(self, distance),
+                    _reproduction_snapshot(other, distance),
+                )
+            )
+        except Exception:
+            return None
+
     def _courtship_target(self) -> "ChinchillaAgent | None":
         if self.sex != "M" or not self.is_mature:
             return None
+        eligible: list[ChinchillaAgent] = []
         for perceived in self.perceived_others:
             if perceived.public_state.sex != "F":
                 continue
@@ -1347,8 +1408,19 @@ class ChinchillaAgent(Agent):
             heat = candidate.heat_cycle
             if heat is None or heat.phase != "estrus":
                 continue
-            return candidate
-        return None
+            eligible.append(candidate)
+        if not eligible:
+            return None
+        best = eligible[0]
+        best_compatibility: float | None = None
+        for candidate in eligible:
+            compatibility = self._mating_compatibility(candidate)
+            if compatibility is None:
+                return eligible[0]
+            if best_compatibility is None or compatibility > best_compatibility:
+                best = candidate
+                best_compatibility = compatibility
+        return best
 
     def _apply_unmet_need_cost(self, dt: float) -> None:
         """Ignored hunger, thirst, and sleep spend energy when the policy owns them."""
@@ -2678,7 +2750,9 @@ class ChinchillaAgent(Agent):
             mating_drive = self._reproductive_drive_score()
             if mating_drive >= MOUNT_DISPLAY_MIN_DRIVE_SCORE:
                 affinity_gate = max(0.12, MOUNT_DISPLAY_INITIATOR_MIN_AFFINITY - (0.18 * mating_drive))
-                scored_candidates: list[tuple[float, ChinchillaAgent]] = []
+                base_scores: list[tuple[float, ChinchillaAgent]] = []
+                ranked_scores: list[tuple[float, ChinchillaAgent]] = []
+                compatibility_failed = False
                 for perceived in nearby_known:
                     if perceived.public_state.sex != "F":
                         continue
@@ -2699,10 +2773,18 @@ class ChinchillaAgent(Agent):
                     score = perceived.known.affinity + 0.32 + (0.22 * mating_drive) + (0.16 * heat.urgency())
                     if perceived.public_state.is_receptive:
                         score += 0.05
-                    scored_candidates.append((score, candidate))
-                if scored_candidates:
-                    scored_candidates.sort(key=lambda item: item[0], reverse=True)
-                    return "mount_display", scored_candidates[0][1]
+                    compatibility = self._mating_compatibility(candidate)
+                    if compatibility is None:
+                        compatibility_failed = True
+                        ranked = score
+                    else:
+                        ranked = score + (COMPATIBILITY_WEIGHT * compatibility)
+                    base_scores.append((score, candidate))
+                    ranked_scores.append((ranked, candidate))
+                if base_scores:
+                    chosen = base_scores if compatibility_failed else ranked_scores
+                    chosen.sort(key=lambda item: item[0], reverse=True)
+                    return "mount_display", chosen[0][1]
 
         if not contacts:
             return None, None
