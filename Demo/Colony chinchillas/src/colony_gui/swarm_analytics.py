@@ -2,11 +2,19 @@
 
 from __future__ import annotations
 
+import sys
 from collections import Counter, defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from math import sqrt
+from pathlib import Path
 from typing import Any
+
+ROOT_SRC_PATH = Path(__file__).resolve().parents[4] / "src"
+if str(ROOT_SRC_PATH) not in sys.path:
+    sys.path.insert(0, str(ROOT_SRC_PATH))
+
+from fitness import FitnessEvaluator
 
 from .i18n import gene_label, label, tr
 
@@ -102,6 +110,23 @@ class EvolutionaryForecast:
 
 
 @dataclass
+class AnimalFitnessRow:
+    """Per-agent fitness criteria for the swarm analytics overlay."""
+
+    agent_id: str
+    name: str
+    generation: int
+    longevity: float
+    affective_range: float
+    prediction_skill: float
+    stress_resilience: float
+    behavioral_diversity: float
+    learning_efficiency: float
+    memory_quality: float
+    scalar_score: float
+
+
+@dataclass
 class SwarmAnalytics:
     """Full analytical snapshot of the colony."""
 
@@ -130,6 +155,7 @@ class SwarmAnalytics:
     std_hippocampus_size: float = 0.0
     mean_cortex_patterns: float = 0.0
     std_cortex_patterns: float = 0.0
+    fitness_rows: list[AnimalFitnessRow] = field(default_factory=list)
 
 
 TRACKED_GENE_GROUPS: dict[str, list[str]] = {
@@ -794,6 +820,37 @@ def _empty_social() -> SocialStructure:
     return SocialStructure(0, 0, 0, 0, 0.0, 0.0, 0)
 
 
+def _build_fitness_rows(living_agents: list[Any]) -> list[AnimalFitnessRow]:
+    rows: list[AnimalFitnessRow] = []
+    try:
+        evaluator = FitnessEvaluator()
+    except Exception:
+        return rows
+    for agent in living_agents:
+        try:
+            fitness = evaluator.evaluate(agent)
+            scalar = evaluator.scalar_score(fitness)
+            display_name = str(getattr(agent, "name", "") or "").strip() or fitness.agent_id
+            rows.append(
+                AnimalFitnessRow(
+                    agent_id=fitness.agent_id,
+                    name=display_name,
+                    generation=fitness.generation,
+                    longevity=fitness.longevity,
+                    affective_range=fitness.affective_range,
+                    prediction_skill=fitness.prediction_skill,
+                    stress_resilience=fitness.stress_resilience,
+                    behavioral_diversity=fitness.behavioral_diversity,
+                    learning_efficiency=fitness.learning_efficiency,
+                    memory_quality=fitness.memory_quality,
+                    scalar_score=scalar,
+                )
+            )
+        except Exception:
+            continue
+    return rows
+
+
 def build_swarm_analytics(
     runner: Any,
     observer: Any = None,
@@ -875,6 +932,10 @@ def build_swarm_analytics(
         _safe_float(len(getattr(getattr(agent, "cortex", None), "patterns", []) or []), 0.0)
         for agent in living_agents
     ]
+    try:
+        fitness_rows = _build_fitness_rows(living_agents)
+    except Exception:
+        fitness_rows = []
     return SwarmAnalytics(
         snapshot_time=snapshot_time,
         total_ever_lived=total_ever,
@@ -905,11 +966,13 @@ def build_swarm_analytics(
         std_hippocampus_size=_std(hippocampus_sizes),
         mean_cortex_patterns=_mean(cortex_sizes),
         std_cortex_patterns=_std(cortex_sizes),
+        fitness_rows=fitness_rows,
     )
 
 
 __all__ = [
     "ALL_TRACKED_GENES",
+    "AnimalFitnessRow",
     "TRACKED_GENE_GROUPS",
     "BehaviorPattern",
     "ColonyHealthIndex",

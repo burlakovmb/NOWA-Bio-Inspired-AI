@@ -280,6 +280,30 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "diversity": "разнообразие",
         },
     },
+    "fitness": {
+        "en": {
+            "longevity": "Longevity",
+            "affective_range": "Affective range",
+            "prediction_skill": "Prediction skill",
+            "stress_resilience": "Stress resilience",
+            "behavioral_diversity": "Behavioral diversity",
+            "learning_efficiency": "Learning efficiency",
+            "memory_quality": "Memory quality",
+            "scalar_score": "Scalar score",
+            "generation": "gen",
+        },
+        "ru": {
+            "longevity": "долголетие",
+            "affective_range": "аффективный диапазон",
+            "prediction_skill": "навык предсказания",
+            "stress_resilience": "устойчивость к стрессу",
+            "behavioral_diversity": "поведенческое разнообразие",
+            "learning_efficiency": "эффективность обучения",
+            "memory_quality": "качество памяти",
+            "scalar_score": "скалярная оценка",
+            "generation": "пок.",
+        },
+    },
     "relationship": {
         "en": {
             "stranger": "stranger",
@@ -558,6 +582,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "genomes": "Genomes",
             "behavior": "Behavior",
             "forecast": "Forecast",
+            "fitness": "Fitness",
         },
         "ru": {
             "nowa": "NOWA",
@@ -570,6 +595,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "genomes": "Геномы",
             "behavior": "Поведение",
             "forecast": "Прогноз",
+            "fitness": "Фитнес",
         },
     },
 }

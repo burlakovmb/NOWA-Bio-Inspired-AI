@@ -26,6 +26,7 @@ from .interaction_overlay import InteractionEntry
 from .lineage_overlay import GENERATION_ROW_H, LineageOverlay
 from .resource_bar import ResourceBar
 from .swarm_analytics import (
+    AnimalFitnessRow,
     SwarmAnalytics,
     build_swarm_analytics,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "ACTION_ANIMATIONS",
     "ACTION_SFX",
     "AFFECT_BORDER_COLORS",
+    "AnimalFitnessRow",
     "AgentPanel",
     "AgentInspectorOverlay",
     "ColonyGUI",

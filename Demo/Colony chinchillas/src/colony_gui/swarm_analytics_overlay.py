@@ -17,7 +17,7 @@ from .swarm_analytics import (
 
 OVERLAY_WIDTH = 900
 OVERLAY_HEIGHT = 680
-TABS = ["state", "evolution", "genomes", "behavior", "forecast"]
+TABS = ["state", "evolution", "genomes", "behavior", "forecast", "fitness"]
 
 OVERLAY_BG = (242, 236, 225, 248)
 OVERLAY_HEADER = (218, 208, 192)
@@ -499,6 +499,50 @@ class SwarmAnalyticsOverlay:
             y += 18
         return y + 8
 
+    def _draw_tab_fitness(self, surface: Any, font: Any, font_small: Any, _font_mono: Any) -> int:
+        assert self._data is not None
+        data = self._data
+        y = 6
+        surface.blit(font.render(tr("ФИТНЕС ЖИВЫХ АГЕНТОВ"), True, TEXT_COLOR), (0, y))
+        y += 28
+        info = tr("Живых агентов: {n}").format(n=data.living_count)
+        surface.blit(font_small.render(info, True, MUTED_TEXT), (0, y))
+        y += 28
+        if not data.fitness_rows:
+            surface.blit(font_small.render(tr("В колонии нет живых агентов — оценки фитнеса недоступны."), True, MUTED_TEXT), (0, y))
+            return y + 24
+        criterion_keys = (
+            "longevity",
+            "affective_range",
+            "prediction_skill",
+            "stress_resilience",
+            "behavioral_diversity",
+            "learning_efficiency",
+            "memory_quality",
+        )
+        for row in sorted(data.fitness_rows, key=lambda item: (-item.scalar_score, item.agent_id)):
+            header = tr("{name}  (id: {agent_id}, {gen_label} {generation})").format(
+                name=row.name,
+                agent_id=row.agent_id,
+                gen_label=label("fitness", "generation"),
+                generation=row.generation,
+            )
+            surface.blit(font_small.render(self._fit_text(header, font_small, surface.get_width() - 4), True, TEXT_COLOR), (0, y))
+            y += 18
+            y = self._metric_row(
+                surface,
+                font_small,
+                y,
+                label("fitness", "scalar_score"),
+                row.scalar_score,
+                color=GOOD,
+            )
+            for key in criterion_keys:
+                value = getattr(row, key, 0.0)
+                y = self._metric_row(surface, font_small, y, label("fitness", key), float(value))
+            y += 10
+        return y + 8
+
     def _draw_active_tab(self, surface: Any, font: Any, font_small: Any, font_mono: Any) -> int:
         if self._data is None:
             return self._draw_loading(surface, font, font_small)
@@ -510,7 +554,9 @@ class SwarmAnalyticsOverlay:
             return self._draw_tab_genomes(surface, font, font_small, font_mono)
         if self._active_tab == 3:
             return self._draw_tab_behavior(surface, font, font_small, font_mono)
-        return self._draw_tab_forecast(surface, font, font_small, font_mono)
+        if self._active_tab == 4:
+            return self._draw_tab_forecast(surface, font, font_small, font_mono)
+        return self._draw_tab_fitness(surface, font, font_small, font_mono)
 
     def _select_display_generations(self, summaries: list[GenerationSummary]) -> list[GenerationSummary]:
         if len(summaries) <= 12:
