@@ -1330,7 +1330,9 @@ class NOWAHippocampus:
             best_sig.context_tokens = self._build_context_tokens(best_sig.feature_set)
             self._stamp_signature(best_sig)
             self._nov_valid = False
-            self._append_recent_events(list(query_features))
+            # query_features is a set. Insertion order would follow
+            # PYTHONHASHSEED and then become the recent-event window.
+            self._append_recent_events(sorted(query_features))
             return exp
 
         return self.store(path, consequence=consequence, intensity=intensity)

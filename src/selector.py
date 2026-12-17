@@ -9,6 +9,7 @@ Makes decisions based on:
 """
 
 import math
+import random
 from typing import Any, Dict, List, Mapping, Optional
 
 from simulation_utility import DEFAULT_DRIVE_UTILITY_PROFILES, compute_drive_utility_components
@@ -64,6 +65,9 @@ class ActionSelector:
         if action_metadata:
             for action, meta in dict(action_metadata).items():
                 self.set_action_metadata(str(action), dict(meta or {}))
+        # None keeps the global random module, so random.seed() still
+        # reproduces callers that did not pass an Agent rng_seed.
+        self.rng: Optional[random.Random] = None
 
         # Drive-aware utility profiles used by evaluate().
         self.drive_utility_profiles: Dict[str, Dict[str, float]] = {
@@ -326,6 +330,15 @@ class ActionSelector:
                 means[action_name] = sums[action_name] / weight
         return means
 
+    def _pick(self, rng: Optional[random.Random] = None):
+        """Sampler for this call. Explicit rng, else the bound one, else global random."""
+        if rng is not None:
+            return rng
+        bound = getattr(self, "rng", None)
+        if bound is not None:
+            return bound
+        return random
+
     def choose(
         self,
         hippocampal_exps,
@@ -336,6 +349,7 @@ class ActionSelector:
         prediction_pressure: dict = None,
         verbose: bool = False,
         affect_bias: Optional[Dict[str, float]] = None,
+        rng: Optional[random.Random] = None,
     ):
         """
         Choose action based on active experiences, patterns, intent habits, and affective state.
@@ -372,8 +386,7 @@ class ActionSelector:
         positive_total_pressure = sum(max(0.0, p) for p in pressure.values())
         if positive_total_pressure <= 0.0:
             # No guidance - return random action
-            import random
-            return random.choice(self.actions)
+            return self._pick(rng).choice(self.actions)
         
         # 5. Calculate confidence
         max_pressure = max(pressure.values())
@@ -390,7 +403,7 @@ class ActionSelector:
             action = max(pressure, key=pressure.get)
         else:
             # Stochastic choice - controlled variability
-            action = self._stochastic_choice(pressure)
+            action = self._stochastic_choice(pressure, rng=rng)
         
         return action
 
@@ -437,8 +450,9 @@ class ActionSelector:
         pressure_vector: Mapping[str, float],
         temperature: float,
         decision_mode: str,
+        rng: Optional[random.Random] = None,
     ) -> str:
-        import random
+        picker = self._pick(rng)
 
         scores = self.apply_decision_modulation(
             pressure_vector=pressure_vector,
@@ -446,10 +460,10 @@ class ActionSelector:
             decision_mode=decision_mode,
         )
         if not scores:
-            return random.choice(self.actions) if self.actions else ""
+            return picker.choice(self.actions) if self.actions else ""
 
         if not any(abs(float(v)) > 1e-12 for v in scores.values()):
-            return random.choice(self.actions) if self.actions else ""
+            return picker.choice(self.actions) if self.actions else ""
 
         temp = max(0.01, float(temperature))
         if str(decision_mode).upper() == "DELIBERATIVE":
@@ -457,10 +471,10 @@ class ActionSelector:
 
         probabilities = self._softmax(scores, temp)
         if not probabilities:
-            return random.choice(self.actions) if self.actions else ""
+            return picker.choice(self.actions) if self.actions else ""
         actions = list(probabilities.keys())
         weights = [probabilities[a] for a in actions]
-        return random.choices(actions, weights=weights, k=1)[0]
+        return picker.choices(actions, weights=weights, k=1)[0]
 
     def evaluate(self, hypothetical_state: Mapping[str, Any]) -> Dict[str, float]:
         """
@@ -489,15 +503,19 @@ class ActionSelector:
             "effect_energy": float(components["effect_energy"]),
         }
 
-    def _stochastic_choice(self, pressure: Dict[str, float]) -> str:
+    def _stochastic_choice(
+        self,
+        pressure: Dict[str, float],
+        rng: Optional[random.Random] = None,
+    ) -> str:
         """
         Stochastic selection with probability proportional to pressure.
         
         This adds controlled variability when confidence is low.
         Not learning - just exploration.
         """
-        import random
-        
+        picker = self._pick(rng)
+
         min_pressure = min(pressure.values()) if pressure else 0.0
         if min_pressure < 0.0:
             adjusted = {a: (p - min_pressure) for a, p in pressure.items()}
@@ -506,7 +524,7 @@ class ActionSelector:
 
         total = sum(adjusted.values())
         if total <= 0:
-            return random.choice(self.actions)
+            return picker.choice(self.actions)
         
         # Normalize to probabilities
         probabilities = {a: p / total for a, p in adjusted.items()}
@@ -515,7 +533,7 @@ class ActionSelector:
         actions_list = list(probabilities.keys())
         probs_list = [probabilities[a] for a in actions_list]
         
-        return random.choices(actions_list, weights=probs_list, k=1)[0]
+        return picker.choices(actions_list, weights=probs_list, k=1)[0]
 
     def _softmax(self, scores: Dict[str, float], temperature: float) -> Dict[str, float]:
         if not scores:

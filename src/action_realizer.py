@@ -40,7 +40,8 @@ class ActionRealizer:
     """
     
     def __init__(self, realization_memory: RealizationMemory,
-                 confidence_threshold: float = 0.7):
+                 confidence_threshold: float = 0.7,
+                 rng: Optional[random.Random] = None):
         """
         Initialize realizer
         
@@ -48,12 +49,25 @@ class ActionRealizer:
             realization_memory: Storage of realization experiences
             confidence_threshold: If max_activation/total_activation > threshold,
                                  choose deterministically. Else probabilistically.
+            rng: Sampler for stochastic expression. None uses the global random
+                module so random.seed() still reproduces older callers. A seeded
+                Agent passes a child of its RNG.
         """
         self.memory = realization_memory
         self.confidence_threshold = confidence_threshold
+        self.rng = rng
+
+    def _pick(self, rng: Optional[random.Random] = None):
+        """Explicit rng, else the bound one, else the global random module."""
+        if rng is not None:
+            return rng
+        if self.rng is not None:
+            return self.rng
+        return random
     
     def realize(self, intent: ActionIntent, context: List[str] = None, 
-                affect_modifier: float = 1.0) -> str:
+                affect_modifier: float = 1.0,
+                rng: Optional[random.Random] = None) -> str:
         """
         Realize an action intent as actual output with affective modulation.
         
@@ -81,7 +95,7 @@ class ActionRealizer:
         pressure = self._calculate_pressure(realizations, context, affect_modifier)
         
         # Choose realization based on pressure
-        chosen = self._choose_realization(realizations, pressure)
+        chosen = self._choose_realization(realizations, pressure, rng=rng)
         
         # Increase activation of chosen realization
         chosen.activate()
@@ -120,7 +134,8 @@ class ActionRealizer:
         return pressure
     
     def _choose_realization(self, realizations: List[RealizationExperience],
-                           pressure: dict) -> RealizationExperience:
+                           pressure: dict,
+                           rng: Optional[random.Random] = None) -> RealizationExperience:
         """
         Choose realization based on pressure.
         
@@ -136,7 +151,7 @@ class ActionRealizer:
         
         if total_pressure <= 0:
             # No activation, choose random
-            return random.choice(realizations)
+            return self._pick(rng).choice(realizations)
         
         # Calculate confidence
         max_pressure = max(pressure_list)
@@ -148,24 +163,26 @@ class ActionRealizer:
             return realizations[idx]
         else:
             # Stochastic: choose proportional to pressure
-            return self._stochastic_choice(realizations, pressure_list)
+            return self._stochastic_choice(realizations, pressure_list, rng=rng)
     
     def _stochastic_choice(self, realizations: List[RealizationExperience],
-                          pressure_list: List[float]) -> RealizationExperience:
+                          pressure_list: List[float],
+                          rng: Optional[random.Random] = None) -> RealizationExperience:
         """
         Stochastic selection with probability proportional to pressure.
         
         This adds controlled variability in expression without learning.
         """
+        picker = self._pick(rng)
         total = sum(pressure_list)
         if total <= 0:
-            return random.choice(realizations)
+            return picker.choice(realizations)
         
         # Normalize to probabilities
         probabilities = [p / total for p in pressure_list]
         
         # Sample according to pressure
-        return random.choices(realizations, weights=probabilities, k=1)[0]
+        return picker.choices(realizations, weights=probabilities, k=1)[0]
     
     def _fallback_realization(self, intent: ActionIntent) -> str:
         """
@@ -221,7 +238,12 @@ class ActionRealizerWithSelector:
         """Initialize with action realizer"""
         self.realizer = realizer
     
-    def convert_and_realize(self, action: str, context: List[str] = None) -> str:
+    def convert_and_realize(
+        self,
+        action: str,
+        context: List[str] = None,
+        rng: Optional[random.Random] = None,
+    ) -> str:
         """
         Convert old-style action name to intent and realize it.
         
@@ -237,4 +259,4 @@ class ActionRealizerWithSelector:
         intent = ActionIntent(intent_type)
         
         # Realize the intent
-        return self.realizer.realize(intent, context)
+        return self.realizer.realize(intent, context, rng=rng)

@@ -95,7 +95,8 @@ class AffectiveBackgroundField:
         for trace_type in target.keys():
             keys.add(self._bg_key(trace_type))
 
-        for key in keys:
+        # Sorted so noise draws do not follow PYTHONHASHSEED set order.
+        for key in sorted(keys):
             trace_type = key.replace("background_", "", 1)
             tgt = float(target.get(trace_type, 0.0))
             current = float(self.background.get(key, 0.0))
