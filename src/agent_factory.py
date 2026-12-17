@@ -176,8 +176,17 @@ class AgentFactory:
         epigenome_noise: float = 0.1,
         rng: Optional[random.Random] = None,
         agent_id: str = "",
+        rng_seed: Optional[int] = None,
     ) -> Agent:
-        """Create one ready-to-run agent instance."""
+        """Create one ready-to-run agent instance.
+
+        ``rng`` still drives only epigenome noise. ``rng_seed``, when set, is
+        forwarded to Agent, which forks child RNGs for sleep replay, affective
+        background noise, and action selection from its own seeded generator.
+        The sleep manager built here keeps the default generator so that fork
+        can replace it; a caller-supplied SleepManager(rng=...) is not used
+        on this path.
+        """
         generator = rng if rng is not None else random.Random()
         noise = _clamp(_safe_float(epigenome_noise, 0.1), 0.0, 1.0)
         safe_genome = genome if isinstance(genome, GenomeVector) else GenomeVector.default()
@@ -196,6 +205,7 @@ class AgentFactory:
             sleep_manager=sleep_manager,
             intent_memory=intent_memory,
             affect_state=affect_state,
+            rng_seed=rng_seed,
         )
         agent.wakefulness = self._build_wakefulness(params)
         self._apply_genome_to_agent(agent, params)
@@ -389,6 +399,9 @@ class AgentFactory:
         cortex: CortexMemory,
         intent_memory: Optional[IntentMemory],
     ) -> SleepManager:
+        # Leave rng unset. Agent does not exist yet; when spawn passes
+        # rng_seed, Agent forks a child onto this manager. An explicit
+        # SleepManager(rng=...) is a caller's object, not this one.
         manager = SleepManager(hippocampus, cortex, intent_memory=intent_memory)
         manager.stability_index_threshold = _consolidation_threshold_from_params(params)
         return manager

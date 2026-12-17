@@ -390,7 +390,8 @@ class SleepManager:
     
     def __init__(self, hippocampus, cortex, intent_memory=None,
                  clustering_similarity_threshold: float = 0.8,
-                 forget_stability_threshold: float = 0.2):
+                 forget_stability_threshold: float = 0.2,
+                 rng: Optional[random.Random] = None):
         """
         Initialize sleep manager
         
@@ -400,6 +401,9 @@ class SleepManager:
             intent_memory: IntentMemory instance (optional)
             clustering_similarity_threshold: How similar experiences need to be to cluster
             forget_stability_threshold: Below this, experiences are forgotten
+            rng: Replay sampler. Default is an unseeded generator, not the
+                global random module, so random.seed() callers stay unchanged.
+                Agent passes a child of its seeded RNG when rng_seed is set.
         """
         self.hippocampus = hippocampus
         self.cortex = cortex
@@ -518,7 +522,11 @@ class SleepManager:
         self.sac_semantic_confidence_step_cap: float = 0.05
         self.sac_theta_structural: float = 0.80
         self.sac_structural_alert_reset_cycles: int = 3
-        self._rng = random.Random()
+        # Replay sampling. _rng_supplied stays False for the default generator
+        # so Agent can replace it with a child of its seeded RNG. An explicit
+        # rng is left alone.
+        self._rng_supplied = rng is not None
+        self._rng = rng if rng is not None else random.Random()
         self.last_sleep_replay_stats: Dict[str, float] = {}
         self.last_sac_stats: Dict[str, float] = {}
 

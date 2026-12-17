@@ -12,6 +12,10 @@ After every operation the return value, every Experience slot, every
 SignatureTrace slot (caches included), the hippocampus state and the number
 of clock reads must be identical. Floats are compared bit for bit.
 
+Issue #14 sorts the feature window ``reinforce`` appends. The pinned blob
+still uses set order. ``_reference_source`` applies that one sorted append
+after the SHA-256 check, so this file still guards every other behavior.
+
 Only a missing reference (no git, not a checkout, or the blob absent, as in a
 shallow clone) skips these tests. Timing is not measured here.
 """
@@ -73,7 +77,12 @@ def _reference_source() -> bytes:
         data = _lf(blob.stdout)
     digest = hashlib.sha256(data).hexdigest()
     assert digest == BASE_SHA256, f"reference hippocampus has sha256 {digest}, expected {BASE_SHA256}"
-    return data
+    # Checked above against the pinned blob. Issue #14's sorted feature
+    # window is applied only after that, on the copy the differential runs.
+    old = b"self._append_recent_events(list(query_features))"
+    new = b"self._append_recent_events(sorted(query_features))"
+    assert data.count(old) == 1, "pinned hippocampus no longer has one list(query_features) append"
+    return data.replace(old, new, 1)
 
 
 @pytest.fixture(scope="module")

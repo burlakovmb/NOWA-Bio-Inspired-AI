@@ -65,6 +65,22 @@ except Exception:
     _SpeechGovernor = None
 
 
+# Fork salts. Each child copies the parent state and mixes a salt, so the
+# thalamic stream (self._rng itself) is not advanced at construction.
+_AFFECTIVE_RNG_SALT = 0x41424631
+_SLEEP_RNG_SALT = 0x534C5031
+_SELECTOR_RNG_SALT = 0x53454C31
+_REALIZER_RNG_SALT = 0x52454131
+
+
+def _fork_rng(parent: random.Random, salt: int) -> random.Random:
+    """Deterministic child stream. Does not advance ``parent``."""
+    clone = random.Random()
+    clone.setstate(parent.getstate())
+    mixed = clone.getrandbits(64) ^ (int(salt) & 0xFFFFFFFFFFFFFFFF)
+    return random.Random(mixed)
+
+
 class Agent:
     """
     NOWA Agent.
@@ -114,10 +130,30 @@ class Agent:
         self.sleep_manager = sleep_manager
         self.intent_memory = intent_memory
         self.affect_state = affect_state or AffectiveState()
+        # Seeded RNG for tie-breaks. Independent of PYTHONHASHSEED.
+        # An explicit rng_seed also drives the thalamic softmax and forks
+        # child streams for affective noise, sleep replay, and action
+        # selection. Children do not advance self._rng. Without a seed, the
+        # thalamic gate and the selector keep the global random module so
+        # random.seed() still reproduces older callers, and sleep / affect
+        # keep their own unseeded generators.
+        self._rng_controls_thalamic = rng_seed is not None
+        self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
+        if rng_seed is not None:
+            self._action_rng = _fork_rng(self._rng, _REALIZER_RNG_SALT)
+            try:
+                setattr(self.selector, "rng", _fork_rng(self._rng, _SELECTOR_RNG_SALT))
+            except Exception:
+                pass
+        else:
+            self._action_rng = None
         # Phase 3.5: Affective persistence layer (durable traces)
         self.affective_persistence = AffectivePersistenceLayer()
         # Phase 3.75: Affective background field (slow inertial background)
-        self.affective_background = AffectiveBackgroundField()
+        background_rng = (
+            _fork_rng(self._rng, _AFFECTIVE_RNG_SALT) if rng_seed is not None else None
+        )
+        self.affective_background = AffectiveBackgroundField(rng=background_rng)
         # Phase 4 (pre): Affective Space (continuous multidimensional state)
         self.affective_space = AffectiveSpace()
         # Phase 4.1: Semantic emotions (interpretation of affective space)
@@ -174,6 +210,17 @@ class Agent:
                 setattr(self.sleep_manager, "_host_agent", self)
             except Exception:
                 pass
+            # A caller-supplied SleepManager(rng=...) keeps its generator.
+            # The default one is replaced by a child of this agent's RNG.
+            if rng_seed is not None and not getattr(self.sleep_manager, "_rng_supplied", False):
+                try:
+                    setattr(
+                        self.sleep_manager,
+                        "_rng",
+                        _fork_rng(self._rng, _SLEEP_RNG_SALT),
+                    )
+                except Exception:
+                    pass
         for slow_layer in (
             self.affective_background,
             self.semantic_emotions,
@@ -199,12 +246,6 @@ class Agent:
         self._trajectory_step: int = 0
         self._trajectory_id: Optional[str] = None
         self._trajectory_closed: bool = True
-        # Seeded RNG for tie-breaks. Independent of PYTHONHASHSEED.
-        # An explicit rng_seed also drives the thalamic softmax. Without one,
-        # the gate keeps using the global random module so random.seed()
-        # still reproduces older callers.
-        self._rng_controls_thalamic = rng_seed is not None
-        self._rng = random.Random(rng_seed) if rng_seed is not None else random.Random()
         self._action_visit_counts: dict = {}
         self._bg_outcome_slots: dict = {}
         self._pending_external_learning: list = []
