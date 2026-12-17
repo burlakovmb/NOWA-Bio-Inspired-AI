@@ -7,7 +7,7 @@ import pytest
 
 from colony_agent import ChinchillaAgent
 from colony_gui import ColonyGUI, SwarmAnalyticsOverlay
-from colony_gui.i18n import label, reset_language, set_language
+from colony_gui.i18n import label, reset_language, set_language, tr
 from colony_gui.swarm_analytics import (
     GenerationSummary,
     build_gene_tracks,
@@ -273,6 +273,12 @@ def test_fitness_tab_tabs_and_labels() -> None:
     set_language("en")
     try:
         assert label("tab", "fitness") == "Fitness"
+        assert tr("ФИТНЕС ЖИВЫХ АГЕНТОВ") == "LIVING AGENTS FITNESS"
+        assert tr("Живых агентов: {n}", n=2) == "Living agents: 2"
+        assert (
+            tr("В колонии нет живых агентов — оценки фитнеса недоступны.")
+            == "No living agents in the colony — fitness scores are unavailable."
+        )
     finally:
         reset_language()
 
