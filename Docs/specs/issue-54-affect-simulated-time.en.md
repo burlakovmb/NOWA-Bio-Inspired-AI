@@ -110,7 +110,7 @@ Constants at top of `colony_agent.py` (symbols `ALARM_*`).
 
 **Emit:** `_ensure_alarm_call` (via `_is_emitting_alarm`). Sleeping agents do not bark (`_alarm_call_open` cleared). A bout needs rise ≥ `ALARM_RISE_MIN` over `ALARM_RISE_WINDOW_S` against `_alarm_stress_trace`; a level that merely stays high does not retrigger. One `event_id` per bout; refractory blocks chains on fast ticks.
 
-**Hear:** `_perceive_alarm_calls` (from `_social_step`). Caller in **same or adjacent zone** (`is_same_or_adjacent`). At most **one** impulse per `(listener, caller, event_id)` via `_alarm_heard`. Familiar caller (`knowledge`) uses `ALARM_KNOWN_STRESS`; stranger uses `ALARM_UNKNOWN_STRESS`. Scales: `_alarm_caller_gain` (habituation), `_alarm_social_buffer` (bonded neighbour other than caller), sleep hearing gain.
+**Hear:** `_perceive_alarm_calls` (from `_social_step`). The caller is audible inside the listener's zone horizon from `dr_perception_radius_factor`: factor ≤ 0.75 is the listener's own zone, factor > 1.25 reaches two steps on `ADJACENT_ZONES`, otherwise one step (same or adjacent zone). No genome, a missing gene, and the registry default 1.0 use one step. At most **one** impulse per `(listener, caller, event_id)` via `_alarm_heard`. Familiar caller (`knowledge`) uses `ALARM_KNOWN_STRESS`; stranger uses `ALARM_UNKNOWN_STRESS`. Scales: `_alarm_caller_gain` (habituation), `_alarm_social_buffer` (a bonded neighbour other than the caller, still read from `_animals_near`: same zone or the next one), sleep hearing gain.
 
 **Anchor on load/create:** `_anchor_alarm_stress` so a high saved stress is not treated as an in-window spike.
 

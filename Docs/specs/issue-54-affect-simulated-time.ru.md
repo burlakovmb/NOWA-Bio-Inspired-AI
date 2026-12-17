@@ -110,7 +110,7 @@ PR #73. Хост: `ChinchillaAgent.sim_step` в `Demo/Colony chinchillas/src/col
 
 **Эмиссия:** `_ensure_alarm_call` (через `_is_emitting_alarm`). Спящие не лают (`_alarm_call_open` сбрасывается). Нужен прирост ≥ `ALARM_RISE_MIN` за `ALARM_RISE_WINDOW_S` по `_alarm_stress_trace`; просто высокий уровень не ретриггерит. Один `event_id` на буту; рефрактер режет цепочки на частых тиках.
 
-**Слух:** `_perceive_alarm_calls` (из `_social_step`). Сигнальщик в **той же или соседней** зоне (`is_same_or_adjacent`). Не больше **одного** импульса на пару `(слушатель, сигнальщик, event_id)` через `_alarm_heard`. Знакомый (`knowledge`) — `ALARM_KNOWN_STRESS`, чужой — `ALARM_UNKNOWN_STRESS`. Множители: `_alarm_caller_gain` (привыкание), `_alarm_social_buffer` (связанный сосед, не сигнальщик), ослабление во сне.
+**Слух:** `_perceive_alarm_calls` (из `_social_step`). Крик слышен в горизонте зон слушателя по `dr_perception_radius_factor`: фактор ≤ 0.75 — только своя зона, фактор > 1.25 — до двух шагов по `ADJACENT_ZONES`, иначе один шаг (своя или соседняя зона). Без генома, без гена и при реестровом дефолте 1.0 горизонт — один шаг. Не больше **одного** импульса на пару `(слушатель, сигнальщик, event_id)` через `_alarm_heard`. Знакомый (`knowledge`) — `ALARM_KNOWN_STRESS`, чужой — `ALARM_UNKNOWN_STRESS`. Множители: `_alarm_caller_gain` (привыкание), `_alarm_social_buffer` (связанный сосед, не сигнальщик; по-прежнему из `_animals_near`: своя зона или соседняя), ослабление во сне.
 
 **Якорь при load/create:** `_anchor_alarm_stress`, чтобы высокий сохранённый stress не считался пиком в окне.
 

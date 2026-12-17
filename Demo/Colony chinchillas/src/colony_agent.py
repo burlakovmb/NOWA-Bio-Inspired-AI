@@ -63,7 +63,7 @@ from colony_reproduction_helpers import (
     choose_litter_size,
     resource_blocks_reproduction,
 )
-from sensor_system import ADJACENT_ZONES, NEIGHBOURS, is_same_or_adjacent
+from sensor_system import ADJACENT_ZONES, NEIGHBOURS, is_same_or_adjacent, within_zone_horizon
 from shared_resources import SharedResources
 from social_layer import PendingOffer
 from social_offers import SOCIAL_OFFER_TYPES, SocialOffer, SocialResponse
@@ -84,10 +84,12 @@ SLEEP_RECOVERY_DURATION_FACTOR = 22.0
 SLEEP_CONSOLIDATION_INTERVAL_S = 900.0
 SLEEP_MAX_CONSOLIDATION_CYCLES_PER_TICK = 2
 WAKEFULNESS_ACCUMULATION_FACTOR = 30.0
-# Colony consolidation gate. ``lr_consolidation_threshold`` (registry
-# default 0.3) is not copied onto this host. Порог 0.3 включается только
-# после сравнения C2.
-COLONY_STABILITY_INDEX_THRESHOLD = 0.5
+# ``dr_perception_radius_factor`` becomes a horizon in steps on ADJACENT_ZONES.
+# At or below the first cut the animal sees only its own zone. Above the
+# second cut it sees zones up to two steps away. Between the cuts, and when
+# the gene is missing, the horizon is one step: its own zone and the next.
+PERCEPTION_RADIUS_OWN_ZONE_MAX = 0.75
+PERCEPTION_RADIUS_TWO_STEP_ABOVE = 1.25
 # UI speed 1 uses this step (colony_gui.app.SIM_BASE_STEP_S). A faster
 # setting stretches one decision over a longer dt. The body still
 # integrates in these slices, so rest and cost stay on the 1x clock.
@@ -189,15 +191,6 @@ def colony_expected_wake_interval_s() -> float:
     if per_sim_second <= 0.0:
         return 3600.0
     return span / per_sim_second
-
-
-def pin_colony_consolidation_threshold(sleep_manager: SleepManager) -> None:
-    """Hold the colony consolidation gate at ``COLONY_STABILITY_INDEX_THRESHOLD``.
-
-    ``lr_consolidation_threshold`` is not applied. Порог 0.3 включается
-    только после сравнения C2.
-    """
-    sleep_manager.stability_index_threshold = float(COLONY_STABILITY_INDEX_THRESHOLD)
 
 
 def _host_dt(dt: float) -> float:
@@ -328,7 +321,6 @@ class ChinchillaAgent(Agent):
         selector = ActionSelector(actions=list(self.base_abilities))
         intent_memory = IntentMemory()
         sleep_manager = SleepManager(hippocampus, cortex, intent_memory=intent_memory)
-        pin_colony_consolidation_threshold(sleep_manager)
 
         super().__init__(
             hippocampus=hippocampus,
@@ -522,7 +514,6 @@ class ChinchillaAgent(Agent):
                     )
             except Exception:
                 pass
-            pin_colony_consolidation_threshold(self.sleep_manager)
         self._anchor_alarm_stress()
 
     @property
@@ -2258,8 +2249,34 @@ class ChinchillaAgent(Agent):
     def _is_receptive(self) -> bool:
         return (not self._current_action_is_exclusive()) and self.stress < 0.82
 
+    def _perception_horizon(self) -> int:
+        """Zone-graph steps this animal can see.
+
+        No genome, a missing ``dr_perception_radius_factor``, or a non-finite
+        value keeps the neighbour horizon of one step. ``<= 0.75`` is the
+        animal's own zone. ``> 1.25`` reaches two steps. The registry default
+        1.0 stays on one step.
+        """
+        genes = getattr(getattr(self, "genome", None), "genes", None)
+        try:
+            raw = genes["dr_perception_radius_factor"]
+        except (TypeError, KeyError, AttributeError):
+            return 1
+        try:
+            factor = float(raw)
+        except (TypeError, ValueError):
+            return 1
+        if not math.isfinite(factor):
+            return 1
+        if factor <= PERCEPTION_RADIUS_OWN_ZONE_MAX:
+            return 0
+        if factor > PERCEPTION_RADIUS_TWO_STEP_ABOVE:
+            return 2
+        return 1
+
     def _perceive(self) -> None:
         self.perceived_others = []
+        horizon = self._perception_horizon()
         for other, public in self._perception_candidates():
             known = self.knowledge.get(other.agent_id)
             if known is not None:
@@ -2268,7 +2285,7 @@ class ChinchillaAgent(Agent):
                     known.last_seen_position = public.position
                     known.last_seen_time = self.sim_time
                     known.position_confidence = 1.0
-                elif is_same_or_adjacent(self.position, public.position):
+                elif within_zone_horizon(self.position, public.position, horizon):
                     category = "nearby"
                     known.last_seen_position = public.position
                     known.last_seen_time = self.sim_time
@@ -2277,7 +2294,7 @@ class ChinchillaAgent(Agent):
                     category = "distant"
                 known.last_seen_affect = public.affect_tone
                 self.perceived_others.append(PerceivedOther(other.agent_id, category, public, known))
-            elif is_same_or_adjacent(self.position, public.position):
+            elif within_zone_horizon(self.position, public.position, horizon):
                 self.perceived_others.append(
                     PerceivedOther(other.agent_id, "unknown_nearby", public, None)
                 )
@@ -2286,15 +2303,16 @@ class ChinchillaAgent(Agent):
     def _perception_candidates(self) -> list[tuple["ChinchillaAgent", object]]:
         """(animal, public state) for every animal this one may perceive, in colony order.
 
-        Perceived are the animals in this zone or the next one and every known animal wherever it is. With the
-        runner's tick snapshot they come from this zone's row of the adjacency matrix plus the known ones, with the
-        public state recorded at the start of the tick; without one, from a scan of the colony.
+        Perceived are the animals inside this animal's zone horizon and every known animal wherever it is. Known
+        animals are added even when they stand outside the horizon. With the runner's tick snapshot, animals inside
+        the horizon come from ``ZoneSnapshot.near`` and known animals are added from the snapshot, with the public
+        state recorded at the start of the tick. Without a snapshot, the candidates are a scan of the colony.
         """
         snapshot = self._zone_snapshot
         if snapshot is None:
             return [(other, other.get_public_state()) for other in self.colony if other is not self]
         chosen: dict[int, "ChinchillaAgent"] = {}
-        for other in snapshot.near(self.position):
+        for other in snapshot.near(self.position, self._perception_horizon()):
             chosen[snapshot.index[str(other.agent_id)]] = other
         for other_id in self.knowledge:
             position = snapshot.index.get(str(other_id))
@@ -2330,24 +2348,25 @@ class ChinchillaAgent(Agent):
                 known.last_seen_affect = "fearful"
 
     def _audible_alarm_calls(self) -> list[tuple["ChinchillaAgent", str, int]]:
-        """(caller, its zone, event id) for alarm calls in this zone or the next one.
+        """(caller, its zone, event id) for alarm calls inside this animal's zone horizon.
 
-        With the runner's tick snapshot: calls as they stood at the start of the tick, from this zone's row of the
-        adjacency matrix. Without one (an animal stepped on its own): a scan of the colony as it is now.
+        With the runner's tick snapshot: calls as they stood at the start of the tick, from zones within the
+        horizon. Without one (an animal stepped on its own): a scan of the colony as it is now. A bark past the
+        horizon is not this animal's event.
         """
+        horizon = self._perception_horizon()
         snapshot = self._zone_snapshot
         if snapshot is not None:
             return [
                 (other, snapshot.zone[str(other.agent_id)], snapshot.alarm_event[str(other.agent_id)])
-                for other in snapshot.near(self.position)
+                for other in snapshot.near(self.position, horizon)
                 if other is not self and str(other.agent_id) in snapshot.alarm_event
             ]
         calls = []
         for other in self.colony:
             if other is self or not other._is_emitting_alarm():
                 continue
-            # Same zone or a neighbour. A distant bark is not this animal's event.
-            if not is_same_or_adjacent(self.position, other.position):
+            if not within_zone_horizon(self.position, other.position, horizon):
                 continue
             calls.append((other, other.position, int(getattr(other, "_alarm_event_id", 0))))
         return calls
@@ -3513,7 +3532,6 @@ class ChinchillaAgent(Agent):
                     )._apply_genome_to_agent(
                         self, params
                     )
-                pin_colony_consolidation_threshold(self.sleep_manager)
             except (TypeError, ValueError, AttributeError, ArithmeticError, RuntimeError) as exc:
                 logger.warning(
                     "genome recombination failed for offspring of %s: %s",

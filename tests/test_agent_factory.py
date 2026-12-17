@@ -373,3 +373,27 @@ def test_second_apply_leaves_factory_consolidation_on_the_gene():
 
     assert abs(agent.sleep_manager.stability_index_threshold - gene_default) < 1e-12
     assert abs(agent.hippocampus.activation_similarity_threshold - 0.6) < 1e-12
+
+
+def test_apply_clamps_consolidation_threshold_like_build():
+    factory = _make_factory()
+    agent = factory.spawn(GenomeVector.default())
+    params = agent.genome.to_agent_params()
+
+    params["sleep"]["consolidation_threshold"] = 1.7
+    factory._apply_genome_to_agent(agent, params)
+    assert abs(agent.sleep_manager.stability_index_threshold - 1.0) < 1e-12
+
+    params["sleep"]["consolidation_threshold"] = -0.4
+    factory._apply_genome_to_agent(agent, params)
+    built = factory._build_sleep_manager(
+        params,
+        agent.hippocampus,
+        agent.cortex,
+        getattr(agent, "intent_memory", None),
+    )
+    assert abs(agent.sleep_manager.stability_index_threshold - 0.0) < 1e-12
+    assert abs(built.stability_index_threshold - 0.0) < 1e-12
+
+    factory._apply_genome_to_agent(agent, params)
+    assert abs(agent.sleep_manager.stability_index_threshold - 0.0) < 1e-12

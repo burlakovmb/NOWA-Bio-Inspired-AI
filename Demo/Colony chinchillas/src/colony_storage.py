@@ -11,7 +11,6 @@ from agent_knowledge import HearsayItem, InteractionEpisode, KnownAgent
 from colony_agent import (
     ChinchillaAgent,
     _colony_max_lifespan_age_s,
-    pin_colony_consolidation_threshold,
 )
 from genome import GenomeVector
 from heat_cycle import HeatCycle
@@ -490,7 +489,6 @@ class ColonyStorage:
                 )._apply_genome_to_agent(agent, params)
         except Exception:
             pass
-        pin_colony_consolidation_threshold(agent.sleep_manager)
         agent.energy = energy
         agent.social_drive = social_drive
         self._restore_neuromodulator_levels(agent, levels)

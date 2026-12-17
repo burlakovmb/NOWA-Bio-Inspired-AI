@@ -100,6 +100,23 @@ def _hippocampus_similarity_threshold(params: dict) -> float:
     return _clamp(threshold, 0.0, 1.0)
 
 
+def _consolidation_threshold_from_params(params: dict) -> float:
+    """``stability_index_threshold`` from ``sleep.consolidation_threshold``.
+
+    Missing or non-finite values use the registry default of
+    ``lr_consolidation_threshold``. The result is clamped to 0..1, the same
+    rule ``_build_sleep_manager`` and ``_apply_genome_to_agent`` share.
+    """
+    threshold = _safe_float(
+        ((params or {}).get("sleep", {}) or {}).get(
+            "consolidation_threshold",
+            GENE_REGISTRY["lr_consolidation_threshold"].default,
+        ),
+        GENE_REGISTRY["lr_consolidation_threshold"].default,
+    )
+    return _clamp(threshold, 0.0, 1.0)
+
+
 def _legacy_positive_mass(reinforcement: int) -> float:
     """Positive evidence of a pattern row without masses: every episode behind it endorsed it."""
     return float(max(1, int(reinforcement)))
@@ -373,14 +390,7 @@ class AgentFactory:
         intent_memory: Optional[IntentMemory],
     ) -> SleepManager:
         manager = SleepManager(hippocampus, cortex, intent_memory=intent_memory)
-        threshold = _safe_float(
-            ((params or {}).get("sleep", {}) or {}).get(
-                "consolidation_threshold",
-                GENE_REGISTRY["lr_consolidation_threshold"].default,
-            ),
-            GENE_REGISTRY["lr_consolidation_threshold"].default,
-        )
-        manager.stability_index_threshold = _clamp(threshold, 0.0, 1.0)
+        manager.stability_index_threshold = _consolidation_threshold_from_params(params)
         return manager
 
     def _build_wakefulness(self, params: dict) -> WakefulnessState:
@@ -588,12 +598,14 @@ class AgentFactory:
                 _hippocampus_similarity_threshold(params),
             ),
         )
-        # sleep.consolidation_threshold stays on the manager built in
-        # _build_sleep_manager. This method does not write
-        # stability_index_threshold, so a second apply is idempotent for a
-        # factory agent and a host that keeps its own gate is not moved to
-        # the registry default (0.3). Порог 0.3 включается только после
-        # сравнения C2.
+        _warn_and_continue(
+            "sleep.consolidation_threshold",
+            lambda: setattr(
+                agent.sleep_manager,
+                "stability_index_threshold",
+                _consolidation_threshold_from_params(params),
+            ),
+        )
 
         autonomous_params = (params or {}).get("autonomous", {}) or {}
         _warn_and_continue(
