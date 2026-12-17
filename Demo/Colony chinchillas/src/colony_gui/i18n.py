@@ -280,6 +280,30 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "diversity": "разнообразие",
         },
     },
+    "fitness": {
+        "en": {
+            "longevity": "Longevity",
+            "affective_range": "Affective range",
+            "prediction_skill": "Prediction skill",
+            "stress_resilience": "Stress resilience",
+            "behavioral_diversity": "Behavioral diversity",
+            "learning_efficiency": "Learning efficiency",
+            "memory_quality": "Memory quality",
+            "scalar_score": "Scalar score",
+            "generation": "gen",
+        },
+        "ru": {
+            "longevity": "долголетие",
+            "affective_range": "аффективный диапазон",
+            "prediction_skill": "навык предсказания",
+            "stress_resilience": "устойчивость к стрессу",
+            "behavioral_diversity": "поведенческое разнообразие",
+            "learning_efficiency": "эффективность обучения",
+            "memory_quality": "качество памяти",
+            "scalar_score": "скалярная оценка",
+            "generation": "пок.",
+        },
+    },
     "relationship": {
         "en": {
             "stranger": "stranger",
@@ -558,6 +582,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "genomes": "Genomes",
             "behavior": "Behavior",
             "forecast": "Forecast",
+            "fitness": "Fitness",
         },
         "ru": {
             "nowa": "NOWA",
@@ -570,6 +595,7 @@ TABLES: dict[str, dict[str, dict[str, str]]] = {
             "genomes": "Геномы",
             "behavior": "Поведение",
             "forecast": "Прогноз",
+            "fitness": "Фитнес",
         },
     },
 }
@@ -1107,6 +1133,11 @@ for _ru, _en in {
     "Средний размер кортекса: {mean:.0f} паттернов (±{std:.0f})": "Mean cortex size: {mean:.0f} patterns (±{std:.0f})",
     "Топ доминирующих привычек роя:": "Top dominant swarm habits:",
     "ЭВОЛЮЦИОННЫЙ ПРОГНОЗ": "EVOLUTIONARY FORECAST",
+    "ФИТНЕС ЖИВЫХ АГЕНТОВ": "LIVING AGENTS FITNESS",
+    "Живых агентов: {n}": "Living agents: {n}",
+    "В колонии нет живых агентов — оценки фитнеса недоступны.": "No living agents in the colony — fitness scores are unavailable.",
+    "ФИТНЕС АГЕНТА": "AGENT FITNESS",
+    "Фитнес рассчитывается только для живых агентов. Для умерших оценка недоступна.": "Fitness is computed only for living agents. Scores are unavailable for deceased agents.",
     "Индекс здоровья колонии": "Colony health index",
     "Риски": "Risks",
     "Позитивные тренды": "Positive trends",

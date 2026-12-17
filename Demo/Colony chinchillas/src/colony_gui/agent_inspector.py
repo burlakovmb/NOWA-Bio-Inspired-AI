@@ -29,10 +29,18 @@ from .nowa_interpreter import (
     get_axis_label,
     reward_label,
 )
+from .swarm_analytics import (
+    AnimalFitnessRow,
+    FITNESS_UI_METRIC_KEYS,
+    build_animal_fitness_row,
+    fitness_metric_row_geometry,
+    measure_max_fitness_label_width,
+)
 
 INSPECTOR_WIDTH = 500
 INSPECTOR_HEIGHT = 620
-_TAB_KEYS = ["nowa", "social", "repro", "genome", "history"]
+_TAB_KEYS = ["nowa", "social", "repro", "genome", "history", "fitness"]
+FITNESS_SCALAR_BAR = (90, 170, 120)
 
 INSPECTOR_BG = (245, 239, 229, 245)
 INSPECTOR_HEADER = (220, 210, 195)
@@ -785,6 +793,7 @@ class InspectorData:
     genome_portrait: GenomePortrait | None = None
 
     recent_interactions: list[dict[str, Any]] = field(default_factory=list)
+    fitness_row: AnimalFitnessRow | None = None
 
 
 def build_inspector_data_from_agent(
@@ -876,6 +885,7 @@ def build_inspector_data_from_agent(
                 portrait.lineage_trend = trend
         except Exception:
             portrait = None
+    fitness_row = build_animal_fitness_row(agent, display_name=_safe_str(display_name, ""))
     inspector_data = InspectorData(
         agent_id=_safe_str(getattr(agent, "agent_id", ""), ""),
         display_name=_safe_str(display_name, ""),
@@ -948,6 +958,7 @@ def build_inspector_data_from_agent(
         genome_inheritance_meta=genome_inheritance_meta,
         genome_portrait=portrait,
         recent_interactions=all_interactions[:20],
+        fitness_row=fitness_row,
     )
     try:
         inspector_data.nowa_interpretation = build_nowa_interpretation(inspector_data)
@@ -1555,7 +1566,8 @@ class AgentInspectorOverlay:
             self._tab_rects.append(rect.move(panel_rect.x, panel_rect.y))
             active = idx == self._active_tab
             pygame.draw.rect(panel, TAB_ACTIVE if active else TAB_INACTIVE, rect, border_radius=4)
-            text = font_small.render(tab_label, True, TAB_TEXT_ACTIVE if active else TAB_TEXT_INACTIVE)
+            fitted_label = self._fit_text_to_width(tab_label, font_small=font_small, max_width=max(8, tab_w - 8))
+            text = font_small.render(fitted_label, True, TAB_TEXT_ACTIVE if active else TAB_TEXT_INACTIVE)
             panel.blit(text, text.get_rect(center=rect.center))
 
         content_rect = pygame.Rect(10, tabs_top + tab_h + 8, panel_rect.width - 20, panel_rect.height - tabs_top - tab_h - 16)
@@ -1630,7 +1642,63 @@ class AgentInspectorOverlay:
             return self._draw_tab_repro(surface, font, font_small)
         if self._active_tab == 3:
             return self._draw_tab_genome(surface, font, font_small, font_mono)
-        return self._draw_tab_history(surface, font, font_small)
+        if self._active_tab == 4:
+            return self._draw_tab_history(surface, font, font_small)
+        return self._draw_tab_fitness(surface, font, font_small)
+
+    def _draw_fitness_metric_row(
+        self,
+        surface: Any,
+        font_small: Any,
+        y: int,
+        *,
+        row_label: str,
+        value: float,
+        label_col_width: int,
+        bar_color: tuple[int, int, int] = BAR_FG,
+    ) -> int:
+        surface.blit(font_small.render(row_label, True, INSPECTOR_TEXT), (0, y))
+        bar_x, bar_width, value_x = fitness_metric_row_geometry(surface.get_width(), label_col_width)
+        self._draw_bar(surface, bar_x, y, value, color=bar_color)
+        surface.blit(font_small.render(f"{value:.2f}", True, INSPECTOR_TEXT), (value_x, y))
+        return y + 20
+
+    def _draw_tab_fitness(self, surface: Any, font: Any, font_small: Any) -> int:
+        assert self._data is not None
+        y = 6
+        surface.blit(font.render(tr("ФИТНЕС АГЕНТА"), True, INSPECTOR_TEXT), (0, y))
+        y += 32
+        if self._data.is_deceased or self._data.fitness_row is None:
+            for line in self._wrap_text_to_width(
+                tr("Фитнес рассчитывается только для живых агентов. Для умерших оценка недоступна."),
+                font_small=font_small,
+                max_width=surface.get_width() - 4,
+            ):
+                surface.blit(font_small.render(line, True, INSPECTOR_MUTED_TEXT), (0, y))
+                y += 18
+            return y + 8
+        row = self._data.fitness_row
+        label_col_width = measure_max_fitness_label_width(font_small)
+        criterion_keys = tuple(key for key in FITNESS_UI_METRIC_KEYS if key != "scalar_score")
+        y = self._draw_fitness_metric_row(
+            surface,
+            font_small,
+            y,
+            row_label=ui_label("fitness", "scalar_score"),
+            value=float(row.scalar_score),
+            label_col_width=label_col_width,
+            bar_color=FITNESS_SCALAR_BAR,
+        )
+        for key in criterion_keys:
+            y = self._draw_fitness_metric_row(
+                surface,
+                font_small,
+                y,
+                row_label=ui_label("fitness", key),
+                value=float(getattr(row, key, 0.0)),
+                label_col_width=label_col_width,
+            )
+        return y + 8
 
     def _estimate_active_tab_height(self) -> int:
         """Estimate pixel height required for the active tab content."""
@@ -1662,7 +1730,9 @@ class AgentInspectorOverlay:
             lineage_h = 42 if not lineage_rows else 42 + (len(lineage_rows) * 18) + (max(0, len(lineage_rows) - 1) * 16)
             table_h = 18 + (genes_count * 16) + 10
             return lineage_h + portrait_h + table_h + 32
-        return 52 + (len(self._data.recent_interactions) * 18) + 16
+        if self._active_tab == 4:
+            return 52 + (len(self._data.recent_interactions) * 18) + 16
+        return 40 + (len(FITNESS_UI_METRIC_KEYS) * 20) + 24
 
     def _draw_scroll_indicator(
         self,

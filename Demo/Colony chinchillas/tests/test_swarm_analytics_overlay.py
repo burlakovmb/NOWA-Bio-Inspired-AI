@@ -1,16 +1,22 @@
 from __future__ import annotations
 
 import os
+from typing import Any
 
 import pytest
 
 from colony_agent import ChinchillaAgent
 from colony_gui import ColonyGUI, SwarmAnalyticsOverlay
+from colony_gui.i18n import label, reset_language, set_language, tr
 from colony_gui.swarm_analytics import (
+    FITNESS_UI_METRIC_KEYS,
     GenerationSummary,
     build_gene_tracks,
     build_swarm_analytics,
+    measure_max_fitness_label_width,
 )
+from colony_gui.swarm_analytics_overlay import TABS
+from fitness import FitnessEvaluator
 from colony_population_observer import ColonyPopulationObserver
 from death_registry import DeathRegistry
 from genome import GenomeVector
@@ -247,6 +253,133 @@ def test_tc15_key_a_integration_closes_inspector_opens_overlay() -> None:
     assert not gui.inspector.visible
 
 
+def _colony_state_fingerprint(runner: SimulationRunner) -> tuple[Any, ...]:
+    agents_fingerprint = []
+    for agent in sorted(runner.agents, key=lambda item: item.agent_id):
+        agents_fingerprint.append(
+            (
+                agent.agent_id,
+                round(float(agent.energy), 8),
+                int(agent.lived_steps),
+                str(agent.current_action),
+                round(float(agent.affective_space.axes.get("stress", 0.0)), 8),
+            )
+        )
+    return (len(runner.agents), tuple(agents_fingerprint), round(float(runner.sim_time), 8))
+
+
+def test_fitness_tab_tabs_and_labels() -> None:
+    assert TABS == ["state", "evolution", "genomes", "behavior", "forecast", "fitness"]
+    assert TABS[-1] == "fitness"
+    assert label("tab", "fitness") == "Фитнес"
+    set_language("en")
+    try:
+        assert label("tab", "fitness") == "Fitness"
+        assert tr("ФИТНЕС ЖИВЫХ АГЕНТОВ") == "LIVING AGENTS FITNESS"
+        assert tr("Живых агентов: {n}", n=2) == "Living agents: 2"
+        assert (
+            tr("В колонии нет живых агентов — оценки фитнеса недоступны.")
+            == "No living agents in the colony — fitness scores are unavailable."
+        )
+    finally:
+        reset_language()
+
+
+def test_fitness_criterion_labels_fit_column_width_ru_and_en() -> None:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    pygame = pytest.importorskip("pygame")
+    pygame.init()
+    font_small = pygame.font.SysFont("Arial", 13)
+    col_width = measure_max_fitness_label_width(font_small)
+    max_text_width = col_width - 8
+    for lang in ("ru", "en"):
+        set_language(lang)
+        for key in FITNESS_UI_METRIC_KEYS:
+            text = label("fitness", key)
+            assert font_small.size(text)[0] <= max_text_width
+            assert "..." not in text
+    reset_language()
+    pygame.quit()
+
+
+def test_fitness_rows_only_living_agents() -> None:
+    registry = DeathRegistry()
+    dead_agent = ChinchillaAgent(sex="F", generation=1)
+    dead_agent.genome = GenomeVector.default()
+    registry.register_birth(dead_agent, 0.0)
+    registry.register_death(dead_agent, 500.0, {})
+
+    runner = SimulationRunner()
+    runner.death_registry = registry
+    live_agent = ChinchillaAgent(sex="M", generation=2)
+    runner.add_agent(live_agent)
+
+    analytics = build_swarm_analytics(runner, None)
+    live_ids = {row.agent_id for row in analytics.fitness_rows}
+
+    assert len(analytics.fitness_rows) == 1
+    assert live_agent.agent_id in live_ids
+    assert dead_agent.agent_id not in live_ids
+
+
+def test_fitness_rows_match_evaluator() -> None:
+    runner = SimulationRunner()
+    agents = [ChinchillaAgent(sex="F" if i % 2 == 0 else "M", generation=i) for i in range(3)]
+    for agent in agents:
+        agent.lived_steps = 50 + agents.index(agent) * 10
+        runner.add_agent(agent)
+
+    evaluator = FitnessEvaluator()
+    analytics = build_swarm_analytics(runner, None)
+    by_id = {row.agent_id: row for row in analytics.fitness_rows}
+
+    assert len(by_id) == 3
+    for agent in agents:
+        fitness = evaluator.evaluate(agent)
+        row = by_id[agent.agent_id]
+        assert row.scalar_score == pytest.approx(evaluator.scalar_score(fitness))
+        assert row.longevity == pytest.approx(fitness.longevity)
+        assert row.affective_range == pytest.approx(fitness.affective_range)
+        assert row.prediction_skill == pytest.approx(fitness.prediction_skill)
+        assert row.stress_resilience == pytest.approx(fitness.stress_resilience)
+        assert row.behavioral_diversity == pytest.approx(fitness.behavioral_diversity)
+        assert row.learning_efficiency == pytest.approx(fitness.learning_efficiency)
+        assert row.memory_quality == pytest.approx(fitness.memory_quality)
+
+
+def test_fitness_tab_draw_preserves_colony_state() -> None:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    pygame = pytest.importorskip("pygame")
+    pygame.init()
+    screen = pygame.Surface((1000, 760), pygame.SRCALPHA)
+    font = pygame.font.SysFont("Arial", 16)
+    font_small = pygame.font.SysFont("Arial", 13)
+    font_mono = pygame.font.SysFont("Courier New", 12)
+
+    empty_runner = SimulationRunner()
+    empty_overlay = SwarmAnalyticsOverlay()
+    empty_overlay.toggle()
+    empty_before = _colony_state_fingerprint(empty_runner)
+    empty_overlay.refresh(empty_runner, None)
+    empty_overlay._active_tab = TABS.index("fitness")
+    empty_overlay.draw(screen, font, font_small, font_mono)
+    assert _colony_state_fingerprint(empty_runner) == empty_before
+
+    runner = SimulationRunner()
+    agent = ChinchillaAgent(sex="F")
+    agent.lived_steps = 25
+    runner.add_agent(agent)
+    before = _colony_state_fingerprint(runner)
+    overlay = SwarmAnalyticsOverlay()
+    overlay.toggle()
+    overlay.refresh(runner, None)
+    overlay._active_tab = TABS.index("fitness")
+    overlay.draw(screen, font, font_small, font_mono)
+    assert _colony_state_fingerprint(runner) == before
+
+    pygame.quit()
+
+
 def test_overlay_refresh_and_draw_without_errors() -> None:
     os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
     pygame = pytest.importorskip("pygame")
@@ -262,6 +395,8 @@ def test_overlay_refresh_and_draw_without_errors() -> None:
     overlay.toggle()
     overlay.refresh(runner, None)
 
-    overlay.draw(screen, font, font_small, font_mono)
+    for tab_index in range(len(TABS)):
+        overlay._active_tab = tab_index
+        overlay.draw(screen, font, font_small, font_mono)
 
     pygame.quit()
