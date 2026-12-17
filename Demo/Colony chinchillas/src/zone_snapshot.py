@@ -2,17 +2,18 @@
 
 Before the animals step, the runner records where every animal stands (Z: animal x zone), its public state, whether
 it is eating and whether it is giving an alarm call. Per-zone groups are built once; what can be perceived from a
-zone is its row of the adjacency matrix A (``sensor_system.ADJACENCY``) applied to them. Every animal then reads its
-own zone's row instead of scanning the whole colony, and all of them read the same snapshot, so what an animal
-perceives does not depend on the order in which the animals step. An alarm given during a tick is heard on the next
-one.
+zone is its row of the adjacency matrix A (``sensor_system.ADJACENCY``) applied to them. ``near(zone, horizon)``
+widens that row to zones at most ``horizon`` steps away and caches each ``(zone, horizon)`` pair. The default horizon
+is 1, the adjacency row. Every animal then reads its own zone's row instead of scanning the whole colony, and all of
+them read the same snapshot, so what an animal perceives does not depend on the order in which the animals step. An
+alarm given during a tick is heard on the next one.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from sensor_system import ADJACENCY, ZONE_INDEX, ZONES
+from sensor_system import ADJACENCY, ZONE_DISTANCE, ZONE_INDEX, ZONES
 
 
 class ZoneSnapshot:
@@ -40,26 +41,50 @@ class ZoneSnapshot:
                 self.alarm_event[animal_id] = int(getattr(animal, "_alarm_event_id", 0))
             members.setdefault(zone, []).append(animal)
         self._members = members
-        self._near: dict[str, list[Any]] = {}
+        # Keyed by (zone, horizon) so two horizons never share one list.
+        self._near: dict[tuple[str, int], list[Any]] = {}
 
-    def near(self, zone: str) -> list[Any]:
-        """Animals in ``zone`` or next to it, in colony order: the zone's row of A times Z."""
+    def near(self, zone: str, horizon: int = 1) -> list[Any]:
+        """Animals within ``horizon`` steps of ``zone``, in colony order.
+
+        Horizon 1 is this zone or the next one: the zone's row of A times Z.
+        Horizon 0 is this zone only. A larger horizon walks ``ZONE_DISTANCE``.
+        A position outside the zone map only sees itself. A repeated call with
+        the same zone and horizon returns the cached list.
+        """
         zone = str(zone)
-        cached = self._near.get(zone)
+        try:
+            steps = int(horizon)
+        except (TypeError, ValueError):
+            steps = 1
+        if steps < 0:
+            steps = 0
+        key = (zone, steps)
+        cached = self._near.get(key)
         if cached is not None:
             return cached
         row = ZONE_INDEX.get(zone)
         if row is None:  # a position outside the zone map only sees itself
             found = list(self._members.get(zone, []))
-        else:
+        elif steps <= 1:
+            # Horizon 0 is the diagonal. Horizon 1 is the adjacency row, the
+            # same list ``near(zone)`` returned before horizons existed.
             found = [
                 animal
                 for col, linked in enumerate(ADJACENCY[row])
-                if linked
+                if linked and (steps == 1 or col == row)
                 for animal in self._members.get(ZONES[col], [])
             ]
             found.sort(key=lambda animal: self.index[str(animal.agent_id)])
-        self._near[zone] = found
+        else:
+            found = [
+                animal
+                for col, other in enumerate(ZONES)
+                if ZONE_DISTANCE.get((zone, other), 10**9) <= steps
+                for animal in self._members.get(ZONES[col], [])
+            ]
+            found.sort(key=lambda animal: self.index[str(animal.agent_id)])
+        self._near[key] = found
         return found
 
     def eaters_in(self, zone: str) -> list[Any]:

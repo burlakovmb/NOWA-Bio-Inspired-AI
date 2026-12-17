@@ -1,6 +1,8 @@
 """Colony components take six genome fields at creation, birth, and load.
 
-The consolidation gate stays 0.5. Порог 0.3 включается только после сравнения C2.
+``lr_consolidation_threshold`` is written onto ``stability_index_threshold``.
+No genome leaves the ``SleepManager`` default 0.5. A default genome uses the
+registry value 0.3.
 """
 
 from __future__ import annotations
@@ -10,11 +12,9 @@ from pathlib import Path
 import pytest
 
 from colony_agent import (
-    COLONY_STABILITY_INDEX_THRESHOLD,
     SLEEP_RECOVERY_DURATION_FACTOR,
     WAKEFULNESS_ACCUMULATION_FACTOR,
     ChinchillaAgent,
-    pin_colony_consolidation_threshold,
 )
 from colony_storage import ColonyStorage
 from genome import GENE_REGISTRY, GenomeVector
@@ -65,7 +65,6 @@ def test_no_genome_keeps_constructor_components() -> None:
     phenotype = _phenotype(agent)
     assert phenotype["similarity_threshold"] == pytest.approx(0.6)
     assert phenotype["consolidation_threshold"] == pytest.approx(0.5)
-    assert phenotype["consolidation_threshold"] == pytest.approx(COLONY_STABILITY_INDEX_THRESHOLD)
     assert phenotype["circadian_amplitude"] == pytest.approx(WakefulnessState.CIRCADIAN_AMPLITUDE)
     assert phenotype["circadian_phase"] == pytest.approx(WakefulnessState.CIRCADIAN_PHASE)
     assert phenotype["accumulation_rate"] == pytest.approx(WakefulnessState.ACCUMULATION_RATE)
@@ -73,7 +72,7 @@ def test_no_genome_keeps_constructor_components() -> None:
     assert agent.sleep_manager.hippocampus is agent.hippocampus
 
 
-def test_default_genome_matches_no_genome_and_keeps_consolidation_at_half() -> None:
+def test_default_genome_matches_no_genome_except_consolidation_gene() -> None:
     bare = ChinchillaAgent(sex="F", name="bare", rng_seed=1)
     agent = ChinchillaAgent(
         sex="F",
@@ -82,13 +81,18 @@ def test_default_genome_matches_no_genome_and_keeps_consolidation_at_half() -> N
         genome=GenomeVector.default(),
     )
 
-    _assert_same_phenotype(agent, bare)
+    bare_phenotype = _phenotype(bare)
+    agent_phenotype = _phenotype(agent)
+    for key, value in bare_phenotype.items():
+        if key == "consolidation_threshold":
+            continue
+        assert agent_phenotype[key] == pytest.approx(value), key
     gene_default = float(GENE_REGISTRY["lr_consolidation_threshold"].default)
     assert gene_default == pytest.approx(0.3)
     assert agent.genome is not None
     assert agent.genome.genes["lr_consolidation_threshold"] == pytest.approx(gene_default)
-    assert agent.sleep_manager.stability_index_threshold == pytest.approx(0.5)
-    assert agent.sleep_manager.stability_index_threshold != pytest.approx(gene_default)
+    assert bare_phenotype["consolidation_threshold"] == pytest.approx(0.5)
+    assert agent.sleep_manager.stability_index_threshold == pytest.approx(gene_default)
 
 
 def test_custom_genome_scales_rates_without_replacing_colony_clock() -> None:
@@ -107,7 +111,7 @@ def test_custom_genome_scales_rates_without_replacing_colony_clock() -> None:
     assert SLEEP_RECOVERY_DURATION_FACTOR == pytest.approx(22.0)
     assert agent.genome is not None
     assert agent.genome.genes["lr_consolidation_threshold"] == pytest.approx(0.22)
-    assert phenotype["consolidation_threshold"] == pytest.approx(0.5)
+    assert phenotype["consolidation_threshold"] == pytest.approx(0.22)
 
     agent.wakefulness.wakefulness = 0.0
     agent.wakefulness.update_waking(elapsed_seconds=1.0 * WAKEFULNESS_ACCUMULATION_FACTOR)
@@ -171,7 +175,7 @@ def test_creation_birth_and_load_match_for_one_genome(monkeypatch, tmp_path: Pat
     assert loaded.genome.genes["lr_consolidation_threshold"] == pytest.approx(0.22)
     assert loaded.genome.genes["wk_accumulation_factor"] == pytest.approx(1.5)
     assert loaded.genome.genes["lr_similarity_threshold"] == pytest.approx(0.45)
-    assert loaded.sleep_manager.stability_index_threshold == pytest.approx(0.5)
+    assert loaded.sleep_manager.stability_index_threshold == pytest.approx(0.22)
 
 
 def test_save_without_genome_reloads_constructor_components(tmp_path: Path) -> None:
@@ -202,13 +206,12 @@ def test_second_colony_apply_keeps_components_and_level() -> None:
             agent,
             agent.genome.to_agent_params(),
         )
-    pin_colony_consolidation_threshold(agent.sleep_manager)
 
     got = _phenotype(agent)
     for key, value in before.items():
         assert got[key] == pytest.approx(value), key
     assert agent.wakefulness.wakefulness == pytest.approx(level)
-    assert agent.sleep_manager.stability_index_threshold == pytest.approx(0.5)
+    assert agent.sleep_manager.stability_index_threshold == pytest.approx(0.22)
 
 
 def test_genome_agent_keeps_stable_tier_until_sleep(monkeypatch) -> None:

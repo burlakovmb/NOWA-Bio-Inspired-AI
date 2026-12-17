@@ -40,3 +40,54 @@ def is_same_or_adjacent(source: str, target: str) -> bool:
     if source == target:
         return True
     return target in ADJACENT_ZONES.get(source, set())
+
+
+def _build_zone_distance() -> dict[tuple[str, str], int]:
+    """Minimum steps on ``ADJACENT_ZONES``. The graph is symmetric, so the table is too."""
+    distance: dict[tuple[str, str], int] = {}
+    for source in ADJACENT_ZONES:
+        distance[(source, source)] = 0
+        frontier = [source]
+        seen = {source}
+        steps = 0
+        while frontier:
+            steps += 1
+            nxt: list[str] = []
+            for zone in frontier:
+                for neighbour in ADJACENT_ZONES[zone]:
+                    if neighbour in seen:
+                        continue
+                    seen.add(neighbour)
+                    distance[(source, neighbour)] = steps
+                    nxt.append(neighbour)
+            frontier = nxt
+    return distance
+
+
+# All-pairs steps. Built once: a tick must not walk the graph per animal.
+ZONE_DISTANCE: dict[tuple[str, str], int] = _build_zone_distance()
+
+
+def zone_distance(source: str, target: str) -> int | None:
+    """Minimum steps from ``source`` to ``target``, or None when either zone is off the map."""
+    if source == target:
+        return 0
+    return ZONE_DISTANCE.get((str(source), str(target)))
+
+
+def within_zone_horizon(source: str, target: str, horizon: int) -> bool:
+    """True when ``target`` is at most ``horizon`` steps from ``source``.
+
+    Horizon 1 is ``is_same_or_adjacent``. Horizon 0 is the same zone only.
+    A position off the zone map matches only itself.
+    """
+    if source == target:
+        return True
+    try:
+        steps = int(horizon)
+    except (TypeError, ValueError):
+        steps = 1
+    if steps <= 0:
+        return False
+    found = ZONE_DISTANCE.get((str(source), str(target)))
+    return found is not None and found <= steps

@@ -24,7 +24,7 @@ from colony_gui.i18n import (
     set_language,
 )
 from colony_gui.swarm_analytics import ALL_TRACKED_GENES
-from genome import GENE_KEYS
+from genome import GENE_KEYS, GENE_REGISTRY
 
 GUI_ROOT = Path(__file__).resolve().parents[1] / "src" / "colony_gui"
 DISPLAY_FILES = (
@@ -61,6 +61,19 @@ def _reset_ui_language():
 
 def _labels(lang: str) -> dict[str, str]:
     return TABLES["lineage_gene"][lang]
+
+
+def test_consolidation_portrait_matches_registry() -> None:
+    row = PORTRAIT_GENES["lr_consolidation_threshold"]
+    gene = GENE_REGISTRY["lr_consolidation_threshold"]
+    assert row.default == pytest.approx(0.3)
+    assert row.low == pytest.approx(0.1)
+    assert row.high == pytest.approx(0.6)
+    assert row.default == pytest.approx(float(gene.default))
+    assert row.low == pytest.approx(float(gene.min_val))
+    assert row.high == pytest.approx(float(gene.max_val))
+    assert row.low_label == "легко консолидирует опыт в паттерны"
+    assert row.high_label == "консолидирует только сильный опыт"
 
 
 def test_every_registry_gene_has_distinct_en_and_ru_labels() -> None:

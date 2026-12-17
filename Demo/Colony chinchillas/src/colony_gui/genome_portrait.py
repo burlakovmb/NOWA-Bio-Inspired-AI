@@ -279,7 +279,7 @@ GENE_REGISTRY: dict[str, GeneRange] = {
         polarity="neutral",
     ),
     "lr_consolidation_threshold": GeneRange(
-        key="lr_consolidation_threshold", group="lr", default=0.5, low=0.2, high=0.9,
+        key="lr_consolidation_threshold", group="lr", default=0.3, low=0.1, high=0.6,
         low_label="легко консолидирует опыт в паттерны",
         high_label="консолидирует только сильный опыт",
         trait_category="cognition", weight=0.4,
