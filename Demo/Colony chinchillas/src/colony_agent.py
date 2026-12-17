@@ -63,7 +63,7 @@ from colony_reproduction_helpers import (
     choose_litter_size,
     resource_blocks_reproduction,
 )
-from sensor_system import ADJACENT_ZONES, NEIGHBOURS, is_same_or_adjacent, within_zone_horizon
+from sensor_system import ADJACENT_ZONES, NEIGHBOURS, ZONES, is_same_or_adjacent, within_zone_horizon
 from shared_resources import SharedResources
 from social_layer import PendingOffer
 from social_offers import SOCIAL_OFFER_TYPES, SocialOffer, SocialResponse
@@ -487,6 +487,13 @@ class ChinchillaAgent(Agent):
         self.action_hold_interrupt_threshold: float = hold_threshold
         # Replaces the cognitive choice. None keeps the core. The ablation uses "rest".
         self.replaced_policy_action: str | None = None
+        # ``rng_seed`` seeds the core, affect noise, bout lengths, and the
+        # motor generator. A bare ``rng`` replaces only the motor generator,
+        # so a duration seed is not drawn from the caller's stream.
+        # With either source, a birth draws the kit's own seed from this
+        # generator. With neither, the kit keeps the shared motor generator
+        # and a random id.
+        self._offspring_rng_is_deterministic = rng is not None or rng_seed is not None
         if rng is not None:
             self._rng = rng
         elif rng_seed is not None:
@@ -518,7 +525,9 @@ class ChinchillaAgent(Agent):
         self._sim_step_dt: float = 0.0
         self._exclusive_offer_this_tick: bool = False
         # Duration samples stay off the per-tick motor generator so a finer
-        # dt does not reshuffle the next bout length.
+        # dt does not reshuffle the next bout length. Only ``rng_seed`` seeds
+        # this generator. A bare ``rng`` stays the motor stream; a kit of a
+        # parent that has one still receives its own ``rng_seed``.
         if rng_seed is not None:
             self._duration_rng = random.Random(int(rng_seed) + 7919)
         else:
@@ -3446,15 +3455,28 @@ class ChinchillaAgent(Agent):
             father_gen = 0
         child_generation = max(mother_gen, father_gen) + 1
 
+        sex = self._rng.choice(["M", "F"])
+        child_id: str | None = None
+        child_seed: int | None = None
+        child_rng: random.Random | None = None
+        if getattr(self, "_offspring_rng_is_deterministic", False):
+            # The kit gets its own core, affect, bout, and motor streams.
+            # Sharing ``self._rng`` aliased those draws with the mother.
+            child_seed = self._rng.getrandbits(63)
+            child_id = str(uuid.UUID(int=self._rng.getrandbits(128), version=4))
+        else:
+            child_rng = self._rng
         offspring = ChinchillaAgent(
-            sex=self._rng.choice(["M", "F"]),
+            sex=sex,
             age=0.0,
             generation=child_generation,
             parents=(self.agent_id, father_id),
             colony=self.colony,
             resources=self.resources,
             is_mature=False,
-            rng=self._rng,
+            agent_id=child_id,
+            rng=child_rng,
+            rng_seed=child_seed,
             physiology_as_policy=bool(self.physiology_as_policy),
         )
         offspring._inherit_nowa_from(self, father)
@@ -3772,7 +3794,7 @@ class ChinchillaAgent(Agent):
 
         distances: dict[str, int] = {}
         queue: list[str] = []
-        for target in targets:
+        for target in sorted(targets):
             if target in ADJACENT_ZONES:
                 distances[target] = 0
                 queue.append(target)
@@ -3782,7 +3804,7 @@ class ChinchillaAgent(Agent):
             zone = queue[cursor]
             cursor += 1
             zone_distance = distances[zone]
-            for neighbor in ADJACENT_ZONES.get(zone, set()):
+            for neighbor in NEIGHBOURS.get(zone, ()):
                 if neighbor in distances:
                     continue
                 distances[neighbor] = zone_distance + 1
@@ -3815,5 +3837,5 @@ class ChinchillaAgent(Agent):
         if neighbors:
             self._set_position(self._rng.choice(neighbors))
             return
-        if ADJACENT_ZONES:
-            self._set_position(self._rng.choice(list(ADJACENT_ZONES.keys())))
+        if ZONES:
+            self._set_position(self._rng.choice(ZONES))
