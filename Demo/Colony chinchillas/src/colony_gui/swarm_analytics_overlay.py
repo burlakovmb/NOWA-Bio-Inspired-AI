@@ -8,10 +8,13 @@ from typing import Any
 from .i18n import gene_label, label, tr
 from .swarm_analytics import (
     BehaviorPattern,
+    FITNESS_UI_METRIC_KEYS,
     GenerationSummary,
     SwarmAnalytics,
     build_swarm_analytics,
     compare_first_last_third,
+    fitness_metric_row_geometry,
+    measure_max_fitness_label_width,
 )
 
 
@@ -205,13 +208,19 @@ class SwarmAnalyticsOverlay:
         std: float | None = None,
         color: tuple[int, int, int] = BLUE,
         note: str = "",
+        label_col_width: int | None = None,
     ) -> int:
-        surface.blit(font_small.render(self._fit_text(label, font_small, 142), True, TEXT_COLOR), (0, y))
-        self._bar(surface, 150, y + 4, 120, value, color)
+        if label_col_width is None:
+            surface.blit(font_small.render(self._fit_text(label, font_small, 142), True, TEXT_COLOR), (0, y))
+            bar_x, bar_width, value_x = 150, 120, 282
+        else:
+            surface.blit(font_small.render(label, True, TEXT_COLOR), (0, y))
+            bar_x, bar_width, value_x = fitness_metric_row_geometry(surface.get_width(), label_col_width)
+        self._bar(surface, bar_x, y + 4, bar_width, value, color)
         value_text = f"{value:.2f}"
         if std is not None:
             value_text += f"  ±{std:.2f}"
-        surface.blit(font_small.render(value_text, True, TEXT_COLOR), (282, y))
+        surface.blit(font_small.render(value_text, True, TEXT_COLOR), (value_x, y))
         if note:
             surface.blit(font_small.render(self._fit_text(note, font_small, surface.get_width() - 392), True, MUTED_TEXT), (390, y))
         return y + 20
@@ -511,15 +520,8 @@ class SwarmAnalyticsOverlay:
         if not data.fitness_rows:
             surface.blit(font_small.render(tr("В колонии нет живых агентов — оценки фитнеса недоступны."), True, MUTED_TEXT), (0, y))
             return y + 24
-        criterion_keys = (
-            "longevity",
-            "affective_range",
-            "prediction_skill",
-            "stress_resilience",
-            "behavioral_diversity",
-            "learning_efficiency",
-            "memory_quality",
-        )
+        label_col_width = measure_max_fitness_label_width(font_small)
+        criterion_keys = tuple(key for key in FITNESS_UI_METRIC_KEYS if key != "scalar_score")
         for row in sorted(data.fitness_rows, key=lambda item: (-item.scalar_score, item.agent_id)):
             header = tr("{name}  (id: {agent_id}, {gen_label} {generation})").format(
                 name=row.name,
@@ -536,10 +538,18 @@ class SwarmAnalyticsOverlay:
                 label("fitness", "scalar_score"),
                 row.scalar_score,
                 color=GOOD,
+                label_col_width=label_col_width,
             )
             for key in criterion_keys:
                 value = getattr(row, key, 0.0)
-                y = self._metric_row(surface, font_small, y, label("fitness", key), float(value))
+                y = self._metric_row(
+                    surface,
+                    font_small,
+                    y,
+                    label("fitness", key),
+                    float(value),
+                    label_col_width=label_col_width,
+                )
             y += 10
         return y + 8
 

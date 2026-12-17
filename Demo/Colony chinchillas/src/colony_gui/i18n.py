@@ -1136,6 +1136,8 @@ for _ru, _en in {
     "ФИТНЕС ЖИВЫХ АГЕНТОВ": "LIVING AGENTS FITNESS",
     "Живых агентов: {n}": "Living agents: {n}",
     "В колонии нет живых агентов — оценки фитнеса недоступны.": "No living agents in the colony — fitness scores are unavailable.",
+    "ФИТНЕС АГЕНТА": "AGENT FITNESS",
+    "Фитнес рассчитывается только для живых агентов. Для умерших оценка недоступна.": "Fitness is computed only for living agents. Scores are unavailable for deceased agents.",
     "Индекс здоровья колонии": "Colony health index",
     "Риски": "Risks",
     "Позитивные тренды": "Positive trends",

@@ -28,6 +28,7 @@ from .resource_bar import ResourceBar
 from .swarm_analytics import (
     AnimalFitnessRow,
     SwarmAnalytics,
+    build_animal_fitness_row,
     build_swarm_analytics,
 )
 from .swarm_analytics_overlay import SwarmAnalyticsOverlay
@@ -60,5 +61,6 @@ __all__ = [
     "is_formatted_name",
     "build_inspector_data_from_agent",
     "build_inspector_data_from_memorial",
+    "build_animal_fitness_row",
     "build_swarm_analytics",
 ]

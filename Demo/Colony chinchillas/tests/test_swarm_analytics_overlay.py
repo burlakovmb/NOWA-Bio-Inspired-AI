@@ -9,9 +9,11 @@ from colony_agent import ChinchillaAgent
 from colony_gui import ColonyGUI, SwarmAnalyticsOverlay
 from colony_gui.i18n import label, reset_language, set_language, tr
 from colony_gui.swarm_analytics import (
+    FITNESS_UI_METRIC_KEYS,
     GenerationSummary,
     build_gene_tracks,
     build_swarm_analytics,
+    measure_max_fitness_label_width,
 )
 from colony_gui.swarm_analytics_overlay import TABS
 from fitness import FitnessEvaluator
@@ -281,6 +283,23 @@ def test_fitness_tab_tabs_and_labels() -> None:
         )
     finally:
         reset_language()
+
+
+def test_fitness_criterion_labels_fit_column_width_ru_and_en() -> None:
+    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+    pygame = pytest.importorskip("pygame")
+    pygame.init()
+    font_small = pygame.font.SysFont("Arial", 13)
+    col_width = measure_max_fitness_label_width(font_small)
+    max_text_width = col_width - 8
+    for lang in ("ru", "en"):
+        set_language(lang)
+        for key in FITNESS_UI_METRIC_KEYS:
+            text = label("fitness", key)
+            assert font_small.size(text)[0] <= max_text_width
+            assert "..." not in text
+    reset_language()
+    pygame.quit()
 
 
 def test_fitness_rows_only_living_agents() -> None:

@@ -109,6 +109,18 @@ class EvolutionaryForecast:
     summary: str
 
 
+FITNESS_UI_METRIC_KEYS: tuple[str, ...] = (
+    "scalar_score",
+    "longevity",
+    "affective_range",
+    "prediction_skill",
+    "stress_resilience",
+    "behavioral_diversity",
+    "learning_efficiency",
+    "memory_quality",
+)
+
+
 @dataclass
 class AnimalFitnessRow:
     """Per-agent fitness criteria for the swarm analytics overlay."""
@@ -820,34 +832,66 @@ def _empty_social() -> SocialStructure:
     return SocialStructure(0, 0, 0, 0, 0.0, 0.0, 0)
 
 
-def _build_fitness_rows(living_agents: list[Any]) -> list[AnimalFitnessRow]:
-    rows: list[AnimalFitnessRow] = []
+def build_animal_fitness_row(agent: Any, *, display_name: str | None = None) -> AnimalFitnessRow | None:
+    """Read-only fitness snapshot for one living agent. Never raises."""
+
     try:
         evaluator = FitnessEvaluator()
+        fitness = evaluator.evaluate(agent)
+        scalar = evaluator.scalar_score(fitness)
+        chosen_name = str(display_name or getattr(agent, "name", "") or "").strip() or fitness.agent_id
+        return AnimalFitnessRow(
+            agent_id=fitness.agent_id,
+            name=chosen_name,
+            generation=fitness.generation,
+            longevity=fitness.longevity,
+            affective_range=fitness.affective_range,
+            prediction_skill=fitness.prediction_skill,
+            stress_resilience=fitness.stress_resilience,
+            behavioral_diversity=fitness.behavioral_diversity,
+            learning_efficiency=fitness.learning_efficiency,
+            memory_quality=fitness.memory_quality,
+            scalar_score=scalar,
+        )
     except Exception:
-        return rows
+        return None
+
+
+def measure_max_fitness_label_width(font: Any, *, padding: int = 8) -> int:
+    """Pixel width for the widest fitness criterion label in RU and EN."""
+
+    from .i18n import get_language, set_language
+
+    saved = get_language()
+    max_px = 0
+    try:
+        for lang in ("ru", "en"):
+            set_language(lang)
+            for key in FITNESS_UI_METRIC_KEYS:
+                text = label("fitness", key)
+                max_px = max(max_px, int(font.size(text)[0]))
+    finally:
+        set_language(saved)
+    return max_px + padding
+
+
+def fitness_metric_row_geometry(surface_width: int, label_col_width: int) -> tuple[int, int, int]:
+    """Return ``bar_x``, ``bar_width``, and ``value_x`` for a fitness metric row."""
+
+    value_reserve = 46
+    gap = 8
+    bar_x = label_col_width
+    value_x = max(bar_x + gap + 40, int(surface_width) - value_reserve)
+    bar_width = max(40, value_x - bar_x - gap)
+    return bar_x, bar_width, value_x
+
+
+def _build_fitness_rows(living_agents: list[Any]) -> list[AnimalFitnessRow]:
+    rows: list[AnimalFitnessRow] = []
     for agent in living_agents:
-        try:
-            fitness = evaluator.evaluate(agent)
-            scalar = evaluator.scalar_score(fitness)
-            display_name = str(getattr(agent, "name", "") or "").strip() or fitness.agent_id
-            rows.append(
-                AnimalFitnessRow(
-                    agent_id=fitness.agent_id,
-                    name=display_name,
-                    generation=fitness.generation,
-                    longevity=fitness.longevity,
-                    affective_range=fitness.affective_range,
-                    prediction_skill=fitness.prediction_skill,
-                    stress_resilience=fitness.stress_resilience,
-                    behavioral_diversity=fitness.behavioral_diversity,
-                    learning_efficiency=fitness.learning_efficiency,
-                    memory_quality=fitness.memory_quality,
-                    scalar_score=scalar,
-                )
-            )
-        except Exception:
-            continue
+        row = build_animal_fitness_row(agent)
+        if row is not None:
+            rows.append(row)
     return rows
 
 
@@ -973,6 +1017,10 @@ def build_swarm_analytics(
 __all__ = [
     "ALL_TRACKED_GENES",
     "AnimalFitnessRow",
+    "FITNESS_UI_METRIC_KEYS",
+    "build_animal_fitness_row",
+    "fitness_metric_row_geometry",
+    "measure_max_fitness_label_width",
     "TRACKED_GENE_GROUPS",
     "BehaviorPattern",
     "ColonyHealthIndex",
