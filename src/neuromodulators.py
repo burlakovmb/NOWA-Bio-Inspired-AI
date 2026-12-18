@@ -3,6 +3,69 @@ import time
 from typing import Dict, Optional, Tuple
 
 
+def _interaction_matrix_payload(matrix) -> Dict[str, Dict[str, float]]:
+    """Deep copy of an interaction matrix as nested modulator weights.
+
+    Rows and columns follow ``NeuromodulatorField.KEYS`` (row = target,
+    column = source). A positional matrix and a nested dict are both
+    accepted. Missing cells fall back to the class default. The class
+    matrix itself is only read.
+    """
+    keys = NeuromodulatorField.KEYS
+    class_rows = getattr(NeuromodulatorField, "INTERACTION_MATRIX", ()) or ()
+    nested = matrix if isinstance(matrix, dict) else None
+    positional = None
+    if nested is None:
+        try:
+            positional = list(matrix or ())
+        except TypeError:
+            positional = []
+    payload: Dict[str, Dict[str, float]] = {}
+    for i, row_key in enumerate(keys):
+        class_row = class_rows[i] if i < len(class_rows) else ()
+        source_row = None
+        if nested is not None:
+            raw_row = nested.get(row_key)
+            if isinstance(raw_row, dict):
+                source_row = raw_row
+        elif positional is not None and i < len(positional):
+            candidate = positional[i]
+            if isinstance(candidate, dict):
+                source_row = candidate
+            else:
+                try:
+                    source_row = list(candidate)
+                except TypeError:
+                    source_row = None
+        row: Dict[str, float] = {}
+        for j, col_key in enumerate(keys):
+            value = None
+            if isinstance(source_row, dict) and col_key in source_row:
+                value = source_row[col_key]
+            elif isinstance(source_row, list) and j < len(source_row):
+                value = source_row[j]
+            if value is None:
+                try:
+                    value = class_row[j]
+                except (IndexError, TypeError):
+                    value = 0.0
+            try:
+                row[col_key] = float(value)
+            except (TypeError, ValueError):
+                row[col_key] = 0.0
+        payload[row_key] = row
+    return payload
+
+
+def _interaction_matrix_tuple(payload: Dict[str, Dict[str, float]]):
+    """New tuple matrix. Does not write ``NeuromodulatorField.INTERACTION_MATRIX``."""
+    keys = NeuromodulatorField.KEYS
+    return tuple(
+        tuple(float(payload[row_key][col_key]) for col_key in keys)
+        for row_key in keys
+    )
+
+
 class NeuromodulatorField:
     """
     Coupled interaction layer for DA/5HT/NE/ACh.
@@ -131,6 +194,9 @@ class NeuromodulatorField:
             "baselines": dict(self.baselines),
             "decay": float(self.decay),
             "dt": float(self.dt),
+            "interaction_matrix": _interaction_matrix_payload(
+                getattr(self, "INTERACTION_MATRIX", None)
+            ),
         }
 
     @classmethod
@@ -138,7 +204,7 @@ class NeuromodulatorField:
         raw = dict(data or {})
         levels = dict(raw.get("levels") or {})
         baselines = dict(raw.get("baselines") or {})
-        return cls(
+        field = cls(
             dopamine=float(levels.get("dopamine", baselines.get("dopamine", 0.1))),
             serotonin=float(levels.get("serotonin", baselines.get("serotonin", 0.1))),
             norepinephrine=float(levels.get("norepinephrine", baselines.get("norepinephrine", 0.1))),
@@ -152,6 +218,14 @@ class NeuromodulatorField:
             decay=float(raw.get("decay", 0.2)),
             dt=float(raw.get("dt", 1.0)),
         )
+        # Old saves omit the key and keep the class default. A present dict is
+        # copied onto this instance only — never onto the class matrix.
+        saved_matrix = raw.get("interaction_matrix")
+        if isinstance(saved_matrix, dict):
+            field.INTERACTION_MATRIX = _interaction_matrix_tuple(
+                _interaction_matrix_payload(saved_matrix)
+            )
+        return field
 
 
 class NeuromodulatorState:
@@ -852,6 +926,10 @@ class NeuromodulatorState:
             "acc_cognitive_conflict_trace": self._acc_cognitive_conflict_trace,
             "acc_affective_conflict_trace": self._acc_affective_conflict_trace,
             "interaction_field": self.interaction_field.to_dict() if self.interaction_field else None,
+            "DECAY_HALF_LIFE": float(self.DECAY_HALF_LIFE),
+            "ACC_K_NE": float(self.ACC_K_NE),
+            "ACC_K_CORT": float(self.ACC_K_CORT),
+            "ACC_K_HT_INHIBITION": float(self.ACC_K_HT_INHIBITION),
             "timestamp": self.timestamp,
         }
 
@@ -885,6 +963,13 @@ class NeuromodulatorState:
         inst._acc_affective_conflict_trace = inst._clamp(
             float(data.get("acc_affective_conflict_trace", legacy_conflict_trace))
         )
+        for name in ("DECAY_HALF_LIFE", "ACC_K_NE", "ACC_K_CORT", "ACC_K_HT_INHIBITION"):
+            if name not in data:
+                continue
+            try:
+                setattr(inst, name, float(data[name]))
+            except (TypeError, ValueError):
+                continue
         raw_field = data.get("interaction_field")
         if isinstance(raw_field, dict):
             inst.interaction_field = NeuromodulatorField.from_dict(raw_field)

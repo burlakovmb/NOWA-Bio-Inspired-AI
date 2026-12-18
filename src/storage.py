@@ -88,6 +88,51 @@ def _bind_restored_two_tier(agent, sleep_manager) -> None:
         except Exception:
             pass
 
+def _nm_payload_has_interaction_matrix(nm_data) -> bool:
+    """True when the save carries an instance interaction matrix."""
+    if not isinstance(nm_data, dict):
+        return False
+    field = nm_data.get("interaction_field")
+    if not isinstance(field, dict):
+        return False
+    return isinstance(field.get("interaction_matrix"), dict)
+
+
+def _copy_instance_interaction_matrix(matrix):
+    """Deep copy of a live instance matrix. Never aliases the class object."""
+    if isinstance(matrix, dict):
+        copied = {}
+        for row_key, row in matrix.items():
+            if not isinstance(row, dict):
+                continue
+            copied_row = {}
+            for col_key, value in row.items():
+                try:
+                    copied_row[str(col_key)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+            copied[str(row_key)] = copied_row
+        return copied
+    return tuple(tuple(float(cell) for cell in row) for row in matrix)
+
+
+def _live_instance_interaction_matrix(neuromodulators, nm_data):
+    """Instance matrix to keep when a legacy save has no ``interaction_matrix``.
+
+    A new save carries the matrix and wins. An old save must not replace a
+    matrix already installed on the live field (for example ``spawn_default``)
+    with the class default.
+    """
+    if _nm_payload_has_interaction_matrix(nm_data):
+        return None
+    field = getattr(neuromodulators, "interaction_field", None)
+    if field is None or "INTERACTION_MATRIX" not in getattr(field, "__dict__", {}):
+        return None
+    try:
+        return _copy_instance_interaction_matrix(field.__dict__["INTERACTION_MATRIX"])
+    except (TypeError, ValueError):
+        return None
+
 
 def _agent_component(agent, explicit, attribute):
     """Component for ``save_agent`` / ``load_agent``: the explicit argument, else ``agent``'s own.
@@ -746,7 +791,14 @@ class AgentStorage:
                 nm_data = agent_state["neuromodulators"]
                 if neuromodulators is not None:
                     try:
+                        preserved_matrix = _live_instance_interaction_matrix(
+                            neuromodulators, nm_data
+                        )
                         restored = type(neuromodulators).from_dict(nm_data)
+                        if preserved_matrix is not None:
+                            restored_field = getattr(restored, "interaction_field", None)
+                            if restored_field is not None:
+                                restored_field.INTERACTION_MATRIX = preserved_matrix
                         for attr_name, attr_value in vars(restored).items():
                             try:
                                 setattr(neuromodulators, attr_name, attr_value)
