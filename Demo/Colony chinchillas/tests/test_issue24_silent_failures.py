@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import random
 from pathlib import Path
 
 import pytest
@@ -26,13 +27,15 @@ def _identity_mutate(self, rate=0.05, sigma_scale=1.0, rng=None):
     return self
 
 
-def _pin_uniform_draw_to_father(rng: object) -> None:
+def _pin_uniform_draw_to_father(monkeypatch: pytest.MonkeyPatch) -> None:
     """Make uniform crossover copy the second parent's allele on every gene.
 
     ``random() >= 0.5`` assigns that allele to the first child. The conception
     snapshot is the second parent; the living father's genome was replaced.
+    A seeded birth builds the kit its own ``random.Random``, so the pin is on
+    the class rather than the mother's generator.
     """
-    rng.random = lambda: 0.99  # type: ignore[attr-defined]
+    monkeypatch.setattr(random.Random, "random", lambda _self: 0.99)
 
 
 def test_dead_father_still_contributes_conception_genome(monkeypatch) -> None:
@@ -65,7 +68,7 @@ def test_dead_father_still_contributes_conception_genome(monkeypatch) -> None:
     father.genome = mother_genome
     mother.colony = [mother]
     monkeypatch.setattr(GenomeVector, "mutate", _identity_mutate)
-    _pin_uniform_draw_to_father(mother._rng)
+    _pin_uniform_draw_to_father(monkeypatch)
 
     mother._give_birth()
 
@@ -262,7 +265,7 @@ def test_save_load_keeps_genome_cap_and_conception_snapshot(
     )
 
     monkeypatch.setattr(GenomeVector, "mutate", _identity_mutate)
-    _pin_uniform_draw_to_father(restored._rng)
+    _pin_uniform_draw_to_father(monkeypatch)
     restored._give_birth()
 
     assert restored.pending_offspring_list

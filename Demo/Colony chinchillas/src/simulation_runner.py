@@ -46,10 +46,11 @@ class SimulationRunner:
         self.resources = SharedResources()
         self.sim_time = 0.0
         self._refill_enabled = True
-        # The colony's own generator: the turn-order noise and the swarm. A seed makes a run repeatable; the NOWA
-        # core inside each animal still samples actions from the module-level random (issue #14), which the caller
-        # seeds for a repeatable run. Without a seed the colony's generator is drawn from the module-level one, so a
-        # caller that seeds only that (as the old shuffled tick allowed) still gets a repeatable run.
+        # Turn order and the swarm. ``seed`` repeats them and does not touch
+        # the global ``random`` module. Each animal's NOWA core, affect noise,
+        # and bout lengths follow that animal's ``rng_seed`` (issue #14).
+        # Without ``seed`` this generator is drawn from the module-level one,
+        # so a caller that only seeds that module still repeats this path.
         self._rng = random.Random(seed if seed is not None else random.random())
         self.swarm = ColonySwarmBridge(factory=factory, rng=random.Random(self._rng.random()))
         self.births_this_step = 0
