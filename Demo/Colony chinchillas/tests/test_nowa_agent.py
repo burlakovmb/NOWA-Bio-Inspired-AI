@@ -89,11 +89,10 @@ def test_tc06_sleep_triggered_by_high_wakefulness() -> None:
     agent.colony = []
     agent.resources = SharedResources()
     agent.wakefulness._wakefulness = 0.85
-    agent.sim_step(0.1)
-    assert agent.is_sleeping is True
-    # On the onset tick waking pressure is applied before recovery; check recovery on the next tick.
     before = float(agent.wakefulness.wakefulness)
-    agent.sim_step(1.0)
+    agent.sim_step(0.1)
+
+    assert agent.is_sleeping is True
     assert float(agent.wakefulness.wakefulness) < before
 
 

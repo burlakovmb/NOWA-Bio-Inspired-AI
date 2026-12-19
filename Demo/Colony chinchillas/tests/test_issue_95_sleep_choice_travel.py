@@ -267,12 +267,16 @@ def test_real_sleep_alarm_and_flee_reflex_still_clear_walk(
         position="house",
         hunger=0.15,
         thirst=0.52,
-        wakefulness=0.80,
+        wakefulness=0.25,
         action_hold=action_hold,
     )
     sleeper._decision_script = ["drink", "sleep"]
     sleeper.sim_step(1.25)
     assert sleeper._travel_action == "drink"
+    # Need sleep starts at 0.70 and would take the first tick. Raise Process S
+    # only after the drink walk exists, so this check still sees a real bout
+    # clear that walk.
+    sleeper.wakefulness.wakefulness = 0.80
     sleeper.sim_step(1.25)
     assert sleeper._travel_action is None
     assert sleeper.is_sleeping is True

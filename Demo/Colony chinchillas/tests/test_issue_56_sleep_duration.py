@@ -12,6 +12,7 @@ from colony_agent import (
     ChinchillaAgent,
     colony_expected_wake_interval_s,
 )
+from shared_resources import SharedResources
 
 
 def _nominal_continuous_sleep_episode_sim_s() -> float:
@@ -31,3 +32,59 @@ def test_nominal_sleep_episode_length_meets_issue_56_targets() -> None:
 
     agent = ChinchillaAgent(sex="F", rng_seed=0)
     assert agent._sleep_recovery_duration_s(1.0) == pytest.approx(SLEEP_RECOVERY_DURATION_FACTOR)
+
+
+def test_sleep_onset_at_deprivation_line_does_not_raise_process_s() -> None:
+    """Onset at Process S 0.95, dt 0.1, factor 9.0: alive and pressure falls."""
+    agent = ChinchillaAgent(sex="M", physiology_as_policy=False, action_hold=True)
+    agent.colony = [agent]
+    agent.resources = SharedResources()
+    agent.hunger = 0.1
+    agent.thirst = 0.1
+    agent.energy = 1.0
+    agent.replaced_policy_action = "rest"
+    agent.wakefulness.wakefulness = 0.95
+
+    agent.sim_step(0.1)
+
+    assert agent.mortality_system.is_dead() is False
+    assert agent.is_sleeping is True
+    assert float(agent.wakefulness.wakefulness) < 0.95
+
+
+def test_need_sleep_bout_holds_until_hysteresis_wake_threshold() -> None:
+    """A fed, watered need bout stays asleep past 0.70 and reaches below 0.49."""
+    agent = ChinchillaAgent(sex="F", rng_seed=3, physiology_as_policy=True, action_hold=True)
+    agent.colony = [agent]
+    agent.resources = SharedResources()
+    agent.hunger = 0.1
+    agent.thirst = 0.1
+    agent.energy = 1.0
+    agent.wakefulness.wakefulness = 0.71
+
+    dt = 0.25
+    agent.sim_step(dt)
+    assert agent.is_sleeping is True
+    assert agent._sleep_entered_by_need is True
+    assert agent.current_action == "sleep"
+
+    elapsed = dt
+    limit_s = 780.0
+    saw_below_onset = False
+    while elapsed < limit_s and agent.is_sleeping:
+        agent.hunger = 0.1
+        agent.thirst = 0.1
+        agent.sim_step(dt)
+        elapsed += dt
+        wake = float(agent.wakefulness.wakefulness)
+        if wake < SLEEP_WAKEFULNESS_THRESHOLD:
+            saw_below_onset = True
+            if wake >= SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS:
+                assert agent.is_sleeping is True
+                assert agent.current_action == "sleep"
+        if wake < SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS:
+            break
+
+    assert saw_below_onset is True
+    assert float(agent.wakefulness.wakefulness) < SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS
+    assert 540.0 <= elapsed <= 780.0

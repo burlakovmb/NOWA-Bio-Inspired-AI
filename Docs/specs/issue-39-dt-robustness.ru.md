@@ -95,7 +95,7 @@
 
 **Тело:** `_advance_autonomous_body` режет полные `COLONY_BODY_STEP_S` (1/12) из остатка `_body_step_carry` (см. fix-colony-no-rest).
 
-**Сон:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR`. В демо колонии было **22.0** до issue-39; **#56 часть 1** удлинила номинальный эпизод сна, снизив до **9.0** (историческое **22.0** сохранено в QA issue-23). `SLEEP_MIN_RECOVERY_DURATION_S` (30) — только историческая константа, на тик не применяется.
+**Сон:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR`. В рамках issue-39 значение в демо колонии было **22.0**. **#56 часть 1** удлинила номинальный эпизод сна, снизив это значение до **9.0**. Историческое **22.0** остаётся цифрой issue-39. `SLEEP_MIN_RECOVERY_DURATION_S` (30) — только историческая константа, на тик не применяется.
 
 ---
 

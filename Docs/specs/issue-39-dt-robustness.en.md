@@ -95,7 +95,7 @@ Below availability: no portion relief (PR #36 rule unchanged). Between availabil
 
 **Body:** `_advance_autonomous_body` applies full `COLONY_BODY_STEP_S` (1/12) slices from `_body_step_carry` remainder (see fix-colony-no-rest).
 
-**Sleep recovery:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR`. Colony demo value was **22.0** through issue-39; **#56 part 1** raised nominal sleep-episode length by lowering it to **9.0** (historical **22.0** preserved in QA for issue-23). `SLEEP_MIN_RECOVERY_DURATION_S` (30) is documented as historical only — not applied per tick.
+**Sleep recovery:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR`. Within issue-39 the colony demo value was **22.0**. **#56 part 1** lengthened the nominal sleep episode by lowering that value to **9.0**. The historical **22.0** remains the issue-39 figure. `SLEEP_MIN_RECOVERY_DURATION_S` (30) is documented as historical only — not applied per tick.
 
 ---
 
