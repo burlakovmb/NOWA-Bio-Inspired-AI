@@ -42,12 +42,26 @@ def _append_memory(agent: Agent, context: str, action: str, reward: float, ts: f
     return exp
 
 
-def test_deliberative_planning_biases_toward_rewarded_action():
+@pytest.mark.parametrize("link_mode", ("next_experience", "trajectory_step"))
+def test_deliberative_planning_biases_toward_rewarded_action(link_mode):
     agent = _build_agent(actions=("eat", "rest"))
-    _append_memory(agent, context="ctx_food", action="eat", reward=0.2, ts=1.0)
+    agent.imagination_enabled = False
+    eat_exp = _append_memory(agent, context="ctx_food", action="eat", reward=0.2, ts=1.0)
     rest_start = _append_memory(agent, context="ctx_food", action="rest", reward=0.0, ts=2.0)
-    rest_tail = _append_memory(agent, context="ctx_food", action="rest", reward=0.8, ts=3.0)
-    rest_start.next_experience = rest_tail
+    rest_tail = _append_memory(agent, context="ctx_food", action="explore", reward=0.8, ts=3.0)
+    if link_mode == "next_experience":
+        rest_start.next_experience = rest_tail
+    else:
+        rest_start.trajectory_id = "traj-1"
+        rest_start.episode_step = 0
+        rest_tail.trajectory_id = "traj-1"
+        rest_tail.episode_step = 1
+
+    one_step_eat = agent._estimate_rollout_value("eat", [eat_exp], depth=1, gamma=0.95)
+    one_step_rest = agent._estimate_rollout_value("rest", [rest_start], depth=1, gamma=0.95)
+    multi_step_rest = agent._estimate_rollout_value("rest", [rest_start], depth=3, gamma=0.95)
+    assert one_step_eat > one_step_rest
+    assert multi_step_rest > one_step_eat
 
     planned, meta = agent._apply_deliberative_planning(
         pressure_vector={"eat": 0.5, "rest": 0.5},
@@ -183,7 +197,7 @@ def test_deliberative_planning_scales_rollout_depth_with_uncertainty():
     def _reward_stub(action_id, action_snapshot, action_experiences):
         return 0.0, 1.0
 
-    def _rollout_spy(start_action, experiences, depth, gamma):
+    def _rollout_spy(start_action, experiences, depth, gamma, **_kwargs):
         seen_depths.append(int(depth))
         return 0.0
 
@@ -226,7 +240,7 @@ def test_deliberative_planning_adds_voi_bonus_to_low_confidence_actions():
     def _reward_stub(action_id, action_snapshot, action_experiences):
         return 0.0, 1.0
 
-    def _rollout_stub(start_action, experiences, depth, gamma):
+    def _rollout_stub(start_action, experiences, depth, gamma, **_kwargs):
         return 0.0
 
     agent._estimate_action_reward_from_memory = _reward_stub
@@ -255,7 +269,7 @@ def test_deliberative_planning_reports_exploration_bonus_formula():
     def _reward_stub(action_id, action_snapshot, action_experiences):
         return 0.0, 1.0
 
-    def _rollout_stub(start_action, experiences, depth, gamma):
+    def _rollout_stub(start_action, experiences, depth, gamma, **_kwargs):
         return 0.0
 
     agent._estimate_action_reward_from_memory = _reward_stub
@@ -359,7 +373,7 @@ def test_deliberative_planning_enforces_v2_complexity_limits():
     def _reward_stub(action_id, action_snapshot, action_experiences):
         return 0.0, 1.0
 
-    def _rollout_spy(start_action, experiences, depth, gamma):
+    def _rollout_spy(start_action, experiences, depth, gamma, **_kwargs):
         rollout_calls["count"] += 1
         seen_depths.append(int(depth))
         return 0.0
@@ -392,7 +406,7 @@ def test_deliberative_planning_rollout_uses_similarity_filtered_experiences():
     def _reward_stub(action_id, action_snapshot, action_experiences):
         return 0.0, 1.0
 
-    def _rollout_spy(start_action, experiences, depth, gamma):
+    def _rollout_spy(start_action, experiences, depth, gamma, **_kwargs):
         seen["count"] = len(list(experiences or []))
         return 0.0
 
