@@ -1,7 +1,7 @@
 name: benches
 
 # Benches on GitHub-hosted runners (issue #124). Started by hand (Actions -> benches -> Run workflow) or by the
-# `bench` label on a pull request, which runs the short benches on the PR base and head.
+# `bench` label on a pull request, which runs the short benches on the PR base and on the PR merged into it.
 # How to use it: Docs/specs/issue-124-bench-workflow.en.md. The helper is tools/bench_ci.py.
 
 on:
@@ -50,6 +50,8 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      commit_a: ${{ steps.plan.outputs.commit_a }}
+      commit_b: ${{ steps.plan.outputs.commit_b }}
       ref_a: ${{ steps.plan.outputs.ref_a }}
       ref_b: ${{ steps.plan.outputs.ref_b }}
       python: ${{ steps.plan.outputs.python }}
@@ -59,14 +61,16 @@ jobs:
       - id: plan
         env:
           BENCH_SUITE: ${{ github.event_name == 'pull_request' && 'short' || inputs.suite }}
-          BENCH_REF_A: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.ref_a }}
-          BENCH_REF_B: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || inputs.ref_b }}
+          BENCH_REF_A: ${{ github.event_name == 'pull_request' && format('{0}^1', github.sha) || inputs.ref_a }}
+          BENCH_REF_B: ${{ github.event_name == 'pull_request' && github.sha || inputs.ref_b }}
           BENCH_SEEDS: ${{ inputs.seeds }}
           BENCH_ARMS: ${{ inputs.arms }}
           BENCH_MINUTES: ${{ inputs.minutes }}
           BENCH_RUNS_PER_JOB: ${{ inputs.runs_per_job }}
           BENCH_MAX_JOBS: ${{ inputs.max_jobs }}
           BENCH_INTERPRETER: ${{ inputs.interpreter }}
+          BENCH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
         run: python3 tools/bench_ci.py plan
 
   run:
@@ -80,15 +84,19 @@ jobs:
       matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v4
         with:
-          ref: ${{ needs.plan.outputs.ref_a }}
+          ref: ${{ needs.plan.outputs.commit_a }}
           path: trees/a
+          persist-credentials: false
       - uses: actions/checkout@v4
-        if: needs.plan.outputs.ref_b != ''
+        if: needs.plan.outputs.commit_b != ''
         with:
-          ref: ${{ needs.plan.outputs.ref_b }}
+          ref: ${{ needs.plan.outputs.commit_b }}
           path: trees/b
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ needs.plan.outputs.python }}
@@ -118,6 +126,8 @@ jobs:
           pattern: rows-*
           path: rows
       - name: Join the rows and print the tables
+        env:
+          BENCH_MATRIX: ${{ needs.plan.outputs.matrix }}
         run: python3 tools/bench_ci.py collect rows
       - uses: actions/upload-artifact@v4
         if: always()

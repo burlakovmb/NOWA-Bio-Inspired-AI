@@ -1,17 +1,27 @@
-"""Issue #124: the job plan of the benches workflow (tools/bench_ci.py)."""
+"""Issue #124: the plan, the job runner and the summary of the benches workflow (tools/bench_ci.py)."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
+import sys
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-_spec = importlib.util.spec_from_file_location("bench_ci", ROOT / "tools" / "bench_ci.py")
-bench_ci = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(bench_ci)
+
+
+def _load(name: str, path: Path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+bench_ci = _load("bench_ci", ROOT / "tools" / "bench_ci.py")
+SHA_A = "a" * 40
+SHA_B = "b" * 40
 
 
 def _runs(plan):
@@ -19,26 +29,37 @@ def _runs(plan):
 
 
 def test_short_suite_on_two_trees_is_one_job_per_bench_arm_and_tree():
-    plan = bench_ci.build_plan({"suite": "short", "ref_a": "main", "ref_b": "refs/pull/7/head"})
-    names = [(r["suite"], r["bench"], r["arm"], r["tree"]) for job in plan["jobs"] for r in job["runs"][:1]]
-    assert names == [
+    plan = bench_ci.build_plan({"suite": "short", "ref_a": SHA_A, "ref_b": SHA_B})
+    firsts = [(j["runs"][0]["suite"], j["runs"][0]["bench"], j["runs"][0]["arm"], j["runs"][0]["tree"])
+              for j in plan["jobs"]]
+    assert firsts == [
         ("contingency", "A", "sleep200", "a"), ("contingency", "A", "sleep200", "b"),
         ("contingency", "B", "sleep200", "a"), ("contingency", "B", "sleep200", "b"),
         ("mem", "", "sleep", "a"), ("mem", "", "sleep", "b"),
     ]
-    # Two runs side by side by default; together they cover every default seed once.
     first = plan["jobs"][0]["runs"]
     assert [r["seeds"] for r in first] == [list(range(0, 15)), list(range(15, 30))]
+    assert first[0]["argv"] == ["tools/bench_issue_112.py", "--root", bench_ci.TREE, "contingency", "--bench", "A",
+                                "--arm", "sleep200", "--seeds", ",".join(map(str, range(15)))]
     mem = plan["jobs"][4]["runs"]
     assert [r["seeds"] for r in mem] == [[0, 1, 2], [3, 4, 5]]
     assert mem[0]["argv"] == ["tools/bench_mem.py", bench_ci.TREE, "sleep", "0,1,2", "16000", "x", "15400"]
     assert mem[0]["env"] == {"DRIFT": "400"}
-    assert plan["python"] == "3.12.16"
-    assert plan["max_jobs"] == 20
+    assert plan["jobs"][0]["name"] == "000 contingency A sleep200 a seeds 0-29"
+    assert plan["python"] == "3.12.16" and plan["max_jobs"] == 20
+    assert plan["commits"] == {"a": SHA_A, "b": SHA_B}
+
+
+def test_seeds_split_over_runs_of_a_job():
+    plan = bench_ci.build_plan({"suite": "contingency", "ref_a": SHA_A, "runs_per_job": "4", "arms": "sleep3x"})
+    assert [len(r["seeds"]) for r in plan["jobs"][0]["runs"]] == [8, 8, 7, 7]
+    assert plan["jobs"][0]["runs"][0]["argv"][6:8] == ["--arm", "sleep3x"]
+    one = bench_ci.build_plan({"suite": "mem", "ref_a": SHA_A, "seeds": "4"})
+    assert [r["seeds"] for r in _runs(one)] == [[4]]
 
 
 def test_colony_runs_one_seed_per_process_and_packs_runs_into_jobs():
-    plan = bench_ci.build_plan({"suite": "colony", "ref_a": "main", "seeds": "1-5", "arms": "genome,no-genome",
+    plan = bench_ci.build_plan({"suite": "colony", "ref_a": SHA_A, "seeds": "1-5", "arms": "genome,no-genome",
                                 "minutes": "60", "runs_per_job": "2", "interpreter": "pypy"})
     assert plan["python"] == "pypy3.12-v8.1.1"
     assert [len(job["runs"]) for job in plan["jobs"]] == [2, 2, 1, 2, 2, 1]
@@ -48,48 +69,150 @@ def test_colony_runs_one_seed_per_process_and_packs_runs_into_jobs():
                                "--minutes", "60"]
     assert runs[5]["argv"][-1] == "--no-genome"
     assert len({job["id"] for job in plan["jobs"]}) == len(plan["jobs"])
+    assert plan["jobs"][2]["name"] == "002 colony genome a seeds 5"
+
+
+def test_matrix_limit_is_256_jobs():
+    fields = {"suite": "colony", "ref_a": SHA_A, "seeds": "0-255", "runs_per_job": "1"}
+    assert len(bench_ci.build_plan(fields)["jobs"]) == 256
+    with pytest.raises(ValueError, match="at most 256"):
+        bench_ci.build_plan(dict(fields, seeds="0-256"))
+
+
+def test_refs_are_resolved_once_to_commits():
+    asked = []
+
+    def resolve(ref):
+        asked.append(ref)
+        return {"main": SHA_A, "feature/x": SHA_B}[ref]
+
+    plan = bench_ci.build_plan({"suite": "mem", "ref_a": "main", "ref_b": "feature/x"}, resolve=resolve)
+    assert plan["commits"] == {"a": SHA_A, "b": SHA_B}
+    assert plan["names"] == {"a": "main", "b": "feature/x"}
+    assert asked == ["main", "feature/x"]
+    asked.clear()
+    bench_ci.build_plan({"suite": "mem", "ref_a": SHA_B}, resolve=resolve)
+    assert asked == []
 
 
 def test_seed_parsing():
     assert bench_ci.parse_seeds("0-3,7, 9") == [0, 1, 2, 3, 7, 9]
-    with pytest.raises(ValueError):
-        bench_ci.parse_seeds("5-2")
-    with pytest.raises(ValueError):
-        bench_ci.parse_seeds(" ")
+    assert bench_ci.parse_seeds("3-3") == [3]
+    assert bench_ci.seeds_text([0, 1, 2, 5, 7, 8]) == "0-2,5,7-8"
+    for bad in ("5-2", " ", "1,1", "1-3,2"):
+        with pytest.raises(ValueError):
+            bench_ci.parse_seeds(bad)
 
 
 @pytest.mark.parametrize("fields, message", [
-    ({"suite": "colony", "ref_a": "main", "arms": "sleep200"}, "unknown colony arms"),
-    ({"suite": "short", "ref_a": "main", "seeds": "1-3"}, "leave them empty"),
+    ({"suite": "colony", "arms": "sleep200"}, "unknown colony arms"),
+    ({"suite": "colony", "arms": ","}, "no colony arms"),
+    ({"suite": "colony", "arms": "genome,genome"}, "twice"),
+    ({"suite": "short", "seeds": "1-3"}, "leave them empty"),
     ({"suite": "mem", "ref_a": ""}, "ref_a is empty"),
-    ({"suite": "mem", "ref_a": "main", "runs_per_job": "5"}, "runs_per_job"),
-    ({"suite": "mem", "ref_a": "main", "max_jobs": "21"}, "max_jobs"),
-    ({"suite": "mem", "ref_a": "main", "interpreter": "cpython3.13"}, "unknown interpreter"),
-    ({"suite": "colony", "ref_a": "main", "ref_b": "x", "seeds": "0-299", "runs_per_job": "1"}, "at most 256"),
+    ({"suite": "mem", "ref_b": "main\nx=1"}, "characters"),
+    ({"suite": "mem", "runs_per_job": "5"}, "runs_per_job"),
+    ({"suite": "mem", "max_jobs": "21"}, "max_jobs"),
+    ({"suite": "mem", "max_jobs": "two"}, "not a number"),
+    ({"suite": "colony", "minutes": "0"}, "minutes"),
+    ({"suite": "colony", "minutes": "nan"}, "minutes"),
+    ({"suite": "colony", "minutes": "inf"}, "minutes"),
+    ({"suite": "mem", "interpreter": "cpython3.13"}, "unknown interpreter"),
+    ({"suite": "fast"}, "unknown suite"),
 ])
 def test_bad_fields_are_refused_before_any_job_starts(fields, message):
     with pytest.raises(ValueError, match=message):
-        bench_ci.build_plan(fields)
+        bench_ci.build_plan(dict({"ref_a": SHA_A}, **fields))
 
 
-def test_plan_command_writes_the_matrix_for_the_workflow(tmp_path, monkeypatch):
+def test_contingency_arms_match_the_bench():
+    bench = _load("bench_issue_112_for_test", ROOT / "tools" / "bench_issue_112.py")
+    assert sorted(bench_ci.CONTINGENCY_ARMS) == sorted(bench.ARMS)
+
+
+def test_plan_command_writes_commits_and_names_for_the_workflow(tmp_path, monkeypatch):
     out = tmp_path / "out.txt"
+    for key in ("SEEDS", "ARMS", "MINUTES", "RUNS_PER_JOB", "MAX_JOBS", "INTERPRETER"):
+        monkeypatch.delenv("BENCH_" + key, raising=False)
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     monkeypatch.setenv("BENCH_SUITE", "mem")
     monkeypatch.setenv("BENCH_REF_A", "main")
     monkeypatch.setenv("BENCH_REF_B", "")
+    monkeypatch.setattr(bench_ci, "resolve_ref_with_api", lambda ref: SHA_A)
     assert bench_ci.main(["plan"]) == 0
     lines = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     matrix = json.loads(lines["matrix"])
     assert [entry["job"]["runs"][0]["suite"] for entry in matrix["include"]] == ["mem"]
-    assert lines["ref_b"] == "" and lines["python"] == "3.12.16" and lines["max_jobs"] == "20"
+    assert (lines["commit_a"], lines["commit_b"], lines["ref_a"], lines["ref_b"]) == (SHA_A, "", "main", "")
+    assert lines["python"] == "3.12.16" and lines["max_jobs"] == "20"
 
 
-def test_summary_has_a_line_per_bench_arm_and_tree_with_interpreter_and_os():
-    ci = {"suite": "contingency", "bench": "A", "arm": "sleep200", "tree": "a", "ref": "main",
-          "commit": "a3f1db10efad", "python": "CPython 3.12.16", "os": "Linux 6.8"}
-    rows = [{"seed": 0, "evade": 1.0, "na": 0.0, "ci": ci}, {"seed": 1, "evade": 0.9, "na": 0.1, "ci": ci},
-            {"error": "boom", "rc": 1, "missing_seeds": [2], "ci": ci}]
-    table = bench_ci.summarize(rows)
+def _job(tmp_path, body: str, seeds: list) -> dict:
+    script = tmp_path / "fake_bench.py"
+    script.write_text(body, encoding="utf-8")
+    return {"id": "000", "name": "000 colony genome a", "runs": [
+        {"tag": "t", "suite": "colony", "bench": "", "arm": "genome", "tree": "a", "seeds": seeds,
+         "argv": [str(script), bench_ci.TREE], "env": {}}]}
+
+
+def _run_job(tmp_path, monkeypatch, job):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(bench_ci, "ROOT", tmp_path)
+    monkeypatch.setenv("BENCH_JOB", json.dumps(job))
+    monkeypatch.setenv("BENCH_REF_A", "main")
+    rc = bench_ci.main(["run"])
+    rows = [json.loads(ln) for ln in (tmp_path / "rows.jsonl").read_text(encoding="utf-8").splitlines()]
+    return rc, rows
+
+
+def test_run_keeps_finished_rows_and_marks_a_seed_without_a_row(tmp_path, monkeypatch):
+    body = "import json\nprint(json.dumps({'seed': 1, 'deaths': 2}))\nprint('{not json')\n"
+    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, body, [1, 2]))
+    assert rc == 1
+    assert rows[0]["seed"] == 1 and rows[0]["deaths"] == 2
+    ci = rows[0]["ci"]
+    assert ci["python"].split()[0] in ("CPython", "PyPy") and ci["os"] and "image" in ci
+    assert (ci["ref"], ci["suite"], ci["arm"], ci["tree"], ci["side_by_side"]) == ("main", "colony", "genome", "a", 1)
+    assert ci["env"]["PYTHONHASHSEED"] == "0" and ci["wall_s"] >= 0
+    assert rows[1]["missing_seeds"] == [2] and "1 bad lines" in rows[1]["error"]
+
+
+def test_run_of_a_complete_job_passes(tmp_path, monkeypatch):
+    body = "import json, sys\nfor s in (3, 4):\n    print(json.dumps({'seed': s, 'arg': sys.argv[1]}))\n"
+    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, body, [3, 4]))
+    assert rc == 0
+    assert [r["seed"] for r in rows] == [3, 4]
+    assert rows[0]["arg"] == str(tmp_path / "trees" / "a")
+
+
+def _ci(**kw):
+    return dict({"suite": "contingency", "bench": "A", "arm": "sleep200", "tree": "a", "ref": "main",
+                 "commit": "a3f1db10efad", "python": "CPython 3.12.16", "os": "Linux 6.8"}, **kw)
+
+
+def test_summary_counts_errors_missing_seeds_and_every_commit():
+    rows = [{"seed": 0, "evade": 1.0, "na": 0.0, "ci": _ci()},
+            {"seed": 1, "evade": 0.9, "na": 0.1, "ci": _ci(commit="ffffffff0000")},
+            {"error": "boom", "rc": 1, "missing_seeds": [2], "ci": _ci()}]
+    expected = {("contingency", "A", "sleep200", "a"): {0, 1, 2, 3}}
+    table, missing = bench_ci.summarize(rows, expected)
     line = next(ln for ln in table.splitlines() if ln.startswith("| A |"))
-    assert line == "| A | sleep200 | a | main | a3f1db10 | 2 | 1 | 0.95 | 0.9 | 0.05 | CPython 3.12.16 | Linux |"
+    assert line == ("| A | sleep200 | a | main | a3f1db10, ffffffff | 2 | 1 | 2-3 | 0.95 | 0.9 | 0.05 "
+                    "| CPython 3.12.16 | Linux |")
+    assert missing == 2
+
+
+def test_collect_fails_when_rows_are_missing_or_wrong(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    matrix = {"include": [{"job": {"runs": [{"suite": "contingency", "bench": "A", "arm": "sleep200",
+                                             "tree": "a", "seeds": [0, 1]}]}}]}
+    monkeypatch.setenv("BENCH_MATRIX", json.dumps(matrix))
+    folder = tmp_path / "rows" / "rows-000"
+    folder.mkdir(parents=True)
+    good = [{"seed": 0, "evade": 1.0, "na": 0.0, "ci": _ci()}, {"seed": 1, "evade": 1.0, "na": 0.0, "ci": _ci()}]
+    cases = [(good, 0), (good[:1], 1), (good + [{"error": "x", "ci": _ci()}], 1), ([], 1)]
+    for rows, rc in cases:
+        (folder / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        assert bench_ci.main(["collect", str(tmp_path / "rows")]) == rc
+    assert (tmp_path / "all-rows.jsonl").exists()

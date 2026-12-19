@@ -5,7 +5,7 @@
     python tools/bench_ci.py run             run the runs of one job side by side (job JSON in $BENCH_JOB)
     python tools/bench_ci.py collect DIR     join the rows of every job, print one table per bench
 
-Suites and what one run calls (``<tree>`` is a checkout of a compared ref):
+Suites and what one run calls (``<tree>`` is the checkout of a compared commit):
 
 - ``contingency``: benches A and B of #85, ``tools/bench_issue_112.py --root <tree> contingency``; arms are the
   ``ARMS`` of that bench (``sleep200`` by default), seeds 0-29.
@@ -15,20 +15,25 @@ Suites and what one run calls (``<tree>`` is a checkout of a compared ref):
   ``no-genome``, seeds 1-8, 180 simulated minutes.
 - ``short``: ``contingency`` and ``mem`` with their defaults. This is the set of the ``bench`` label on a PR.
 
-The bench scripts come from the checkout the workflow runs on; ``--root`` (or the tree argument of ``bench_mem.py``)
-points them at each compared tree. Every result row gets ``ci``: the interpreter and its exact version, the OS,
-the processor, the compared ref and its commit, the suite, the arm and how many runs shared the runner.
+Every run gets ``PYTHONHASHSEED=0``, ``BENCH_FAST=1`` and ``PYTHONDONTWRITEBYTECODE=1``. The plan resolves each ref
+to a commit once, so every job of a run measures the same two commits. Every result row gets ``ci``: the
+interpreter and its exact version, the OS and runner image, the processor, the ref as given and its commit, the
+suite, the arm and how many runs shared the runner.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import platform
+import re
+import signal
 import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_MATRIX_JOBS = 256  # GitHub's limit of jobs in one matrix
@@ -38,11 +43,13 @@ SUITES = {
     "colony": {"arms": "genome", "seeds": "1-8"},
 }
 SHORT = ("contingency", "mem")
-CONTINGENCY_ARMS = ("nosleep", "sleep200", "sleep512", "nosleep3x", "sleep3x")
+CONTINGENCY_ARMS = ("nosleep", "sleep200", "sleep512", "nosleep3x", "sleep3x")  # ARMS of tools/bench_issue_112.py
 MEM_ARMS = ("sleep", "nosleep")
 COLONY_ARMS = ("genome", "no-genome")
 INTERPRETERS = {"cpython": "3.12.16", "pypy": "pypy3.12-v8.1.1"}
-TREE = "{tree}"  # stands for the checkout of the compared ref in a run's arguments
+RUN_ENV = {"PYTHONHASHSEED": "0", "BENCH_FAST": "1", "PYTHONDONTWRITEBYTECODE": "1"}
+TREE = "{tree}"  # stands for the checkout of the compared commit in a run's arguments
+SHA_RE = re.compile(r"[0-9a-f]{40}")
 
 
 def parse_seeds(text: str) -> list:
@@ -59,7 +66,20 @@ def parse_seeds(text: str) -> list:
             seeds.append(int(part))
     if not seeds:
         raise ValueError(f"no seeds in {text!r}")
+    if len(set(seeds)) != len(seeds):
+        raise ValueError(f"a seed is given twice in {text!r}")
     return seeds
+
+
+def seeds_text(seeds: list) -> str:
+    """Compact text of a seed list: ``0-14``, ``1,3,5``, ``7``."""
+    parts, start = [], 0
+    for i in range(1, len(seeds) + 1):
+        if i == len(seeds) or seeds[i] != seeds[i - 1] + 1:
+            lo, hi = seeds[start], seeds[i - 1]
+            parts.append(str(lo) if lo == hi else f"{lo}-{hi}")
+            start = i
+    return ",".join(parts)
 
 
 def split_list(items: list, parts: int) -> list:
@@ -77,54 +97,87 @@ def split_list(items: list, parts: int) -> list:
 def _arms(suite: str, text: str) -> list:
     arms = [a for a in str(text or SUITES[suite]["arms"]).replace(" ", "").split(",") if a]
     allowed = {"contingency": CONTINGENCY_ARMS, "mem": MEM_ARMS, "colony": COLONY_ARMS}[suite]
+    if not arms:
+        raise ValueError(f"no {suite} arms in {text!r}")
     bad = [a for a in arms if a not in allowed]
     if bad:
         raise ValueError(f"unknown {suite} arms {bad}; allowed: {', '.join(allowed)}")
+    if len(set(arms)) != len(arms):
+        raise ValueError(f"an arm is given twice in {text!r}")
     return arms
 
 
 def _run_spec(suite: str, tree: str, arm: str, seeds: list, minutes: float, bench: str = "") -> dict:
-    seed_text = ",".join(str(s) for s in seeds)
+    seed_list = ",".join(str(s) for s in seeds)
     if suite == "contingency":
         argv = ["tools/bench_issue_112.py", "--root", TREE, "contingency", "--bench", bench, "--arm", arm,
-                "--seeds", seed_text]
+                "--seeds", seed_list]
         env = {}
     elif suite == "mem":
-        argv = ["tools/bench_mem.py", TREE, arm, seed_text, "16000", "x", "15400"]
+        argv = ["tools/bench_mem.py", TREE, arm, seed_list, "16000", "x", "15400"]
         env = {"DRIFT": "400"}
     else:
-        argv = ["tools/bench_issue_112_colony.py", "--root", TREE, "--seed", seed_text, "--minutes", f"{minutes:g}"]
+        argv = ["tools/bench_issue_112_colony.py", "--root", TREE, "--seed", seed_list, "--minutes", f"{minutes:g}"]
         if arm == "no-genome":
             argv.append("--no-genome")
         env = {}
-    label = f"{suite}:{bench + ':' if bench else ''}{arm}:{tree}:{seeds[0]}" + (f"-{seeds[-1]}" if len(seeds) > 1 else "")
-    return {"tag": label, "suite": suite, "bench": bench, "arm": arm, "tree": tree, "seeds": seeds,
+    tag = f"{suite}:{bench + ':' if bench else ''}{arm}:{tree}:{seeds_text(seeds)}"
+    return {"tag": tag, "suite": suite, "bench": bench, "arm": arm, "tree": tree, "seeds": seeds,
             "argv": argv, "env": env}
 
 
-def build_plan(fields: dict) -> dict:
-    """Turn the form fields into jobs. ``fields`` holds strings as the workflow passes them."""
+def resolve_ref_with_api(ref: str) -> str:
+    """Commit of ``ref`` in $BENCH_REPO through the GitHub API (branch, tag, short or full SHA).
+
+    ``<ref>^1`` is the first parent of ``<ref>``: for a PR merge commit, the base it was merged into.
+    """
+    repo = os.environ.get("BENCH_REPO", "")
+    parent = ref.endswith("^1")
+    name = ref[:-2] if parent else ref
+    try:
+        out = subprocess.run(["gh", "api", f"repos/{repo}/commits/{quote(name, safe='')}", "--jq",
+                              ".parents[0].sha" if parent else ".sha"],
+                             capture_output=True, text=True, check=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ValueError(f"ref {ref!r} is not a commit of {repo}") from exc
+    if not SHA_RE.fullmatch(out):
+        raise ValueError(f"ref {ref!r} is not a commit of {repo}")
+    return out
+
+
+def build_plan(fields: dict, resolve=None) -> dict:
+    """Turn the form fields into jobs. ``fields`` holds strings as the workflow passes them.
+
+    ``resolve`` maps a ref to its commit; without it a ref that is not a full SHA is kept as given.
+    """
     suite = (fields.get("suite") or "short").strip()
     suites = SHORT if suite == "short" else (suite,)
     for name in suites:
         if name not in SUITES:
             raise ValueError(f"unknown suite {name!r}; allowed: short, {', '.join(SUITES)}")
-    refs = {"a": (fields.get("ref_a") or "").strip(), "b": (fields.get("ref_b") or "").strip()}
-    trees = ["a"] + (["b"] if refs["b"] else [])
-    if not refs["a"]:
+    names = {"a": (fields.get("ref_a") or "").strip(), "b": (fields.get("ref_b") or "").strip()}
+    if not names["a"]:
         raise ValueError("ref_a is empty")
-    per_job = int(fields.get("runs_per_job") or 2)
+    for key, ref in names.items():
+        if ref and not re.fullmatch(r"[A-Za-z0-9._/@-]+(\^1)?", ref):
+            raise ValueError(f"ref_{key} {ref!r} has characters a ref cannot have")
+    trees = ["a"] + (["b"] if names["b"] else [])
+    commits = {t: (names[t] if SHA_RE.fullmatch(names[t]) or resolve is None else resolve(names[t])) for t in trees}
+    try:
+        per_job = int(fields.get("runs_per_job") or 2)
+        max_jobs = int(fields.get("max_jobs") or 20)
+        minutes = float(fields.get("minutes") or 180)
+    except ValueError as exc:
+        raise ValueError(f"not a number: {exc}") from exc
     if not 1 <= per_job <= 4:
         raise ValueError("runs_per_job must be 1 to 4 (a runner has 4 vCPU)")
-    max_jobs = int(fields.get("max_jobs") or 20)
     if not 1 <= max_jobs <= 20:
         raise ValueError("max_jobs must be 1 to 20 (jobs at once on the free plan)")
+    if not (math.isfinite(minutes) and minutes > 0):
+        raise ValueError("minutes must be a positive number")
     interpreter = (fields.get("interpreter") or "cpython").strip()
     if interpreter not in INTERPRETERS:
         raise ValueError(f"unknown interpreter {interpreter!r}; allowed: {', '.join(INTERPRETERS)}")
-    minutes = float(fields.get("minutes") or 180)
-    if minutes <= 0:
-        raise ValueError("minutes must be positive")
     seeds_field = (fields.get("seeds") or "").strip()
     arms_field = (fields.get("arms") or "").strip()
     if len(suites) > 1 and (seeds_field or arms_field):
@@ -142,30 +195,33 @@ def build_plan(fields: dict) -> dict:
                     else:
                         groups = [[_run_spec(name, tree, arm, chunk, minutes, bench)
                                    for chunk in split_list(seeds, per_job)]]
-                    for group in groups:
-                        jobs.append({"runs": group})
+                    jobs.extend({"runs": group} for group in groups)
     if len(jobs) > MAX_MATRIX_JOBS:
         raise ValueError(f"{len(jobs)} jobs; one run holds at most {MAX_MATRIX_JOBS}. Split the seeds over two runs.")
     for i, job in enumerate(jobs):
         first = job["runs"][0]
-        job["name"] = f"{i:03d} {first['suite']} {first['bench'] + ' ' if first['bench'] else ''}{first['arm']} " \
-                      f"{first['tree']} seeds {first['seeds'][0]}-{job['runs'][-1]['seeds'][-1]}"
+        seeds = [s for run in job["runs"] for s in run["seeds"]]
         job["id"] = f"{i:03d}"
-    return {"jobs": jobs, "refs": refs, "python": INTERPRETERS[interpreter], "max_jobs": max_jobs}
+        job["name"] = f"{job['id']} {first['suite']} {first['bench'] + ' ' if first['bench'] else ''}{first['arm']} " \
+                      f"{first['tree']} seeds {seeds_text(seeds)}"
+    return {"jobs": jobs, "names": names, "commits": commits, "python": INTERPRETERS[interpreter],
+            "max_jobs": max_jobs}
 
 
 def cmd_plan() -> int:
     keys = ("suite", "ref_a", "ref_b", "seeds", "arms", "minutes", "runs_per_job", "max_jobs", "interpreter")
     fields = {k: os.environ.get("BENCH_" + k.upper(), "") for k in keys}
     try:
-        plan = build_plan(fields)
+        plan = build_plan(fields, resolve=resolve_ref_with_api)
     except ValueError as exc:
         print(f"::error::{exc}")
         return 1
     lines = [
         "matrix=" + json.dumps({"include": [{"job": job} for job in plan["jobs"]]}, separators=(",", ":")),
-        "ref_a=" + plan["refs"]["a"],
-        "ref_b=" + plan["refs"]["b"],
+        "commit_a=" + plan["commits"]["a"],
+        "commit_b=" + plan["commits"].get("b", ""),
+        "ref_a=" + plan["names"]["a"],
+        "ref_b=" + plan["names"]["b"],
         "python=" + plan["python"],
         "max_jobs=" + str(plan["max_jobs"]),
     ]
@@ -174,7 +230,9 @@ def cmd_plan() -> int:
         with open(out, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
     runs = sum(len(j["runs"]) for j in plan["jobs"])
-    print(f"{len(plan['jobs'])} jobs, {runs} runs, interpreter {plan['python']}, refs {plan['refs']}")
+    print(f"{len(plan['jobs'])} jobs, {runs} runs, interpreter {plan['python']}")
+    for tree, commit in plan["commits"].items():
+        print(f"  tree {tree}: {plan['names'][tree]} = {commit}")
     for job in plan["jobs"]:
         print(" ", job["name"])
     return 0
@@ -188,8 +246,10 @@ def _runner_info() -> dict:
     except (OSError, StopIteration):
         cpu = platform.processor()
     pypy = ".".join(map(str, sys.pypy_version_info[:3])) if hasattr(sys, "pypy_version_info") else None
+    image = " ".join(v for v in (os.environ.get("ImageOS", ""), os.environ.get("ImageVersion", "")) if v)
     return {"python": f"{platform.python_implementation()} {platform.python_version()}", "pypy": pypy,
-            "os": f"{platform.system()} {platform.release()}", "cpu": cpu, "nproc": os.cpu_count()}
+            "os": f"{platform.system()} {platform.release()}", "image": image, "cpu": cpu,
+            "nproc": os.cpu_count(), "env": dict(RUN_ENV)}
 
 
 def _tree_commit(tree: Path) -> str:
@@ -200,57 +260,109 @@ def _tree_commit(tree: Path) -> str:
         return ""
 
 
+class _Run:
+    """One bench process; its finished rows are copied to rows.jsonl as soon as they appear."""
+
+    def __init__(self, n: int, spec: dict, ci: dict):
+        self.spec, self.ci = spec, ci
+        self.out_path, self.err_path = Path(f"out{n}.txt"), Path(f"err{n}.txt")
+        self.pos = 0
+        self.got = set()
+        self.bad_lines = 0
+        self.proc = None
+
+    def start(self, argv: list, env: dict) -> None:
+        # The child writes through its own handles; the reader opens the file again, so offsets stay apart.
+        with open(self.out_path, "wb") as out, open(self.err_path, "wb") as err:
+            self.proc = subprocess.Popen([sys.executable, *argv], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                         env=env, cwd=str(ROOT))
+
+    def copy_new_rows(self, rows) -> int:
+        with open(self.out_path, "rb") as fh:
+            fh.seek(self.pos)
+            data = fh.read()
+        complete = data[: data.rfind(b"\n") + 1]
+        self.pos += len(complete)
+        count = 0
+        for ln in complete.decode("utf-8", errors="replace").splitlines():
+            if not ln.startswith("{"):
+                continue
+            try:
+                row = json.loads(ln)
+            except json.JSONDecodeError:
+                self.bad_lines += 1
+                continue
+            self.got.add(row.get("seed"))
+            row["ci"] = self.ci
+            rows.write(json.dumps(row) + "\n")
+            count += 1
+        rows.flush()
+        return count
+
+    def error_row(self, reason: str) -> dict:
+        tail = self.err_path.read_text(encoding="utf-8", errors="replace")[-1500:] if self.err_path.exists() else ""
+        return {"error": reason + "\n" + tail, "rc": self.proc.returncode if self.proc else None,
+                "missing_seeds": [s for s in self.spec["seeds"] if s not in self.got], "ci": self.ci}
+
+
 def cmd_run() -> int:
     job = json.loads(os.environ["BENCH_JOB"])
-    refs = {"a": os.environ.get("BENCH_REF_A", ""), "b": os.environ.get("BENCH_REF_B", "")}
+    names = {"a": os.environ.get("BENCH_REF_A", ""), "b": os.environ.get("BENCH_REF_B", "")}
     info = _runner_info()
     info["side_by_side"] = len(job["runs"])
     print("runner", json.dumps(info), flush=True)
     commits = {t: _tree_commit(ROOT / "trees" / t) for t in {r["tree"] for r in job["runs"]}}
-    base_env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", BENCH_FAST="1", PYTHONHASHSEED="0")
+    base_env = dict(os.environ, **RUN_ENV)
     started = time.time()
-    live = {}
-    for n, run in enumerate(job["runs"]):
-        argv = [str(ROOT / "trees" / run["tree"]) if a == TREE else a for a in run["argv"]]
-        out = open(f"out{n}.txt", "w+", encoding="utf-8")
-        err = open(f"err{n}.txt", "w+", encoding="utf-8")
-        proc = subprocess.Popen([sys.executable, *argv], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
-                                env=dict(base_env, **run["env"]), cwd=str(ROOT))
-        live[n] = (run, proc, out, err)
-        print("started", run["tag"], flush=True)
+    runs = []
+    for n, spec in enumerate(job["runs"]):
+        ci = dict(info, suite=spec["suite"], bench=spec["bench"], arm=spec["arm"], tree=spec["tree"],
+                  ref=names.get(spec["tree"], ""), commit=commits.get(spec["tree"], ""), tag=spec["tag"])
+        run = _Run(n, spec, ci)
+        run.start([str(ROOT / "trees" / spec["tree"]) if a == TREE else a for a in spec["argv"]],
+                  dict(base_env, **spec["env"]))
+        runs.append(run)
+        print("started", spec["tag"], flush=True)
+
+    rows = open("rows.jsonl", "a", encoding="utf-8")
+    live = list(runs)
     failed = 0
+
+    def stop(signum, _frame):
+        # A step timeout or a cancel: keep what is finished and mark the runs that did not end.
+        for run in live:
+            run.copy_new_rows(rows)
+            rows.write(json.dumps(run.error_row(f"stopped by signal {signum} while running")) + "\n")
+            if run.proc.poll() is None:
+                run.proc.kill()
+        rows.close()
+        sys.exit(1)
+
+    for sig in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(sig, stop)
     beat = time.time()
-    with open("rows.jsonl", "a", encoding="utf-8") as rows:
-        while live:
-            time.sleep(2)
-            if time.time() - beat >= 600:
-                beat = time.time()
-                print(f"running {len(live)} for {int(beat - started)} s", flush=True)
-            for n in list(live):
-                run, proc, out, err = live[n]
-                if proc.poll() is None:
-                    continue
-                del live[n]
-                wall = round(time.time() - started, 1)
-                out.seek(0)
-                err.seek(0)
-                lines = [ln for ln in out.read().splitlines() if ln.startswith("{")]
-                ci = dict(info, suite=run["suite"], bench=run["bench"], arm=run["arm"], tree=run["tree"],
-                          ref=refs.get(run["tree"], ""), commit=commits.get(run["tree"], ""), tag=run["tag"],
-                          wall_s=wall)
-                got = set()
-                for ln in lines:
-                    row = json.loads(ln)
-                    got.add(row.get("seed"))
-                    row["ci"] = ci
-                    rows.write(json.dumps(row) + "\n")
-                missing = [s for s in run["seeds"] if s not in got]
-                if proc.returncode != 0 or missing:
-                    failed += 1
-                    rows.write(json.dumps({"error": err.read()[-1500:], "rc": proc.returncode,
-                                           "missing_seeds": missing, "ci": ci}) + "\n")
+    while live:
+        time.sleep(2)
+        if time.time() - beat >= 600:
+            beat = time.time()
+            print(f"running {len(live)} for {int(beat - started)} s", flush=True)
+        for run in list(live):
+            done = run.proc.poll() is not None
+            if done:
+                run.ci["wall_s"] = round(time.time() - started, 1)
+            run.copy_new_rows(rows)
+            if not done:
+                continue
+            live.remove(run)
+            missing = [s for s in run.spec["seeds"] if s not in run.got]
+            if run.proc.returncode != 0 or missing or run.bad_lines:
+                failed += 1
+                reason = f"rc {run.proc.returncode}, {len(missing)} seeds without a row, {run.bad_lines} bad lines"
+                rows.write(json.dumps(run.error_row(reason)) + "\n")
                 rows.flush()
-                print("done", run["tag"], f"rc={proc.returncode}", f"rows={len(lines)}", f"wall={wall}s", flush=True)
+            print("done", run.spec["tag"], f"rc={run.proc.returncode}", f"rows={len(run.got)}",
+                  f"wall={run.ci['wall_s']}s", flush=True)
+    rows.close()
     return 1 if failed else 0
 
 
@@ -259,31 +371,48 @@ def _mean(values: list):
     return round(sum(values) / len(values), 4) if values else None
 
 
-def summarize(rows: list) -> str:
-    """One markdown table per suite: a line per (bench, arm, tree) with its interpreter and OS."""
-    groups = {}
+def _group_key(ci: dict) -> tuple:
+    return (ci.get("suite", "?"), ci.get("bench", ""), ci.get("arm", ""), ci.get("tree", ""))
+
+
+def expected_seeds(matrix: dict) -> dict:
+    """(suite, bench, arm, tree) -> the seeds the plan asked for."""
+    out = {}
+    for entry in matrix.get("include", []):
+        for run in entry["job"]["runs"]:
+            out.setdefault(_group_key(run), set()).update(run["seeds"])
+    return out
+
+
+def summarize(rows: list, expected: dict = None) -> tuple:
+    """One markdown table per suite, a line per (bench, arm, tree). Returns (text, seeds missing in all)."""
+    groups = {key: [] for key in (expected or {})}
     for row in rows:
-        ci = row.get("ci") or {}
-        key = (ci.get("suite", "?"), ci.get("bench", ""), ci.get("arm", ""), ci.get("tree", ""))
-        groups.setdefault(key, []).append(row)
+        groups.setdefault(_group_key(row.get("ci") or {}), []).append(row)
     out = []
     headers = {
         "contingency": ("evade mean", "evade min", "no-action mean"),
         "mem": ("evade mean", "cortex patterns at the end, mean", "max strength at the end, max"),
         "colony": ("collapses", "min population, mean", "deaths, mean", "births, mean"),
     }
+    missing_total = 0
     for suite in ("contingency", "mem", "colony"):
         keys = sorted(k for k in groups if k[0] == suite)
         if not keys:
             continue
         out.append(f"### {suite}\n")
-        out.append("| bench | arm | tree | ref | commit | runs | errors | " + " | ".join(headers[suite])
-                   + " | interpreter | OS |")
-        out.append("|" + "---|" * (9 + len(headers[suite])))
+        out.append("| bench | arm | tree | ref | commit | rows | errors | seeds missing | "
+                   + " | ".join(headers[suite]) + " | interpreter | OS |")
+        out.append("|" + "---|" * (10 + len(headers[suite])))
         for key in keys:
             good = [r for r in groups[key] if "error" not in r]
             errors = len(groups[key]) - len(good)
-            ci = (groups[key][0].get("ci") or {})
+            seeds = {r.get("seed") for r in good}
+            missing = sorted((expected or {}).get(key, set()) - seeds)
+            missing_total += len(missing)
+            cis = [r.get("ci") or {} for r in groups[key]]
+            refs = sorted({c.get("ref", "") for c in cis})
+            commits = sorted({c.get("commit", "")[:8] for c in cis})
             if suite == "contingency":
                 evade = [r.get("evade") for r in good]
                 stats = (_mean(evade), min(evade) if evade else None, _mean([r.get("na") for r in good]))
@@ -294,13 +423,14 @@ def summarize(rows: list) -> str:
             else:
                 stats = (sum(1 for r in good if r.get("collapse")), _mean([r.get("min_population") for r in good]),
                          _mean([r.get("deaths") for r in good]), _mean([r.get("births") for r in good]))
-            interp = sorted({(r.get("ci") or {}).get("python", "") for r in groups[key]})
-            osys = sorted({(r.get("ci") or {}).get("os", "").split(" ")[0] for r in groups[key]})
-            out.append(f"| {key[1] or '-'} | {key[2]} | {key[3]} | {ci.get('ref', '')} | {ci.get('commit', '')[:8]} | "
-                       f"{len(good)} | {errors} | " + " | ".join("" if s is None else str(s) for s in stats)
+            interp = sorted({c.get("python", "") for c in cis})
+            osys = sorted({c.get("os", "").split(" ")[0] for c in cis})
+            out.append(f"| {key[1] or '-'} | {key[2]} | {key[3]} | {', '.join(refs)} | {', '.join(commits)} | "
+                       f"{len(good)} | {errors} | {seeds_text(missing) if missing else 0} | "
+                       + " | ".join("" if s is None else str(s) for s in stats)
                        + f" | {', '.join(interp)} | {', '.join(osys)} |")
         out.append("")
-    return "\n".join(out) if out else "No rows.\n"
+    return ("\n".join(out) if out else "No rows.\n"), missing_total
 
 
 def cmd_collect(folder: str) -> int:
@@ -308,13 +438,14 @@ def cmd_collect(folder: str) -> int:
     for path in sorted(Path(folder).rglob("rows.jsonl")):
         rows.extend(json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip())
     Path("all-rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-    table = summarize(rows)
+    matrix = json.loads(os.environ.get("BENCH_MATRIX") or '{"include": []}')
+    table, missing = summarize(rows, expected_seeds(matrix))
     print(table)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(table + "\n")
-    return 1 if any("error" in r for r in rows) else 0
+    return 1 if missing or not rows or any("error" in r for r in rows) else 0
 
 
 def main(argv=None) -> int:
