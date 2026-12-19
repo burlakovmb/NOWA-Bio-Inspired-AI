@@ -2,40 +2,47 @@
 
 Russian: [issue-124-bench-workflow.ru.md](issue-124-bench-workflow.ru.md)
 
-Spec: [Docs/specs/issue-124-bench-workflow.en.md](../specs/issue-124-bench-workflow.en.md). Workflow commit: `be99380`. Date: 2026-12-19.
+Spec: [Docs/specs/issue-124-bench-workflow.en.md](../specs/issue-124-bench-workflow.en.md). Date: 2026-12-19.
 
 ---
 
 ## 1. Summary
 
-- **The workflow runs end to end in the fork** (`AleChief/NOWA-Bio-Inspired-AI`), from the plan to the joined table, for the short suite on two trees, for the colony under each interpreter, and by the `bench` label on a pull request.
-- **The short benches reproduce the numbers of QA #112 on CPython 3.12.16.** Bench A 1× on `main` before #112 (`7a3b030`): mean `0.9891`, minimum `0.9588`, as in QA #112. On `main` now (`a3f1db1`): `0.9844 / 0.9449`; QA #112 has `0.9845 / 0.9449` for round 2, the difference being genome 26, which is not bit-stable. `bench_mem.py`: `256` cortex patterns on every seed and a maximum strength of `0.72`, as in QA #112, against `4 617` patterns on average (`4 278` to `4 864`) on `7a3b030`.
-- **The colony gives the same trajectory under CPython and PyPy.** Seeds 1 and 2, 60 simulated minutes, with and without a genome: the same `digest`, deaths and births on all four runs. PyPy is 2.6 to 2.7 times faster on the same processor.
-- **The label start compares the PR base with the PR head.** The rows record `ref` `a3f1db1…` for tree `a` and `refs/pull/2/head` (commit `be99380`) for tree `b`.
-- **A short suite on two trees takes about 8 minutes** from the start to the table: 6 jobs at once, the longest 7.3 minutes (`bench_mem.py`).
+- **The workflow runs end to end in the fork** (`AleChief/NOWA-Bio-Inspired-AI`), from the plan to the joined table: the short suite on two trees, the colony under each interpreter, the `bench` label on a pull request, a cancel and "Re-run failed jobs".
+- **The short benches reproduce the numbers of QA #112 on CPython 3.12.16.** Bench A 1× on `main` before #112 (`7a3b030`): mean `0.9891`, minimum `0.9588`, as in QA #112. On `main` now (`a3f1db1`): `0.9844 / 0.9449` in five runs out of five; QA #112 has `0.9845 / 0.9449` for round 2. `bench_mem.py` on `a3f1db1`: `256` cortex patterns on every seed, as in QA #112, against `4 616.8` on average (`4 278` to `4 864`) on `7a3b030`, where QA #112 has `4 686` (max `4 864`): the old `main` is not bit-stable on this bench.
+- **The colony gives the same trajectory under CPython and PyPy.** Seeds 1 and 2, 60 simulated minutes, with and without a genome: the same `digest`, deaths and births on all four runs. With genome founders on the same processor (EPYC 9V74) PyPy took 200–210 s against 544–546 s under CPython.
+- **Refs are pinned to commits once.** A branch name and a short SHA resolved to full commits in the plan, and every job checked out those.
+- **The label compares the PR with its base.** Tree `a` was the first parent of the PR merge commit (`a3f1db1`), tree `b` the merge commit.
+- **A stopped job leaves a trace.** After a cancel the helper wrote an `error` row for each run that had not ended, `collect` listed the seeds without a row and failed; "Re-run failed jobs" computed them, and `collect` passed on the rows of all jobs.
+- **A short suite on two trees takes 8 to 10 minutes** from the start of the plan to the table; `bench_mem.py` is the longest job (7 to 9.5 minutes).
 
 ---
 
 ## 2. Runs
 
-All runs were on `ubuntu-latest` in the fork. The jobs, artifacts and tables are on the run pages.
+All runs were on `ubuntu-latest` in the fork. The jobs, artifacts and tables are on the run pages. "Workflow" is the commit of `benches.yml` and `tools/bench_ci.py` the run used.
 
-| Run | Started by | Fields | Jobs | From start to table |
+| Run | Workflow | Started by | Fields | Result |
 |---|---|---|---|---|
-| [50475534727](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475534727) | push, fields fixed in a trial commit | `suite=short`, `ref_a=7a3b030`, `ref_b=a3f1db1`, CPython | 6 + plan + collect | 7 min 43 s |
-| [50475682771](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475682771) | the same | `suite=colony`, `ref_a=a3f1db1`, `seeds=1-2`, `arms=genome,no-genome`, `minutes=60`, PyPy | 2 + plan + collect | 4 min 14 s |
-| [50475687367](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475687367) | the same | the same, CPython | 2 + plan + collect | 9 min 42 s |
-| [50476193235](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50476193235) | the `bench` label on PR 2 of the fork | none (label defaults) | 6 + plan + collect | 7 min 41 s |
+| [50475534727](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475534727) | `be99380` | push, fields fixed in a trial commit | `suite=short`, `ref_a`, `ref_b` = full SHAs of `7a3b030` and `a3f1db1`, CPython | 6 jobs, 7 min 43 s |
+| [50475682771](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475682771) | `be99380` | the same | `suite=colony`, `ref_a` = full SHA of `a3f1db1`, `seeds=1-2`, `arms=genome,no-genome`, `minutes=60`, PyPy | 2 jobs, 4 min 14 s |
+| [50475687367](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50475687367) | `be99380` | the same | the same, CPython | 2 jobs, 9 min 42 s |
+| [50476193235](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50476193235) | `be99380` | the `bench` label on PR 2 of the fork | label defaults (then base SHA and PR head) | 6 jobs, 7 min 41 s |
+| [50478786468](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50478786468) | `7f59283` | push, fields fixed | `suite=colony`, `ref_a=feat/issue-124-bench-workflow`, `ref_b=7a3b030`, `seeds=1-2`, `arms=no-genome`, `minutes=60`, `runs_per_job=1`, PyPy | cancelled after about a minute of benches, then "Re-run failed jobs" |
+| [50479387417](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50479387417) | `2e082fe` | push, fields fixed | `suite=colony`, `ref_a=a3f1db1`, `seeds=1-2`, `minutes=60`, PyPy | cancelled during the benches |
+| [50479425538](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50479425538) | `2e082fe` | the `bench` label on PR 3 of the fork | label defaults | 6 jobs, 9 min 56 s |
 
-**How the fields were set.** A manual start (`workflow_dispatch`) is possible only for a workflow file on the default branch, so a fork branch cannot use the form. The first three runs used a trial copy of `benches.yml` in which a push to the trial branch starts the workflow and the `BENCH_*` values of the `plan` step are fixed strings instead of `inputs.*`. The rest of the file and `tools/bench_ci.py` are those of `be99380`. The label run used the workflow file of the PR as it is.
+Times are from the start of the `plan` job to the end of `collect`; the run page also counts the queue before `plan`.
 
-**The label run.** PR 2 of the fork goes from a branch with `be99380` into a branch equal to `a3f1db1`; it was opened only for this run and closed afterwards. Opening the PR did not start the workflow (it listens to `labeled` only); setting the `bench` label did.
+**How the fields were set.** A manual start (`workflow_dispatch`) needs the workflow file on the default branch, and the fork's default branch was not changed for the trial. The push runs used a trial copy of `benches.yml` in which a push to the trial branch starts the workflow and the `BENCH_*` values of the `plan` step are fixed strings instead of `inputs.*`; the rest of the file and `tools/bench_ci.py` are those of the named commit. The label runs used the workflow file of the PR as it is.
+
+**The label runs.** PR 2 and PR 3 of the fork go from a branch with the workflow into a branch equal to `a3f1db1`; each was opened only for its run and closed afterwards. Opening a PR did not start the workflow (it listens to `labeled` only); setting the `bench` label did. Sections 3 to 5 are from the runs on `be99380`; the later commits change how refs are resolved and how rows are kept, not the bench commands.
 
 ---
 
 ## 3. Short benches against QA #112
 
-CPython 3.12.16, Linux, two runs per runner, defaults of the suite.
+CPython 3.12.16, Linux, two runs per runner, defaults of the suite. Run 50475534727.
 
 | Bench | Tree | Runs | Mean | Minimum | QA #112 |
 |---|---|---:|---:|---:|---|
@@ -53,7 +60,7 @@ QA #112 ran bench B on 12 genomes; the suite runs it on 30, as bench A.
 
 ## 4. Colony: CPython against PyPy
 
-Tree `a3f1db1`, 60 simulated minutes, two runs per runner.
+Tree `a3f1db1`, 60 simulated minutes, two runs per runner. Runs 50475682771 and 50475687367.
 
 | Founders | Seed | `digest` | Deaths | Births | Wall seconds, PyPy 3.12.15 (8.1.1) | Wall seconds, CPython 3.12.16 |
 |---|---:|---|---:|---:|---:|---:|
@@ -62,28 +69,40 @@ Tree `a3f1db1`, 60 simulated minutes, two runs per runner.
 | no genome | 1 | `a92899e1d415b356` | 4 | 17 | 110 (Xeon Platinum) | 218 (Xeon 6975P) |
 | no genome | 2 | `a007379b1d1463ca` | 2 | 17 | 92 (Xeon Platinum) | 184 (Xeon 6975P) |
 
-The `digest`, deaths and births are the same under both interpreters on all four runs. Every row carries the interpreter, its exact version, the PyPy version, the OS and the processor.
+The `digest`, deaths and births are the same under both interpreters on all four runs. The genome-less pairs ran on different processors, so their times are not a speed ratio. Every row carries the interpreter, its exact version, the PyPy version, the OS and the processor.
 
 ---
 
 ## 5. Repeatability between runs
 
-The same tree ran three times: as tree `b` of the first run, and as trees `a` and `b` of the label run (`be99380` has the same `src/` as `a3f1db1`). Rows were compared per seed with the timing fields left out.
+The `src/` of `a3f1db1` ran five times: tree `b` of 50475534727, trees `a` and `b` of 50476193235 (`be99380` has the same `src/`) and trees `a` and `b` of 50479425538. Rows of the first three were compared per seed with the timing fields left out.
 
-| Bench | Identical rows, label run `a` vs `b` | Identical rows, first run vs label run | Mean over the seeds in the three runs |
+| Bench | Identical rows, 50476193235 `a` vs `b` | Identical rows, 50475534727 vs 50476193235 `a` | Mean over the seeds, five runs |
 |---|---|---|---|
-| A 1× | 28 of 30 (seeds 9 and 26 differ) | 30 of 30 | 0.9844, 0.9844, 0.9844 |
-| B | 25 of 30 | 24 of 30 | 0.9845, 0.9854, 0.9850 |
-| `bench_mem.py` | 0 of 6 | 0 of 6 | `evade` 0.5908, 0.5889, 0.5915; 256 patterns on every seed |
+| A 1× | 28 of 30 (seeds 9 and 26 differ) | 30 of 30 | 0.9844 in all five |
+| B | 25 of 30 | 24 of 30 | 0.9845, 0.9854, 0.9850, 0.9856, 0.9847 |
+| `bench_mem.py` | 0 of 6 | 0 of 6 | `evade` 0.5889 to 0.5943; 256 patterns on every seed; highest strength 0.71 to 0.74 |
 
 Bench B runs on the real clock, and the sleep of these benches is not bit-stable (QA #112), so single rows differ between runs of one tree. The means and the bounds hold. Compare the means over the seeds, as the spec says.
 
 ---
 
-## 6. Not checked
+## 6. Refs, a stopped job and a rerun
+
+**Refs.** In 50478786468 the plan printed `feat/issue-124-bench-workflow = 7f59283d…` and `7a3b030 = 7a3b03048a2f…`, and the rows carry these commits. In 50479425538 the plan printed `dd849d70…^1 = a3f1db10…` for tree `a` and the merge commit `dd849d70…` for tree `b`.
+
+**A cancel without the signal reaching the helper** (50478786468, attempt 1, workflow `7f59283`). The run was cancelled after about a minute of benches. One run had printed its row; the other three printed nothing and wrote no `error` row, because the step started the helper through the shell and the stop signal stopped only the shell. `collect` still showed it: tree `a` 1 row, seed 1 missing; tree `b` 0 rows, seeds 1–2 missing; `collect` failed. The workflow now starts the helper with `exec` (`2e082fe`).
+
+**A cancel with `exec`** (50479387417, workflow `2e082fe`). Cancelled during the two benches of the job: the artifact has an `error` row for each of the two runs ("stopped by signal"), and `collect` showed 0 rows, 2 errors, seeds 1–2 missing, and failed.
+
+**"Re-run failed jobs"** (50478786468, attempt 2). All four jobs of attempt 1 had ended as cancelled (the one with a row too), so all four ran again. Their artifacts replaced those of attempt 1 (one row per seed, no duplicates), and `collect` passed: tree `a` 2 rows (deaths 3.0 and births 17.0 on average, as in section 4), tree `b` 2 rows, no seed missing.
+
+---
+
+## 7. Not checked
 
 - **The manual form itself.** It needs the workflow on the default branch; it was replaced by fixed values (section 2). The plan reads the form through the same `BENCH_*` variables, and `tests/test_bench_ci.py` covers the plan from those variables.
-- **A label on a PR from another repository.** The trial PR had its head in the same repository. A PR from a fork has `refs/pull/<n>/head` in the base repository as well.
-- **"Re-run failed jobs"** after a failed job: no job failed.
-- **A colony sweep of 180 minutes through this workflow.** Its cost was measured in the earlier trial of #124 (72 runs with genome founders, PyPy, two per runner: 43 to 215 minutes each).
+- **A label on a PR from another repository.** The trial PRs had their head in the same repository. The label run checks out the merge commit and its first parent, which are in the base repository for a PR from a fork as well.
+- **A rerun that keeps a finished job.** In the trial every job of the attempt had been cancelled.
+- **A step timeout at 345 minutes.** GitHub stops a timed-out step with the same signals as a cancel, so the same `error` rows are expected; no trial job ran that long.
 - **Refusals of the plan on GitHub.** Covered by the unit test only.
