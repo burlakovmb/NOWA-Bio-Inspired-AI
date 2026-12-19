@@ -88,6 +88,101 @@ def _bind_restored_two_tier(agent, sleep_manager) -> None:
         except Exception:
             pass
 
+def _nm_payload_has_interaction_matrix(nm_data) -> bool:
+    """True when the save carries an instance interaction matrix."""
+    if not isinstance(nm_data, dict):
+        return False
+    field = nm_data.get("interaction_field")
+    if not isinstance(field, dict):
+        return False
+    return isinstance(field.get("interaction_matrix"), dict)
+
+
+def _copy_instance_interaction_matrix(matrix):
+    """Deep copy of a live instance matrix. Never aliases the class object."""
+    if isinstance(matrix, dict):
+        copied = {}
+        for row_key, row in matrix.items():
+            if not isinstance(row, dict):
+                continue
+            copied_row = {}
+            for col_key, value in row.items():
+                try:
+                    copied_row[str(col_key)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+            copied[str(row_key)] = copied_row
+        return copied
+    return tuple(tuple(float(cell) for cell in row) for row in matrix)
+
+
+def _live_instance_interaction_matrix(neuromodulators, nm_data):
+    """Instance matrix to keep when a legacy save has no ``interaction_matrix``.
+
+    A new save carries the matrix and wins. An old save must not replace a
+    matrix already installed on the live field (for example ``spawn_default``)
+    with the class default.
+    """
+    if _nm_payload_has_interaction_matrix(nm_data):
+        return None
+    field = getattr(neuromodulators, "interaction_field", None)
+    if field is None or "INTERACTION_MATRIX" not in getattr(field, "__dict__", {}):
+        return None
+    try:
+        return _copy_instance_interaction_matrix(field.__dict__["INTERACTION_MATRIX"])
+    except (TypeError, ValueError):
+        return None
+
+
+def _imagination_persistence_state(agent):
+    """Genome-facing imagination parameters. Empty when the agent has none."""
+    if agent is None:
+        return {}
+    state = {}
+    engine = getattr(agent, "imagination_engine", None)
+    if engine is not None:
+        for key, attr in (
+            ("goal_bias", "goal_bias"),
+            ("confidence_decay", "confidence_decay"),
+            ("state_novelty_weight", "state_novelty_weight"),
+        ):
+            if not hasattr(engine, attr):
+                continue
+            try:
+                state[key] = float(getattr(engine, attr))
+            except (TypeError, ValueError):
+                continue
+    if hasattr(agent, "imagination_value_blend"):
+        try:
+            state["value_blend"] = float(agent.imagination_value_blend)
+        except (TypeError, ValueError):
+            pass
+    return state
+
+
+def _restore_imagination_persistence_state(agent, state):
+    """Apply saved imagination parameters. Missing keys keep the live values."""
+    if agent is None or not isinstance(state, dict):
+        return
+    engine = getattr(agent, "imagination_engine", None)
+    if engine is not None:
+        for key, attr in (
+            ("goal_bias", "goal_bias"),
+            ("confidence_decay", "confidence_decay"),
+            ("state_novelty_weight", "state_novelty_weight"),
+        ):
+            if key not in state:
+                continue
+            try:
+                setattr(engine, attr, float(state[key]))
+            except (TypeError, ValueError, AttributeError):
+                continue
+    if "value_blend" in state and hasattr(agent, "imagination_value_blend"):
+        try:
+            agent.imagination_value_blend = float(state["value_blend"])
+        except (TypeError, ValueError):
+            pass
+
 
 def _agent_component(agent, explicit, attribute):
     """Component for ``save_agent`` / ``load_agent``: the explicit argument, else ``agent``'s own.
@@ -144,6 +239,14 @@ class AgentStorage:
             "selector_action_metadata": dict(getattr(selector, "action_metadata", {}) or {}),
             "timestamp": datetime.now().isoformat()
         }
+        # Optional phenotype. Older files omit the key and the live threshold stays.
+        if hasattr(hippocampus, "activation_similarity_threshold"):
+            try:
+                agent_state["hippocampus_activation_similarity_threshold"] = float(
+                    hippocampus.activation_similarity_threshold
+                )
+            except (TypeError, ValueError):
+                pass
         export_decision = getattr(hippocampus, "export_persistent_state", None)
         if callable(export_decision):
             agent_state["hippocampus_decision"] = export_decision()
@@ -480,6 +583,10 @@ class AgentStorage:
                         "circadian_period_hours": float(getattr(wake, "circadian_period_hours", 24.0)),
                         "circadian_amplitude": float(getattr(wake, "circadian_amplitude", 0.3)),
                         "circadian_phase": float(getattr(wake, "circadian_phase", 0.0)),
+                        "accumulation_rate": float(
+                            getattr(wake, "accumulation_rate", 0.0)
+                        ),
+                        "recovery_rate": float(getattr(wake, "recovery_rate", 0.0)),
                     }
                 if isinstance(wakefulness_data, dict) and wakefulness_data:
                     agent_state["wakefulness"] = dict(wakefulness_data)
@@ -490,6 +597,10 @@ class AgentStorage:
                     auto_state = agent.get_autonomous_state() or {}
                 if isinstance(auto_state, dict) and auto_state:
                     agent_state["autonomous_runtime"] = dict(auto_state)
+
+                imagination = _imagination_persistence_state(agent)
+                if imagination:
+                    agent_state["imagination"] = imagination
             except Exception:
                 pass
         
@@ -557,6 +668,17 @@ class AgentStorage:
                 highest = 0
         if hasattr(hippocampus, "_episode_seq"):
             hippocampus._episode_seq = max(saved_seq, highest, int(getattr(hippocampus, "_episode_seq", 0)))
+        if (
+            "hippocampus_activation_similarity_threshold" in agent_state
+            and hasattr(hippocampus, "activation_similarity_threshold")
+        ):
+            try:
+                hippocampus.activation_similarity_threshold = max(
+                    0.0,
+                    min(1.0, float(agent_state["hippocampus_activation_similarity_threshold"])),
+                )
+            except (TypeError, ValueError):
+                pass
         cortex.patterns = agent_state["cortex_patterns"]
         # An older save has no night counter: the live one stays, and its unstamped patterns read as
         # reactivated on the next night.
@@ -746,7 +868,14 @@ class AgentStorage:
                 nm_data = agent_state["neuromodulators"]
                 if neuromodulators is not None:
                     try:
+                        preserved_matrix = _live_instance_interaction_matrix(
+                            neuromodulators, nm_data
+                        )
                         restored = type(neuromodulators).from_dict(nm_data)
+                        if preserved_matrix is not None:
+                            restored_field = getattr(restored, "interaction_field", None)
+                            if restored_field is not None:
+                                restored_field.INTERACTION_MATRIX = preserved_matrix
                         for attr_name, attr_value in vars(restored).items():
                             try:
                                 setattr(neuromodulators, attr_name, attr_value)
@@ -1354,6 +1483,16 @@ class AgentStorage:
                         wake.circadian_phase = float(
                             wake_data.get("circadian_phase", getattr(wake, "circadian_phase", 0.0))
                         )
+                    if "accumulation_rate" in wake_data and hasattr(wake, "accumulation_rate"):
+                        wake.accumulation_rate = max(0.0, float(wake_data["accumulation_rate"]))
+                    if "recovery_rate" in wake_data and hasattr(wake, "recovery_rate"):
+                        wake.recovery_rate = max(0.0, float(wake_data["recovery_rate"]))
+            except Exception:
+                pass
+
+        if agent is not None and isinstance(agent_state.get("imagination"), dict):
+            try:
+                _restore_imagination_persistence_state(agent, agent_state.get("imagination"))
             except Exception:
                 pass
 

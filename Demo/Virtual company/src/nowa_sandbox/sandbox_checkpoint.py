@@ -186,6 +186,283 @@ def load_checkpoint(path: Any) -> SandboxCheckpoint:
     return checkpoint
 
 
+_NM_LEVELS = (
+    "dopamine",
+    "norepinephrine",
+    "serotonin",
+    "cortisol",
+    "acetylcholine",
+)
+_NM_TRACES = (
+    "ach_novelty_trace",
+    "ach_running_mean",
+    "ach_mean_rate",
+    "_acc_combined_conflict_trace",
+    "_acc_cognitive_conflict_trace",
+    "_acc_affective_conflict_trace",
+    "timestamp",
+)
+_WAKE_DYNAMIC = (
+    "wakefulness",
+    "last_update_ts",
+    "accumulated_waking_time",
+    "total_sleep_time",
+    "circadian_time_hours",
+)
+
+
+def _capture_dynamic_state(agent: Any) -> Dict[str, Any]:
+    """Momentary state that genome application must not replace."""
+    snap: Dict[str, Any] = {}
+    neuromodulators = getattr(agent, "neuromodulators", None)
+    if neuromodulators is not None:
+        levels = {}
+        for name in _NM_LEVELS:
+            if hasattr(neuromodulators, name):
+                try:
+                    levels[name] = float(getattr(neuromodulators, name))
+                except (TypeError, ValueError):
+                    continue
+        traces = {}
+        for name in _NM_TRACES:
+            if hasattr(neuromodulators, name):
+                try:
+                    traces[name] = float(getattr(neuromodulators, name))
+                except (TypeError, ValueError):
+                    continue
+        snap["nm_levels"] = levels
+        snap["nm_traces"] = traces
+    runtime = getattr(agent, "autonomous_runtime", None)
+    if runtime is not None:
+        drives = getattr(getattr(runtime, "drive_system", None), "drives", None)
+        if isinstance(drives, dict):
+            copied = {}
+            for name, value in drives.items():
+                try:
+                    copied[str(name)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+            snap["drives"] = copied
+        energy = getattr(runtime, "energy_system", None)
+        if energy is not None:
+            try:
+                snap["energy"] = {
+                    "energy": float(getattr(energy, "energy", 0.0)),
+                    "fatigue": float(getattr(energy, "fatigue", 0.0)),
+                    "suppress_internal_cycles": bool(
+                        getattr(energy, "suppress_internal_cycles", False)
+                    ),
+                }
+            except (TypeError, ValueError):
+                pass
+        speech = getattr(runtime, "speech_governor", None)
+        if speech is not None and hasattr(speech, "last_speech_time"):
+            try:
+                snap["last_speech_time"] = float(speech.last_speech_time)
+            except (TypeError, ValueError):
+                pass
+        failures = getattr(runtime, "failure_log", None)
+        if isinstance(failures, list):
+            snap["failures"] = list(failures)
+    affect = getattr(agent, "affect_state", None)
+    to_dict = getattr(affect, "to_dict", None)
+    if callable(to_dict):
+        try:
+            data = to_dict()
+        except Exception:
+            data = None
+        if isinstance(data, dict):
+            snap["affect"] = data
+    space = getattr(agent, "affective_space", None)
+    axes = getattr(space, "axes", None)
+    if isinstance(axes, dict):
+        snap["axes"] = dict(axes)
+    hippocampus = getattr(agent, "hippocampus", None)
+    experiences = getattr(hippocampus, "experiences", None)
+    if experiences is not None:
+        snap["experiences"] = experiences
+    cortex = getattr(agent, "cortex", None)
+    patterns = getattr(cortex, "patterns", None)
+    if patterns is not None:
+        snap["patterns"] = patterns
+    labile = getattr(agent, "labile", None)
+    if labile is not None:
+        snap["labile"] = labile
+    plasticity = getattr(agent, "plasticity", None)
+    if plasticity is not None:
+        snap["plasticity"] = plasticity
+    wakefulness = getattr(agent, "wakefulness", None)
+    if wakefulness is not None:
+        wake = {}
+        for name in _WAKE_DYNAMIC:
+            if hasattr(wakefulness, name):
+                try:
+                    wake[name] = float(getattr(wakefulness, name))
+                except (TypeError, ValueError):
+                    continue
+        snap["wake"] = wake
+    return snap
+
+
+def _restore_dynamic_state(agent: Any, snap: Dict[str, Any]) -> None:
+    """Put momentary state back after ``_apply_genome_to_agent``."""
+    neuromodulators = getattr(agent, "neuromodulators", None)
+    if neuromodulators is not None:
+        for name, value in dict(snap.get("nm_levels") or {}).items():
+            try:
+                setattr(neuromodulators, name, float(value))
+            except (TypeError, ValueError, AttributeError):
+                continue
+        for name, value in dict(snap.get("nm_traces") or {}).items():
+            try:
+                setattr(neuromodulators, name, float(value))
+            except (TypeError, ValueError, AttributeError):
+                continue
+        if hasattr(neuromodulators, "_clamp_all"):
+            try:
+                neuromodulators._clamp_all()
+            except Exception:
+                pass
+        if hasattr(neuromodulators, "_sync_field_from_state"):
+            try:
+                neuromodulators._sync_field_from_state()
+            except Exception:
+                pass
+    runtime = getattr(agent, "autonomous_runtime", None)
+    if runtime is not None:
+        drives = getattr(getattr(runtime, "drive_system", None), "drives", None)
+        saved_drives = snap.get("drives")
+        if isinstance(drives, dict) and isinstance(saved_drives, dict):
+            for name, value in saved_drives.items():
+                if name not in drives:
+                    continue
+                try:
+                    drives[name] = max(0.0, min(1.0, float(value)))
+                except (TypeError, ValueError):
+                    continue
+        energy = getattr(runtime, "energy_system", None)
+        saved_energy = snap.get("energy")
+        if energy is not None and isinstance(saved_energy, dict):
+            try:
+                energy.energy = max(0.0, min(1.0, float(saved_energy.get("energy", energy.energy))))
+                energy.fatigue = max(0.0, min(1.0, float(saved_energy.get("fatigue", energy.fatigue))))
+                energy.suppress_internal_cycles = bool(
+                    saved_energy.get("suppress_internal_cycles", energy.suppress_internal_cycles)
+                )
+            except (TypeError, ValueError, AttributeError):
+                pass
+        speech = getattr(runtime, "speech_governor", None)
+        if speech is not None and "last_speech_time" in snap:
+            try:
+                speech.last_speech_time = float(snap["last_speech_time"])
+            except (TypeError, ValueError, AttributeError):
+                pass
+        if isinstance(snap.get("failures"), list):
+            try:
+                runtime.failure_log = list(snap["failures"])
+            except AttributeError:
+                pass
+    affect = getattr(agent, "affect_state", None)
+    affect_data = snap.get("affect")
+    if affect is not None and isinstance(affect_data, dict):
+        for name in ("valence", "arousal", "threat", "curiosity", "timestamp"):
+            if name in affect_data:
+                try:
+                    setattr(affect, name, affect_data[name])
+                except AttributeError:
+                    continue
+        for name in ("attachment", "affinity", "aversion"):
+            saved_map = affect_data.get(name)
+            live_map = getattr(affect, name, None)
+            if isinstance(saved_map, dict) and isinstance(live_map, dict):
+                live_map.clear()
+                live_map.update(saved_map)
+    space = getattr(agent, "affective_space", None)
+    axes = getattr(space, "axes", None)
+    if isinstance(axes, dict) and isinstance(snap.get("axes"), dict):
+        axes.clear()
+        axes.update(snap["axes"])
+    hippocampus = getattr(agent, "hippocampus", None)
+    if hippocampus is not None and "experiences" in snap:
+        if getattr(hippocampus, "experiences", None) is not snap["experiences"]:
+            try:
+                hippocampus.experiences = snap["experiences"]
+            except AttributeError:
+                pass
+    cortex = getattr(agent, "cortex", None)
+    if cortex is not None and "patterns" in snap:
+        if getattr(cortex, "patterns", None) is not snap["patterns"]:
+            try:
+                cortex.patterns = snap["patterns"]
+            except AttributeError:
+                pass
+    if "labile" in snap:
+        try:
+            agent.labile = snap["labile"]
+        except AttributeError:
+            pass
+    if "plasticity" in snap:
+        try:
+            agent.plasticity = snap["plasticity"]
+        except AttributeError:
+            pass
+    wakefulness = getattr(agent, "wakefulness", None)
+    if wakefulness is not None and isinstance(snap.get("wake"), dict):
+        for name, value in snap["wake"].items():
+            try:
+                setattr(wakefulness, name, float(value))
+            except (TypeError, ValueError, AttributeError):
+                continue
+
+
+def _rebind_two_tier(agent: Any) -> None:
+    try:
+        from storage import _bind_restored_two_tier
+    except Exception:
+        return
+    try:
+        _bind_restored_two_tier(agent, getattr(agent, "sleep_manager", None))
+    except Exception:
+        pass
+
+
+def _apply_checkpoint_genome(agent: Any, genome: Any) -> None:
+    """Write ``genome`` onto ``agent`` and keep the state just loaded.
+
+    ``_apply_genome_to_agent`` installs phenotype (matrix, ACC gains, drive
+    thresholds, energy rates, affective decays, …) and also resets current
+    drive levels to baselines. Concentrations, energy, drives, affect,
+    two-tier plasticity, hippocampus and cortex stay as restored.
+    """
+    dynamic = _capture_dynamic_state(agent)
+    try:
+        agent.genome = genome
+    except Exception:
+        pass
+    to_agent_params = getattr(genome, "to_agent_params", None)
+    params = None
+    if callable(to_agent_params):
+        try:
+            params = to_agent_params()
+        except Exception:
+            params = None
+    if isinstance(params, dict):
+        try:
+            from agent_factory import AgentConfig, AgentFactory
+            from learning_guard import initializing
+
+            selector = getattr(agent, "selector", None)
+            actions = list(getattr(selector, "actions", []) or [])
+            with initializing():
+                AgentFactory(AgentConfig(actions=actions))._apply_genome_to_agent(
+                    agent, params
+                )
+        except Exception:
+            LOGGER.warning("checkpoint genome was stored but not applied", exc_info=True)
+    _restore_dynamic_state(agent, dynamic)
+    _rebind_two_tier(agent)
+
+
 def restore_agent(checkpoint: SandboxCheckpoint, agent: Any) -> bool:
     """Load saved memory back into ``agent``; returns True when anything loaded."""
     if not checkpoint.agent_state_path:
@@ -198,10 +475,7 @@ def restore_agent(checkpoint: SandboxCheckpoint, agent: Any) -> bool:
     if restored:
         _load_intent_memory_extension(agent, agent_path)
     if restored and checkpoint.genome is not None:
-        try:
-            agent.genome = checkpoint.genome
-        except Exception:
-            pass
+        _apply_checkpoint_genome(agent, checkpoint.genome)
     return restored
 
 

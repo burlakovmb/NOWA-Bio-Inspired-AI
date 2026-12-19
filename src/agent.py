@@ -81,6 +81,43 @@ def _fork_rng(parent: random.Random, salt: int) -> random.Random:
     return random.Random(mixed)
 
 
+def _autonomous_config_from_runtime(runtime):
+    """Genome-facing autonomous configuration currently installed on ``runtime``.
+
+    ``drive_thresholds`` keeps every key the live hard limits already have.
+    ``recovery_rate`` and ``cognitive_cost`` are the energy-system attributes
+    ``_apply_autonomous_params`` writes. Returns None when there is no runtime.
+    """
+    if runtime is None:
+        return None
+    limits = getattr(runtime, "hard_limits", None)
+    energy = getattr(runtime, "energy_system", None)
+    raw_thresholds = getattr(limits, "drive_thresholds", None) if limits is not None else None
+    thresholds = {}
+    if isinstance(raw_thresholds, dict):
+        for key, value in raw_thresholds.items():
+            try:
+                thresholds[str(key)] = float(value)
+            except (TypeError, ValueError):
+                continue
+    recovery = None
+    cost = None
+    if energy is not None:
+        try:
+            recovery = float(getattr(energy, "recovery_rate"))
+        except (TypeError, ValueError):
+            recovery = None
+        try:
+            cost = float(getattr(energy, "cognitive_cost"))
+        except (TypeError, ValueError):
+            cost = None
+    return {
+        "drive_thresholds": thresholds,
+        "recovery_rate": recovery,
+        "cognitive_cost": cost,
+    }
+
+
 class Agent:
     """
     NOWA Agent.
@@ -5128,6 +5165,13 @@ class Agent:
             offset = int(getattr(self, "_autonomous_tick_count_offset", 0) or 0)
             if offset > 0:
                 snapshot["tick_count"] = int(snapshot.get("tick_count", 0)) + offset
+            config = _autonomous_config_from_runtime(runtime)
+            if config is not None:
+                snapshot["drive_thresholds"] = dict(config["drive_thresholds"])
+                if config["recovery_rate"] is not None:
+                    snapshot["recovery_rate"] = float(config["recovery_rate"])
+                if config["cognitive_cost"] is not None:
+                    snapshot["cognitive_cost"] = float(config["cognitive_cost"])
             return snapshot
         except Exception:
             return {}
@@ -5147,6 +5191,12 @@ class Agent:
                 "circadian_period_hours": float(getattr(wakefulness, "circadian_period_hours", 24.0)),
                 "circadian_amplitude": float(getattr(wakefulness, "circadian_amplitude", 0.3)),
                 "circadian_phase": float(getattr(wakefulness, "circadian_phase", 0.0)),
+                "accumulation_rate": float(
+                    getattr(wakefulness, "accumulation_rate", wakefulness.ACCUMULATION_RATE)
+                ),
+                "recovery_rate": float(
+                    getattr(wakefulness, "recovery_rate", wakefulness.RECOVERY_RATE)
+                ),
             }
         except Exception:
             return {}
@@ -5193,6 +5243,12 @@ class Agent:
                 wakefulness.circadian_phase = float(
                     state.get("circadian_phase", getattr(wakefulness, "circadian_phase", 0.0))
                 )
+            # Optional phenotype. An older file omits the rates and the live
+            # genome factors stay on the destination.
+            if "accumulation_rate" in state and hasattr(wakefulness, "accumulation_rate"):
+                wakefulness.accumulation_rate = max(0.0, float(state["accumulation_rate"]))
+            if "recovery_rate" in state and hasattr(wakefulness, "recovery_rate"):
+                wakefulness.recovery_rate = max(0.0, float(state["recovery_rate"]))
             return True
         except Exception:
             return False
@@ -5202,7 +5258,40 @@ class Agent:
         if not isinstance(state, dict) or not state:
             return False
 
-        runtime = self.init_autonomous_runtime(force_recreate=force_recreate)
+        # Captured before force_recreate drops the live runtime. A legacy
+        # snapshot has no config keys; the live genome parameters are reused.
+        prior_config = _autonomous_config_from_runtime(getattr(self, "autonomous_runtime", None))
+
+        def _saved_number(key):
+            if key not in state:
+                return False, None
+            try:
+                return True, float(state.get(key))
+            except (TypeError, ValueError):
+                return False, None
+
+        thresholds = None
+        if isinstance(state.get("drive_thresholds"), dict):
+            thresholds = {}
+            for key, value in state["drive_thresholds"].items():
+                try:
+                    thresholds[str(key)] = float(value)
+                except (TypeError, ValueError):
+                    continue
+        elif prior_config is not None:
+            thresholds = dict(prior_config["drive_thresholds"])
+
+        recovery_ok, recovery = _saved_number("recovery_rate")
+        if not recovery_ok:
+            recovery = None if prior_config is None else prior_config["recovery_rate"]
+        cost_ok, cost = _saved_number("cognitive_cost")
+        if not cost_ok:
+            cost = None if prior_config is None else prior_config["cognitive_cost"]
+
+        runtime = self.init_autonomous_runtime(
+            drive_thresholds=thresholds or None,
+            force_recreate=force_recreate,
+        )
         if runtime is None:
             return False
 
@@ -5210,6 +5299,18 @@ class Agent:
             return max(0.0, min(1.0, float(value)))
 
         try:
+            # Configuration first, then the live drive and energy levels.
+            if thresholds and hasattr(runtime, "hard_limits"):
+                current = dict(getattr(runtime.hard_limits, "drive_thresholds", {}) or {})
+                current.update(thresholds)
+                runtime.hard_limits.drive_thresholds = current
+            energy_system = getattr(runtime, "energy_system", None)
+            if energy_system is not None:
+                if recovery is not None:
+                    energy_system.recovery_rate = max(0.0, float(recovery))
+                if cost is not None:
+                    energy_system.cognitive_cost = max(0.0, float(cost))
+
             drives = state.get("drives", {}) or {}
             if isinstance(drives, dict):
                 for name, value in drives.items():
