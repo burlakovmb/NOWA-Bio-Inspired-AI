@@ -143,9 +143,9 @@ def resolve_ref_with_api(ref: str) -> str:
                              capture_output=True, text=True, check=True, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
         detail = (getattr(exc, "stderr", "") or str(exc)).strip()[-300:]
-        raise ValueError(f"ref {ref!r} is not a commit of {repo}" + (f" ({detail})" if detail else "")) from exc
+        raise ValueError(f"ref {ref!r} did not resolve to a commit of {repo}" + (f" ({detail})" if detail else "")) from exc
     if not SHA_RE.fullmatch(out):
-        raise ValueError(f"ref {ref!r} is not a commit of {repo}")
+        raise ValueError(f"ref {ref!r} did not resolve to a commit of {repo}")
     return out
 
 
@@ -168,7 +168,7 @@ def build_plan(fields: dict, resolve=None) -> dict:
     if not names["a"]:
         raise ValueError("ref_a is empty")
     for key, ref in names.items():
-        if ref and not re.fullmatch(r"[A-Za-z0-9._/@+=#,-]+(\^1)?", ref):
+        if ref and not re.fullmatch(r"[^\s~^:?*\[\\]+(\^1)?", ref):
             raise ValueError(f"ref_{key} {ref!r} has characters a ref cannot have")
     trees = ["a"] + (["b"] if names["b"] else [])
     commits = {t: (names[t] if resolve is None else resolve(names[t])) for t in trees}

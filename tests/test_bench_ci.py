@@ -122,7 +122,7 @@ def test_refs_are_resolved_through_the_api(monkeypatch):
     assert bench_ci.resolve_ref_with_api(SHA_B + "^1") == SHA_A
     assert calls[-1][2:] == [f"repos/owner/repo/commits/{SHA_B}", "--jq", ".parents[0].sha"]
     answer = "null"
-    with pytest.raises(ValueError, match="not a commit"):
+    with pytest.raises(ValueError, match="did not resolve to a commit"):
         bench_ci.resolve_ref_with_api("main")
 
     def failing_run(argv, **_kw):
@@ -134,8 +134,12 @@ def test_refs_are_resolved_through_the_api(monkeypatch):
 
 
 def test_refs_may_hold_characters_git_allows():
-    plan = bench_ci.build_plan({"suite": "mem", "ref_a": "fix+x=1#2,3"}, resolve=lambda ref: SHA_A)
-    assert plan["commits"] == {"a": SHA_A}
+    for ref in ("fix+x=1#2,3", "feat!x", "фича", SHA_B + "^1"):
+        plan = bench_ci.build_plan({"suite": "mem", "ref_a": ref}, resolve=lambda r: SHA_A)
+        assert plan["commits"] == {"a": SHA_A}
+    for ref in ("a b", "a~1", "a:b", "a^2", "a^1^1"):
+        with pytest.raises(ValueError, match="characters"):
+            bench_ci.build_plan({"suite": "mem", "ref_a": ref})
 
 
 def test_seed_parsing():
@@ -181,15 +185,17 @@ def test_plan_command_writes_commits_and_names_for_the_workflow(tmp_path, monkey
     monkeypatch.setenv("GITHUB_OUTPUT", str(out))
     monkeypatch.setenv("BENCH_SUITE", "mem")
     monkeypatch.setenv("BENCH_REF_A", "main")
-    monkeypatch.setenv("BENCH_REF_B", "")
+    monkeypatch.setenv("BENCH_REF_B", "dev")
     monkeypatch.setenv("BENCH_MAX_JOBS", "5")
-    monkeypatch.setattr(bench_ci, "resolve_ref_with_api", lambda ref: SHA_A)
+    monkeypatch.setattr(bench_ci, "resolve_ref_with_api", lambda ref: {"main": SHA_A, "dev": SHA_B}[ref])
     assert bench_ci.main(["plan"]) == 0
     lines = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     matrix = json.loads(lines["matrix"])
-    assert [entry["job"]["runs"][0]["suite"] for entry in matrix["include"]] == ["mem"]
-    assert (lines["commit_a"], lines["commit_b"], lines["ref_a"], lines["ref_b"]) == (SHA_A, "", "main", "")
+    assert [entry["job"]["runs"][0]["tree"] for entry in matrix["include"]] == ["a", "b"]
+    assert (lines["commit_a"], lines["commit_b"], lines["ref_a"], lines["ref_b"]) == (SHA_A, SHA_B, "main", "dev")
     assert lines["python"] == "3.12.16" and lines["max_jobs"] == "5"
+    monkeypatch.setenv("BENCH_SUITE", "fast")
+    assert bench_ci.main(["plan"]) == 1
 
 
 def _job(tmp_path, body: str, seeds: list, env: dict = None) -> dict:
@@ -278,7 +284,8 @@ def test_a_stop_signal_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path,
         timer.cancel()
     assert time.time() - started < 30
     assert rc == 1
-    assert rows[0]["seed"] == 1 and rows[0]["ci"]["wall_s"] < 30
+    # The row is printed at once and copied by the first pass of the loop, two seconds in.
+    assert rows[0]["seed"] == 1 and 1 <= rows[0]["ci"]["wall_s"] < 30
     assert rows[1]["missing_seeds"] == [2] and rows[1]["error"].startswith(f"stopped by signal {int(sig)} ")
     assert "wall_s" in rows[1]["ci"]
     assert bench_ci.request_stop not in (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
@@ -332,11 +339,11 @@ def test_summary_of_mem_and_colony():
     mem = [{"seed": s, "evade": e, "traj": [{"pat": 9}, {"pat": p, "str_max": m}], "ci": _ci(suite="mem", bench="",
             arm="sleep")} for s, e, p, m in ((0, 0.5, 256, 0.7), (1, 0.7, 250, 0.9))]
     colony = [{"seed": s, "collapse": c, "min_population": n, "deaths": d, "births": b,
-               "ci": _ci(suite="colony", bench="", arm="genome")} for s, c, n, d, b in ((1, True, 2, 4, 10), (2, False, 6, 2, 20))]
+               "ci": _ci(suite="colony", bench="", arm="genome")} for s, c, n, d, b in ((1, True, 2, 4, 10), (2, False, 6, 2, 20), (3, True, 1, 3, 15))]
     table, _ = bench_ci.summarize(mem + colony)
     lines = [ln for ln in table.splitlines() if ln.startswith("| - |")]
     assert lines[0].split(" | ")[8:11] == ["0.6", "253.0", "0.9"]
-    assert lines[1].split(" | ")[8:12] == ["1", "4.0", "3.0", "15.0"]
+    assert lines[1].split(" | ")[8:12] == ["2", "3.0", "3.0", "15.0"]
 
 
 def test_collect_fails_when_rows_are_missing_or_wrong(tmp_path, monkeypatch):

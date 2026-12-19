@@ -111,4 +111,4 @@ Bench B runs on the real clock, and the sleep of these benches is not bit-stable
 - **The manual form itself.** It needs the workflow on the default branch; it was replaced by fixed values (section 2). The plan reads the form through the same `BENCH_*` variables, and `tests/test_bench_ci.py` covers the plan from those variables.
 - **A label on a PR from another repository.** The trial PRs had their head in the same repository. The label run checks out the merge commit and its first parent, which are in the base repository for a PR from a fork as well.
 - **A rerun that keeps a finished job.** In the trial every job of the attempt had been cancelled.
-- **Refusals of the plan on GitHub.** Covered by the unit test only.
+- **Refusals of the plan on GitHub.** Covered by the unit tests of the plan and of the `plan` command only.

@@ -25,7 +25,7 @@ Nothing in `src/` changes. The `tests` workflow stays as it is. The bench script
 - **By hand:** Actions → `benches` → Run workflow, or `gh workflow run benches.yml -f suite=colony -f ref_a=main -f ref_b=my-branch -f interpreter=pypy`. GitHub allows a manual start to anyone with write access, and only for a workflow file that is on the default branch.
 - **By the `bench` label on a pull request:** the short benches run on the PR merged into its base (the merge commit GitHub makes for the PR, which the `tests` workflow also tests) and on the base it was merged into (the first parent of that commit). CPython, two runs per runner. So the difference between the two trees is the PR itself, even when the PR branch is behind `main`. To run again, remove the label and set it again. The label must exist in the repository (Issues → Labels → New label, name `bench`).
 
-The label decides when the benches run; it does not limit what a PR can run. As for any `pull_request` workflow, the file comes from the PR, and a PR from a fork waits for the approval of its runs that the repository settings ask for. The workflow uses no repository secrets, only its own token, which is read-only (`permissions: contents: read`) and is not kept in any checkout (`persist-credentials: false`); it does not use `pull_request_target`. GitHub starts no `pull_request` run for a PR with a merge conflict, so the label does nothing until the conflict is resolved.
+The label decides when the benches run; it does not limit what a PR can run. As for any `pull_request` workflow, the file comes from the PR, and a PR from a fork waits for the approval of its runs that the repository settings ask for. The workflow uses no repository secrets, only its own token, which is read-only (`permissions: contents: read`) and is not kept in any checkout (`persist-credentials: false`); it does not use `pull_request_target`. GitHub starts no `pull_request` run for a PR with a merge conflict ([events that trigger workflows](https://docs.github.com/actions/reference/events-that-trigger-workflows#pull_request)), so the label does nothing until the conflict is resolved.
 
 Any other label also starts the workflow; its jobs are skipped, because the label is checked in the first job.
 
@@ -71,7 +71,7 @@ The bench scripts come from the commit the workflow runs on (for a label, the me
 
 ### 2.5 What a row carries
 
-Every row is the bench's own JSON line plus `ci`: `python` (implementation and exact version), `pypy` (the PyPy version or `null`), `os` (system and kernel), `image` (the runner image and its version), `cpu`, `nproc`, `env` (the three variables of 2.3), `side_by_side`, `suite`, `bench`, `arm`, `tree` (`a` or `b`), `ref` as given, `commit` of the checked-out tree, `tag` and `wall_s`: seconds from the start of the job to the copy of the row, at most 2 s after the bench printed it.
+Every row is the bench's own JSON line plus `ci`: `python` (implementation and exact version), `pypy` (the PyPy version or `null`), `os` (system and kernel), `image` (the runner image and its version), `cpu`, `nproc`, `env` (the three variables of 2.3), `side_by_side`, `suite`, `bench`, `arm`, `tree` (`a` or `b`), `ref` as given, `commit` of the checked-out tree, `tag` and `wall_s`: seconds from the start of the job to the copy of the row, about 2 s after the bench printed it.
 
 ---
 
