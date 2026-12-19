@@ -70,3 +70,49 @@ Non-blocking, corrupt files only. They do not fail the issue's definition of don
 ## Release readiness
 
 - Yes, with the corrupt-file caveats above. The definition of done for #117 holds. PR #132 was left as a draft and was not merged.
+
+## Follow-up review (`3b52a91`)
+
+Head: `3b52a91b456af1c294f65e599aed985e0356c607`. Diff: `f8e1b0c..3b52a91`. Product code was not changed. The two corrupt-file edge cases from the first review (`DECAY_HALF_LIFE: 0`, all-invalid `drive_thresholds`) were not reopened.
+
+### Verdict
+
+**PASS**
+
+Core `save_agent` / `load_agent` now persist and restore the seven remaining phenotype genes: `wk_accumulation_factor` → `wakefulness.accumulation_rate`, `wk_recovery_factor` → `wakefulness.recovery_rate`, `lr_similarity_threshold` → `hippocampus.activation_similarity_threshold`, `im_goal_bias`, `im_confidence_decay`, `im_novelty_weight`, `im_value_blend` → `agent.imagination_value_blend`. `AGENT_STATE_SCHEMA_VERSION` stays `1`. A legacy file without the new keys keeps the destination live values. Cross-genome core `load_agent` and cross-seed sandbox `restore_agent` match the uninterrupted agent across decisions and a sleep cycle.
+
+### Diff
+
+Four files, `387` insertions, `1` deletion: `src/agent.py`, `src/storage.py`, `tests/test_issue_117_load_agent_genome.py`, `Demo/Virtual company/tests/test_issue_117_vc_checkpoint_genome.py`. Golden #96 fixtures are not in the diff. `src/` only stores and restores the live phenotype rates and thresholds that the genome already applies. Missing keys keep the live destination values. Similarity is clamped to `[0, 1]`; wakefulness rates are floored at `0`.
+
+### Tests
+
+Targeted pytest: **261 passed / 0 failed** in `14.15s` (`python3 -m pytest -q --no-header -p no:warnings`).
+
+- `tests/test_issue_117_load_agent_genome.py` (7)
+- `Demo/Virtual company/tests/test_issue_117_vc_checkpoint_genome.py` (4)
+- storage / save-load: `tests/test_issue_87_save_agent_components.py`, `tests/test_agent_lifetime_save_load.py`, `tests/test_sleep_replay_storage.py`, `tests/test_value_layer_storage.py`, `tests/test_stability_monitoring_storage.py`, `tests/test_semantic_emotions_storage.py`, `tests/test_affective_space_storage.py`, `tests/test_conflict_arbitration_storage.py`, `tests/test_emotional_expectations_storage.py`, `tests/test_emotional_memory_narratives_storage.py`, `tests/test_emotional_regulation_storage.py`, `tests/test_save_load_affect.py`
+- genome / factory / neuromodulators: `tests/test_genome_vector.py`, `tests/test_agent_factory.py`, `tests/test_neuromodulator_interaction_layer.py`
+- wakefulness / hippocampus / imagination: `tests/test_wakefulness.py`, `tests/test_hippocampus.py`, `tests/test_hippocampus_2_0.py`, `tests/test_issue17_hippocampus_differential.py`, `tests/test_issue17_hippocampus_exactness.py`, `tests/test_imagination_engine_spec_001.py`
+- sandbox: `Demo/Virtual company/tests/test_sandbox_checkpoint.py`, `Demo/Virtual company/tests/test_sandbox_checkpoint_intent_memory.py`, `Demo/Virtual company/tests/test_employee_checkpoint_plasticity.py`, `Demo/Virtual company/tests/test_issue_96_golden.py`
+
+The full repository suite and `gh pr checks --watch` were not run.
+
+### Independent check
+
+Probe seeds differ from the PR tests. **55 passed / 0 failed**.
+
+- Cross-genome core `load_agent` (`901` → `902`): all 7 new genes match the source; **0 expressed core genes off**. `extract_genome` still returns the destination `GenomeVector`.
+- Legacy file with `accumulation_rate`, `recovery_rate`, `hippocampus_activation_similarity_threshold`, and `imagination` removed: destination live values of the 7 genes stay.
+- Core `load_agent` into another genome, 18 decisions, sleep every 6 steps (3 sleeps): actions and rewards match the uninterrupted agent. Dopamine delta `-9.4e-08`, norepinephrine delta `7.2e-08`. Energy and wakefulness match.
+- Sandbox `restore_agent` into another seed (`931` → `932`), 15 decisions, sleep every 5 steps (3 sleeps): actions and rewards match. Dopamine delta `1.8e-15`, norepinephrine delta `0`. 0 expressed genes off.
+- Contrast on `f8e1b0c` with the same core seeds: the 7 genes stayed at the destination and 6 of 18 later decisions differed.
+
+### Notes
+
+- Core `load_agent` still does not write `agent.genome`. The file restores phenotype, not the genome object.
+- After a core load, neuromodulator levels can differ from the uninterrupted agent by about `1e-7` on this independent trace. Decisions, rewards, energy, and wakefulness still match. On `f8e1b0c` the same trace diverged by `0.08` dopamine and 6 decisions.
+
+## Follow-up release readiness
+
+- Yes. The two non-blocking follow-up items from the review of `f8e1b0c` hold on `3b52a91`. PR #132 was not merged.

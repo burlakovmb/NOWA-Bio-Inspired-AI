@@ -70,3 +70,49 @@ English: [issue-117-load-agent-genome.en.md](issue-117-load-agent-genome.en.md)
 ## Готовность к релизу
 
 - Да, с оговорками по битому файлу выше. Определение готовности #117 выполнено. PR #132 оставлен черновиком и не мержился.
+
+## Follow-up review (`3b52a91`)
+
+Head: `3b52a91b456af1c294f65e599aed985e0356c607`. Diff: `f8e1b0c..3b52a91`. Код продукта не менялся. Два краевых случая битого файла из первого обзора (`DECAY_HALF_LIFE: 0`, `drive_thresholds` из одних недопустимых значений) повторно не открывались.
+
+### Вердикт
+
+**PASS**
+
+Ядровые `save_agent` / `load_agent` теперь сохраняют и восстанавливают семь оставшихся генов фенотипа: `wk_accumulation_factor` → `wakefulness.accumulation_rate`, `wk_recovery_factor` → `wakefulness.recovery_rate`, `lr_similarity_threshold` → `hippocampus.activation_similarity_threshold`, `im_goal_bias`, `im_confidence_decay`, `im_novelty_weight`, `im_value_blend` → `agent.imagination_value_blend`. `AGENT_STATE_SCHEMA_VERSION` остаётся `1`. Старый файл без новых ключей оставляет живые значения приёмника. Ядровый `load_agent` в другой геном и sandbox `restore_agent` в другой seed совпадают с непрерванным агентом по решениям и циклу сна.
+
+### Diff
+
+Четыре файла, `387` вставок, `1` удаление: `src/agent.py`, `src/storage.py`, `tests/test_issue_117_load_agent_genome.py`, `Demo/Virtual company/tests/test_issue_117_vc_checkpoint_genome.py`. Золотые фикстуры #96 в diff не входят. В `src/` сохраняются и восстанавливаются только живые скорости и пороги фенотипа, которые геном уже выставляет. Отсутствующий ключ оставляет живое значение приёмника. Similarity ограничивается `[0, 1]`; скорости бодрствования снизу ограничены `0`.
+
+### Тесты
+
+Целевой pytest: **261 passed / 0 failed** за `14.15s` (`python3 -m pytest -q --no-header -p no:warnings`).
+
+- `tests/test_issue_117_load_agent_genome.py` (7)
+- `Demo/Virtual company/tests/test_issue_117_vc_checkpoint_genome.py` (4)
+- storage / save-load: `tests/test_issue_87_save_agent_components.py`, `tests/test_agent_lifetime_save_load.py`, `tests/test_sleep_replay_storage.py`, `tests/test_value_layer_storage.py`, `tests/test_stability_monitoring_storage.py`, `tests/test_semantic_emotions_storage.py`, `tests/test_affective_space_storage.py`, `tests/test_conflict_arbitration_storage.py`, `tests/test_emotional_expectations_storage.py`, `tests/test_emotional_memory_narratives_storage.py`, `tests/test_emotional_regulation_storage.py`, `tests/test_save_load_affect.py`
+- genome / factory / neuromodulators: `tests/test_genome_vector.py`, `tests/test_agent_factory.py`, `tests/test_neuromodulator_interaction_layer.py`
+- wakefulness / hippocampus / imagination: `tests/test_wakefulness.py`, `tests/test_hippocampus.py`, `tests/test_hippocampus_2_0.py`, `tests/test_issue17_hippocampus_differential.py`, `tests/test_issue17_hippocampus_exactness.py`, `tests/test_imagination_engine_spec_001.py`
+- sandbox: `Demo/Virtual company/tests/test_sandbox_checkpoint.py`, `Demo/Virtual company/tests/test_sandbox_checkpoint_intent_memory.py`, `Demo/Virtual company/tests/test_employee_checkpoint_plasticity.py`, `Demo/Virtual company/tests/test_issue_96_golden.py`
+
+Полный набор тестов репозитория и `gh pr checks --watch` не запускались.
+
+### Независимая проверка
+
+Seed пробника отличаются от тестов PR. **55 passed / 0 failed**.
+
+- Ядровый `load_agent` в другой геном (`901` → `902`): все 7 новых генов совпадают с источником; **0 выраженных генов ядра не на месте**. `extract_genome` по-прежнему возвращает `GenomeVector` приёмника.
+- Старый файл без `accumulation_rate`, `recovery_rate`, `hippocampus_activation_similarity_threshold` и `imagination`: живые значения 7 генов приёмника остаются.
+- Ядровый `load_agent` в другой геном, 18 решений, сон каждые 6 шагов (3 сна): действия и награды совпадают с непрерванным агентом. Дельта dopamine `-9.4e-08`, дельта norepinephrine `7.2e-08`. Энергия и wakefulness совпадают.
+- Sandbox `restore_agent` в другой seed (`931` → `932`), 15 решений, сон каждые 5 шагов (3 сна): действия и награды совпадают. Дельта dopamine `1.8e-15`, дельта norepinephrine `0`. 0 выраженных генов не на месте.
+- Контраст на `f8e1b0c` с теми же ядровыми seed: 7 генов остались от приёмника, и 6 из 18 последующих решений разошлись.
+
+### Заметки
+
+- Ядровый `load_agent` по-прежнему не записывает `agent.genome`. Файл восстанавливает фенотип, а не объект генома.
+- После ядровой загрузки уровни нейромодуляторов на этом независимом следе могут отличаться от непрерванного агента примерно на `1e-7`. Решения, награды, энергия и wakefulness совпадают. На `f8e1b0c` тот же след разошёлся на `0.08` dopamine и 6 решений.
+
+## Готовность follow-up к релизу
+
+- Да. Два неблокирующих пункта follow-up из обзора `f8e1b0c` на `3b52a91` выполнены. PR #132 не мержился.
