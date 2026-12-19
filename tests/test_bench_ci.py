@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -101,8 +102,28 @@ def test_refs_are_resolved_once_to_commits():
     assert plan["names"] == {"a": "main", "b": "feature/x"}
     assert asked == ["main", "feature/x"]
     asked.clear()
-    bench_ci.build_plan({"suite": "mem", "ref_a": SHA_B}, resolve=resolve)
-    assert asked == []
+    with pytest.raises(KeyError):  # a full SHA is checked too: a commit that does not exist stops the plan
+        bench_ci.build_plan({"suite": "mem", "ref_a": "f" * 40}, resolve=resolve)
+    assert asked == ["f" * 40]
+
+
+def test_refs_are_resolved_through_the_api(monkeypatch):
+    calls = []
+
+    def fake_run(argv, **_kw):
+        calls.append(argv)
+        return subprocess.CompletedProcess(argv, 0, stdout=answer + "\n", stderr="")
+
+    monkeypatch.setattr(bench_ci.subprocess, "run", fake_run)
+    monkeypatch.setenv("BENCH_REPO", "owner/repo")
+    answer = SHA_A
+    assert bench_ci.resolve_ref_with_api("feature/x") == SHA_A
+    assert calls[-1][2:] == ["repos/owner/repo/commits/feature%2Fx", "--jq", ".sha"]
+    assert bench_ci.resolve_ref_with_api(SHA_B + "^1") == SHA_A
+    assert calls[-1][2:] == [f"repos/owner/repo/commits/{SHA_B}", "--jq", ".parents[0].sha"]
+    answer = "null"
+    with pytest.raises(ValueError, match="not a commit"):
+        bench_ci.resolve_ref_with_api("main")
 
 
 def test_seed_parsing():
@@ -123,6 +144,7 @@ def test_seed_parsing():
     ({"suite": "mem", "ref_b": "main\nx=1"}, "characters"),
     ({"suite": "mem", "runs_per_job": "5"}, "runs_per_job"),
     ({"suite": "mem", "max_jobs": "21"}, "max_jobs"),
+    ({"suite": "mem", "max_jobs": "0"}, "max_jobs"),
     ({"suite": "mem", "max_jobs": "two"}, "not a number"),
     ({"suite": "colony", "minutes": "0"}, "minutes"),
     ({"suite": "colony", "minutes": "nan"}, "minutes"),
@@ -148,21 +170,22 @@ def test_plan_command_writes_commits_and_names_for_the_workflow(tmp_path, monkey
     monkeypatch.setenv("BENCH_SUITE", "mem")
     monkeypatch.setenv("BENCH_REF_A", "main")
     monkeypatch.setenv("BENCH_REF_B", "")
+    monkeypatch.setenv("BENCH_MAX_JOBS", "5")
     monkeypatch.setattr(bench_ci, "resolve_ref_with_api", lambda ref: SHA_A)
     assert bench_ci.main(["plan"]) == 0
     lines = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines())
     matrix = json.loads(lines["matrix"])
     assert [entry["job"]["runs"][0]["suite"] for entry in matrix["include"]] == ["mem"]
     assert (lines["commit_a"], lines["commit_b"], lines["ref_a"], lines["ref_b"]) == (SHA_A, "", "main", "")
-    assert lines["python"] == "3.12.16" and lines["max_jobs"] == "20"
+    assert lines["python"] == "3.12.16" and lines["max_jobs"] == "5"
 
 
-def _job(tmp_path, body: str, seeds: list) -> dict:
+def _job(tmp_path, body: str, seeds: list, env: dict = None) -> dict:
     script = tmp_path / "fake_bench.py"
     script.write_text(body, encoding="utf-8")
     return {"id": "000", "name": "000 colony genome a", "runs": [
         {"tag": "t", "suite": "colony", "bench": "", "arm": "genome", "tree": "a", "seeds": seeds,
-         "argv": [str(script), bench_ci.TREE], "env": {}}]}
+         "argv": [str(script), bench_ci.TREE], "env": env or {}}]}
 
 
 def _run_job(tmp_path, monkeypatch, job):
@@ -187,18 +210,54 @@ def test_run_keeps_finished_rows_and_marks_a_seed_without_a_row(tmp_path, monkey
     assert rows[1]["missing_seeds"] == [2] and "1 bad lines" in rows[1]["error"]
 
 
+@pytest.mark.parametrize("body, reason", [
+    ("print(json.dumps({'seed': 1}))\n", "rc 0, 1 seeds without a row, 0 bad lines"),
+    ("print(json.dumps({'seed': 1}))\nprint(json.dumps({'seed': 2}))\nsys.exit(3)\n",
+     "rc 3, 0 seeds without a row, 0 bad lines"),
+    ("print(json.dumps({'seed': 1}))\nprint(json.dumps({'seed': 2}))\nprint('{x')\n",
+     "rc 0, 0 seeds without a row, 1 bad lines"),
+])
+def test_each_failure_of_a_run_alone_fails_the_job(tmp_path, monkeypatch, body, reason):
+    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, "import json, sys\n" + body, [1, 2]))
+    assert rc == 1
+    assert rows[-1]["error"].startswith(reason)
+
+
 def test_run_of_a_complete_job_passes(tmp_path, monkeypatch):
-    body = "import json, sys\nfor s in (3, 4):\n    print(json.dumps({'seed': s, 'arg': sys.argv[1]}))\n"
-    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, body, [3, 4]))
+    tree = tmp_path / "trees" / "a"
+    tree.mkdir(parents=True)
+    git = ["git", "-C", str(tree), "-c", "user.name=t", "-c", "user.email=t@t"]
+    subprocess.run(git + ["init", "-q"], check=True)
+    subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    head = subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    body = ("import json, os, sys\nfor s in (3, 4):\n    print(json.dumps({'seed': s, 'arg': sys.argv[1], "
+            "'env': [os.environ.get(k) for k in ('PYTHONHASHSEED', 'BENCH_FAST', 'DRIFT')]}))\n")
+    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, body, [3, 4], env={"DRIFT": "400"}))
     assert rc == 0
     assert [r["seed"] for r in rows] == [3, 4]
-    assert rows[0]["arg"] == str(tmp_path / "trees" / "a")
+    assert rows[0]["arg"] == str(tree)
+    assert rows[0]["env"] == ["0", "1", "400"]
+    assert rows[0]["ci"]["commit"] == head
+
+
+def test_rows_are_copied_only_when_their_line_is_complete(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    run = bench_ci._Run(0, {"seeds": [1, 2]}, {})
+    copied = tmp_path / "copied.jsonl"
+    with open(copied, "w", encoding="utf-8") as rows:
+        run.out_path.write_text('{"seed": 1}\n{"seed"', encoding="utf-8")
+        assert run.copy_new_rows(rows, time.time()) == 1
+        with open(run.out_path, "a", encoding="utf-8") as out:
+            out.write(': 2}\n')
+        assert run.copy_new_rows(rows, time.time()) == 1
+    assert [json.loads(ln)["seed"] for ln in copied.read_text(encoding="utf-8").splitlines()] == [1, 2]
+    assert run.bad_lines == 0
 
 
 def test_a_stop_request_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path, monkeypatch):
     body = "import json, time\nprint(json.dumps({'seed': 1}), flush=True)\ntime.sleep(60)\n"
-    before = signal.getsignal(signal.SIGTERM)
-    timer = threading.Timer(3.0, bench_ci.request_stop, args=(signal.SIGTERM,))
+    # The installed handler is what a cancel reaches; call it as the signal would.
+    timer = threading.Timer(3.0, lambda: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None))
     timer.start()
     try:
         started = time.time()
@@ -209,7 +268,7 @@ def test_a_stop_request_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path
     assert rc == 1
     assert rows[0]["seed"] == 1 and rows[0]["ci"]["wall_s"] < 30
     assert rows[1]["missing_seeds"] == [2] and "stopped by signal" in rows[1]["error"]
-    assert signal.getsignal(signal.SIGTERM) == before
+    assert bench_ci.request_stop not in (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
 
 
 def _ci(**kw):
@@ -229,6 +288,17 @@ def test_summary_counts_errors_missing_seeds_and_every_commit():
     assert missing == 2
 
 
+def test_summary_of_mem_and_colony():
+    mem = [{"seed": s, "evade": e, "traj": [{"pat": 9}, {"pat": p, "str_max": m}], "ci": _ci(suite="mem", bench="",
+            arm="sleep")} for s, e, p, m in ((0, 0.5, 256, 0.7), (1, 0.7, 250, 0.9))]
+    colony = [{"seed": s, "collapse": c, "min_population": n, "deaths": d, "births": b,
+               "ci": _ci(suite="colony", bench="", arm="genome")} for s, c, n, d, b in ((1, True, 2, 4, 10), (2, False, 6, 2, 20))]
+    table, _ = bench_ci.summarize(mem + colony)
+    lines = [ln for ln in table.splitlines() if ln.startswith("| - |")]
+    assert lines[0].split(" | ")[8:11] == ["0.6", "253.0", "0.9"]
+    assert lines[1].split(" | ")[8:12] == ["1", "4.0", "3.0", "15.0"]
+
+
 def test_collect_fails_when_rows_are_missing_or_wrong(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
@@ -243,3 +313,8 @@ def test_collect_fails_when_rows_are_missing_or_wrong(tmp_path, monkeypatch):
         (folder / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
         assert bench_ci.main(["collect", str(tmp_path / "rows")]) == rc
     assert (tmp_path / "all-rows.jsonl").exists()
+    # A tree of the plan without a single row (every job of it lost) fails as well.
+    matrix["include"][0]["job"]["runs"].append(dict(matrix["include"][0]["job"]["runs"][0], tree="b"))
+    monkeypatch.setenv("BENCH_MATRIX", json.dumps(matrix))
+    (folder / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in good), encoding="utf-8")
+    assert bench_ci.main(["collect", str(tmp_path / "rows")]) == 1
