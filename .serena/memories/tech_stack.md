@@ -1,5 +1,6 @@
 - Python 3.10+. The cognitive core is the standard library only (`requirements.txt`).
 - Full test extra: `requirements-dev.txt` (pytest, plus demo libraries from `requirements-demo.txt`: numpy, pygame, PyYAML).
 - CI: `.github/workflows/tests.yml`, Python 3.12, `python -m pytest -q`, `SDL_VIDEODRIVER=dummy`.
+- Benches on demand: `.github/workflows/benches.yml` (manual start or the `bench` label on a PR; CPython 3.12.16 or PyPy `pypy3.12-v8.1.1`), helper `tools/bench_ci.py`; usage in `Docs/specs/issue-124-bench-workflow.en.md`.
 - Pytest: `pytest.ini` sets `--import-mode=importlib` because several demos each ship a `test_integration.py`.
 - Cloud agents: `.cursor/install.sh` installs uv and `serena-agent` on Python 3.13. MCP registration is `.cursor/mcp.json`, context `ide`.
