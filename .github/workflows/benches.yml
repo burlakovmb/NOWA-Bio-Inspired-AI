@@ -1,0 +1,127 @@
+name: benches
+
+# Benches on GitHub-hosted runners (issue #124). Started by hand (Actions -> benches -> Run workflow) or by the
+# `bench` label on a pull request, which runs the short benches on the PR base and head.
+# How to use it: Docs/specs/issue-124-bench-workflow.en.md. The helper is tools/bench_ci.py.
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: "short (contingency + mem), contingency, mem or colony"
+        type: choice
+        options: [short, contingency, mem, colony]
+        default: short
+      ref_a:
+        description: "First tree: branch, tag or commit of this repository"
+        default: main
+      ref_b:
+        description: "Second tree to compare (empty: only the first)"
+        default: ""
+      seeds:
+        description: "Seeds, e.g. 0-29 or 1,3,5 (empty: the suite default)"
+        default: ""
+      arms:
+        description: "Arms, comma separated (empty: the suite default; see the doc)"
+        default: ""
+      minutes:
+        description: "Colony: simulated minutes of one run"
+        default: "180"
+      runs_per_job:
+        description: "Runs side by side on one runner (1-4)"
+        default: "2"
+      max_jobs:
+        description: "Jobs at once (1-20)"
+        default: "20"
+      interpreter:
+        description: "cpython (3.12.16) or pypy (pypy3.12-v8.1.1)"
+        type: choice
+        options: [cpython, pypy]
+        default: cpython
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    if: github.event_name == 'workflow_dispatch' || github.event.label.name == 'bench'
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      ref_a: ${{ steps.plan.outputs.ref_a }}
+      ref_b: ${{ steps.plan.outputs.ref_b }}
+      python: ${{ steps.plan.outputs.python }}
+      max_jobs: ${{ steps.plan.outputs.max_jobs }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: plan
+        env:
+          BENCH_SUITE: ${{ github.event_name == 'pull_request' && 'short' || inputs.suite }}
+          BENCH_REF_A: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || inputs.ref_a }}
+          BENCH_REF_B: ${{ github.event_name == 'pull_request' && format('refs/pull/{0}/head', github.event.pull_request.number) || inputs.ref_b }}
+          BENCH_SEEDS: ${{ inputs.seeds }}
+          BENCH_ARMS: ${{ inputs.arms }}
+          BENCH_MINUTES: ${{ inputs.minutes }}
+          BENCH_RUNS_PER_JOB: ${{ inputs.runs_per_job }}
+          BENCH_MAX_JOBS: ${{ inputs.max_jobs }}
+          BENCH_INTERPRETER: ${{ inputs.interpreter }}
+        run: python3 tools/bench_ci.py plan
+
+  run:
+    needs: plan
+    name: ${{ matrix.job.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 358
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(needs.plan.outputs.max_jobs) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref_a }}
+          path: trees/a
+      - uses: actions/checkout@v4
+        if: needs.plan.outputs.ref_b != ''
+        with:
+          ref: ${{ needs.plan.outputs.ref_b }}
+          path: trees/b
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ needs.plan.outputs.python }}
+      - name: Run the job
+        timeout-minutes: 345
+        env:
+          BENCH_JOB: ${{ toJSON(matrix.job) }}
+          BENCH_REF_A: ${{ needs.plan.outputs.ref_a }}
+          BENCH_REF_B: ${{ needs.plan.outputs.ref_b }}
+        run: python tools/bench_ci.py run
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: rows-${{ matrix.job.id }}
+          path: rows.jsonl
+          if-no-files-found: warn
+          overwrite: true
+
+  collect:
+    needs: [plan, run]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: rows-*
+          path: rows
+      - name: Join the rows and print the tables
+        run: python3 tools/bench_ci.py collect rows
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bench-rows
+          path: all-rows.jsonl
+          overwrite: true
