@@ -58,6 +58,8 @@ jobs:
       max_jobs: ${{ steps.plan.outputs.max_jobs }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - id: plan
         env:
           BENCH_SUITE: ${{ github.event_name == 'pull_request' && 'short' || inputs.suite }}
@@ -122,6 +124,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
           pattern: rows-*

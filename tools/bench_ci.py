@@ -36,7 +36,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_MATRIX_JOBS = 256  # GitHub's limit of jobs in one matrix
+MAX_MATRIX_JOBS = 256
+# collect gets the matrix in one environment variable; Linux caps one at 128 KiB.
+MAX_MATRIX_BYTES = 100_000  # GitHub's limit of jobs in one matrix
 SUITES = {
     "contingency": {"benches": ("A", "B"), "arms": "sleep200", "seeds": "0-29"},
     "mem": {"arms": "sleep", "seeds": "0-5"},
@@ -139,10 +141,15 @@ def resolve_ref_with_api(ref: str) -> str:
                               ".parents[0].sha" if parent else ".sha"],
                              capture_output=True, text=True, check=True, timeout=60).stdout.strip()
     except (OSError, subprocess.SubprocessError) as exc:
-        raise ValueError(f"ref {ref!r} is not a commit of {repo}") from exc
+        detail = (getattr(exc, "stderr", "") or "").strip()[-300:]
+        raise ValueError(f"ref {ref!r} is not a commit of {repo}" + (f" ({detail})" if detail else "")) from exc
     if not SHA_RE.fullmatch(out):
         raise ValueError(f"ref {ref!r} is not a commit of {repo}")
     return out
+
+
+def matrix_json(jobs: list) -> str:
+    return json.dumps({"include": [{"job": job} for job in jobs]}, separators=(",", ":"))
 
 
 def build_plan(fields: dict, resolve=None) -> dict:
@@ -204,6 +211,10 @@ def build_plan(fields: dict, resolve=None) -> dict:
         job["id"] = f"{i:03d}"
         job["name"] = f"{job['id']} {first['suite']} {first['bench'] + ' ' if first['bench'] else ''}{first['arm']} " \
                       f"{first['tree']} seeds {seeds_text(seeds)}"
+    size = len(matrix_json(jobs))
+    if size > MAX_MATRIX_BYTES:
+        raise ValueError(f"the plan takes {size} bytes; one run holds at most {MAX_MATRIX_BYTES}. "
+                         "Split the seeds over two runs.")
     return {"jobs": jobs, "names": names, "commits": commits, "python": INTERPRETERS[interpreter],
             "max_jobs": max_jobs}
 
@@ -217,7 +228,7 @@ def cmd_plan() -> int:
         print(f"::error::{exc}")
         return 1
     lines = [
-        "matrix=" + json.dumps({"include": [{"job": job} for job in plan["jobs"]]}, separators=(",", ":")),
+        "matrix=" + matrix_json(plan["jobs"]),
         "commit_a=" + plan["commits"]["a"],
         "commit_b=" + plan["commits"].get("b", ""),
         "ref_a=" + plan["names"]["a"],
@@ -277,7 +288,7 @@ class _Run:
             self.proc = subprocess.Popen([sys.executable, *argv], stdin=subprocess.DEVNULL, stdout=out, stderr=err,
                                          env=env, cwd=str(ROOT))
 
-    def copy_new_rows(self, rows) -> int:
+    def copy_new_rows(self, rows, started: float) -> int:
         with open(self.out_path, "rb") as fh:
             fh.seek(self.pos)
             data = fh.read()
@@ -293,16 +304,25 @@ class _Run:
                 self.bad_lines += 1
                 continue
             self.got.add(row.get("seed"))
-            row["ci"] = self.ci
+            row["ci"] = dict(self.ci, wall_s=round(time.time() - started, 1))
             rows.write(json.dumps(row) + "\n")
             count += 1
         rows.flush()
         return count
 
-    def error_row(self, reason: str) -> dict:
+    def error_row(self, reason: str, started: float) -> dict:
         tail = self.err_path.read_text(encoding="utf-8", errors="replace")[-1500:] if self.err_path.exists() else ""
         return {"error": reason + "\n" + tail, "rc": self.proc.returncode if self.proc else None,
-                "missing_seeds": [s for s in self.spec["seeds"] if s not in self.got], "ci": self.ci}
+                "missing_seeds": [s for s in self.spec["seeds"] if s not in self.got],
+                "ci": dict(self.ci, wall_s=round(time.time() - started, 1))}
+
+
+_stop = []
+
+
+def request_stop(signum, _frame=None) -> None:
+    """Signal handler: only note the request; the job loop stops the runs between two copies of rows."""
+    _stop.append(signum)
 
 
 def cmd_run() -> int:
@@ -313,6 +333,17 @@ def cmd_run() -> int:
     print("runner", json.dumps(info), flush=True)
     commits = {t: _tree_commit(ROOT / "trees" / t) for t in {r["tree"] for r in job["runs"]}}
     base_env = dict(os.environ, **RUN_ENV)
+    # A step timeout or a cancel: keep what is finished and mark the runs that did not end.
+    _stop.clear()
+    previous = {sig: signal.signal(sig, request_stop) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        return _run_job(job, names, info, commits, base_env)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _run_job(job: dict, names: dict, info: dict, commits: dict, base_env: dict) -> int:
     started = time.time()
     runs = []
     for n, spec in enumerate(job["runs"]):
@@ -324,46 +355,43 @@ def cmd_run() -> int:
         runs.append(run)
         print("started", spec["tag"], flush=True)
 
-    rows = open("rows.jsonl", "a", encoding="utf-8")
     live = list(runs)
     failed = 0
-
-    def stop(signum, _frame):
-        # A step timeout or a cancel: keep what is finished and mark the runs that did not end.
-        for run in live:
-            run.copy_new_rows(rows)
-            rows.write(json.dumps(run.error_row(f"stopped by signal {signum} while running")) + "\n")
-            if run.proc.poll() is None:
-                run.proc.kill()
-        rows.close()
-        sys.exit(1)
-
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(sig, stop)
-    beat = time.time()
-    while live:
-        time.sleep(2)
-        if time.time() - beat >= 600:
-            beat = time.time()
-            print(f"running {len(live)} for {int(beat - started)} s", flush=True)
-        for run in list(live):
-            done = run.proc.poll() is not None
-            if done:
-                run.ci["wall_s"] = round(time.time() - started, 1)
-            run.copy_new_rows(rows)
-            if not done:
-                continue
-            live.remove(run)
-            missing = [s for s in run.spec["seeds"] if s not in run.got]
-            if run.proc.returncode != 0 or missing or run.bad_lines:
-                failed += 1
-                reason = f"rc {run.proc.returncode}, {len(missing)} seeds without a row, {run.bad_lines} bad lines"
-                rows.write(json.dumps(run.error_row(reason)) + "\n")
-                rows.flush()
-            print("done", run.spec["tag"], f"rc={run.proc.returncode}", f"rows={len(run.got)}",
-                  f"wall={run.ci['wall_s']}s", flush=True)
-    rows.close()
-    return 1 if failed else 0
+    beat = started
+    with open("rows.jsonl", "a", encoding="utf-8") as rows:
+        while live:
+            for _ in range(10):  # 2 s, in steps short enough to answer a stop request at once
+                if _stop:
+                    break
+                time.sleep(0.2)
+            if time.time() - beat >= 600:
+                beat = time.time()
+                print(f"running {len(live)} for {int(beat - started)} s", flush=True)
+            for run in list(live):
+                done = run.proc.poll() is not None
+                if not done and _stop:
+                    run.proc.kill()
+                    run.proc.wait()
+                    run.copy_new_rows(rows, started)
+                    live.remove(run)
+                    failed += 1
+                    rows.write(json.dumps(run.error_row(f"stopped by signal {_stop[0]} while running", started)) + "\n")
+                    rows.flush()
+                    print("stopped", run.spec["tag"], f"rows={len(run.got)}", flush=True)
+                    continue
+                run.copy_new_rows(rows, started)
+                if not done:
+                    continue
+                live.remove(run)
+                missing = [s for s in run.spec["seeds"] if s not in run.got]
+                if run.proc.returncode != 0 or missing or run.bad_lines:
+                    failed += 1
+                    reason = f"rc {run.proc.returncode}, {len(missing)} seeds without a row, {run.bad_lines} bad lines"
+                    rows.write(json.dumps(run.error_row(reason, started)) + "\n")
+                    rows.flush()
+                print("done", run.spec["tag"], f"rc={run.proc.returncode}", f"rows={len(run.got)}",
+                      f"wall={round(time.time() - started, 1)}s", flush=True)
+    return 1 if failed or _stop else 0
 
 
 def _mean(values: list):

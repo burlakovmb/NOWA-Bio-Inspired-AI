@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import signal
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -70,6 +73,13 @@ def test_colony_runs_one_seed_per_process_and_packs_runs_into_jobs():
     assert runs[5]["argv"][-1] == "--no-genome"
     assert len({job["id"] for job in plan["jobs"]}) == len(plan["jobs"])
     assert plan["jobs"][2]["name"] == "002 colony genome a seeds 5"
+
+
+def test_a_plan_too_large_for_the_collect_step_is_refused():
+    # 256 jobs (under the job limit) whose matrix would not fit in one environment variable.
+    with pytest.raises(ValueError, match="bytes"):
+        bench_ci.build_plan({"suite": "colony", "ref_a": "main", "ref_b": "dev", "seeds": "1-256",
+                             "arms": "genome,no-genome", "runs_per_job": "4"})
 
 
 def test_matrix_limit_is_256_jobs():
@@ -183,6 +193,23 @@ def test_run_of_a_complete_job_passes(tmp_path, monkeypatch):
     assert rc == 0
     assert [r["seed"] for r in rows] == [3, 4]
     assert rows[0]["arg"] == str(tmp_path / "trees" / "a")
+
+
+def test_a_stop_request_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path, monkeypatch):
+    body = "import json, time\nprint(json.dumps({'seed': 1}), flush=True)\ntime.sleep(60)\n"
+    before = signal.getsignal(signal.SIGTERM)
+    timer = threading.Timer(3.0, bench_ci.request_stop, args=(signal.SIGTERM,))
+    timer.start()
+    try:
+        started = time.time()
+        rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, body, [1, 2]))
+    finally:
+        timer.cancel()
+    assert time.time() - started < 30
+    assert rc == 1
+    assert rows[0]["seed"] == 1 and rows[0]["ci"]["wall_s"] < 30
+    assert rows[1]["missing_seeds"] == [2] and "stopped by signal" in rows[1]["error"]
+    assert signal.getsignal(signal.SIGTERM) == before
 
 
 def _ci(**kw):
