@@ -18,7 +18,7 @@ import hashlib
 import math
 import random
 import time
-from typing import Any, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Tuple
 from experience import Event, Path, EventType
 from affect import AffectiveState
 from temporal import TemporalLevels
@@ -1986,12 +1986,40 @@ class Agent:
             similar_experiences.append(exp)
         return similar_experiences
 
+    def _planning_scan_experiences(self) -> list:
+        """Return the same recent hippocampus window that planning reads."""
+        try:
+            all_experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
+        except Exception:
+            all_experiences = []
+        scan_limit = max(16, int(getattr(self, "planning_memory_scan", 256)))
+        return all_experiences[-scan_limit:]
+
+    def _build_trajectory_step_index(self, experiences) -> Dict[Tuple[str, int], Any]:
+        """Ephemeral (trajectory_id, episode_step) -> Experience map for one planning call.
+
+        Does not mutate Experience objects or hippocampus memory. Duplicate keys
+        keep the later episode in the scan window, which is the more recent
+        append in hippocampus order.
+        """
+        index: Dict[Tuple[str, int], Any] = {}
+        for exp in list(experiences or []):
+            traj_id = getattr(exp, "trajectory_id", None)
+            if not isinstance(traj_id, str) or not traj_id:
+                continue
+            step = getattr(exp, "episode_step", None)
+            if not isinstance(step, int) or isinstance(step, bool):
+                continue
+            index[(traj_id, int(step))] = exp
+        return index
+
     def _estimate_rollout_value(
         self,
         start_action: str,
         experiences: list,
         depth: int,
         gamma: float,
+        trajectory_step_index: Optional[Dict[Tuple[str, int], Any]] = None,
     ) -> float:
         if not experiences:
             return 0.0
@@ -2003,6 +2031,10 @@ class Agent:
         gamma_v = max(0.0, min(0.999, float(gamma)))
         start_action_id = str(start_action)
         rollout_values = []
+        if trajectory_step_index is None:
+            trajectory_step_index = self._build_trajectory_step_index(
+                self._planning_scan_experiences()
+            )
 
         for exp in list(experiences)[:sample_limit]:
             try:
@@ -2026,6 +2058,16 @@ class Agent:
                 reward = float(getattr(current, "reward", 0.0))
                 total += discount * reward
                 next_exp = getattr(current, "next_experience", None)
+                if next_exp is None:
+                    traj_id = getattr(current, "trajectory_id", None)
+                    step = getattr(current, "episode_step", None)
+                    if (
+                        isinstance(traj_id, str)
+                        and traj_id
+                        and isinstance(step, int)
+                        and not isinstance(step, bool)
+                    ):
+                        next_exp = trajectory_step_index.get((traj_id, int(step) + 1))
                 discount *= gamma_v
                 current = next_exp
                 steps += 1
@@ -2513,6 +2555,7 @@ class Agent:
         recent_experiences = all_experiences[-scan_limit:]
         if not recent_experiences:
             return pressures, _planning_meta(applied=False)
+        trajectory_step_index = self._build_trajectory_step_index(recent_experiences)
 
         action_items = list(pressures.items())
         max_actions = 32
@@ -2667,6 +2710,7 @@ class Agent:
                 experiences=action_experiences,
                 depth=rollout_depth,
                 gamma=gamma,
+                trajectory_step_index=trajectory_step_index,
             )
 
             imagined_value = 0.0

@@ -54,7 +54,7 @@ Planning must not:
 - modify hippocampus memory
 - store trajectories
 
-> Only existing `Experience` objects are used.
+> Only existing `Experience` objects are used. A single planning call may build an ephemeral, in-memory `(trajectory_id, episode_step) → Experience` index from the same recent hippocampus scan window used for retrieval; that index is not kept after the call.
 
 ---
 
@@ -124,6 +124,16 @@ trajectory_value = Σ γ^t * reward_t
 ```
 
 Where `γ = value_layer.gamma_default`.
+
+### Episodic trajectory traversal (memory rollout)
+
+For each simulated step after the starting `Experience`:
+
+1. If `Experience.next_experience` is set, use that link for the next episode.
+2. Otherwise (the usual case for agent-recorded episodes), resolve the successor as `(trajectory_id, episode_step + 1)` via an ephemeral index `(trajectory_id, episode_step) → Experience`, built once per planning call from the last `max(16, planning_memory_scan)` entries in `hippocampus.experiences` — the same window used when retrieving experiences for planning.
+3. Rollout stops if the next step is absent (for example after eviction) or the chain ends at a trajectory boundary (`terminal=True`, or no indexed successor). Episodes with different `trajectory_id` values (for example standalone lessons) are not stitched together.
+
+`Experience` objects and hippocampus memory are not modified; the index does not survive the planning call. If the scan window contains duplicate `(trajectory_id, episode_step)` keys, the later episode in hippocampus append order wins.
 
 ---
 
@@ -302,10 +312,10 @@ Added to `Agent._last_decision_arbitration_output`.
 
 ```
 A1: immediate reward = 0.2
-A2: immediate reward = 0.0, trajectory → reward 0.8
+A2: immediate reward = 0.0, linked trajectory (same trajectory_id, consecutive episode_step) → later reward 0.8
 ```
 
-**Expected:** the planner chooses A2.
+**Expected:** one-step scoring from immediate `reward_mean` favors A1 (0.2 vs 0.0); multi-step memory rollout that walks the trajectory favors A2 (~0.76 vs ~0.2). The planner chooses A2.
 
 ### Test 2 — Uncertainty increases depth
 
