@@ -5191,6 +5191,12 @@ class Agent:
                 "circadian_period_hours": float(getattr(wakefulness, "circadian_period_hours", 24.0)),
                 "circadian_amplitude": float(getattr(wakefulness, "circadian_amplitude", 0.3)),
                 "circadian_phase": float(getattr(wakefulness, "circadian_phase", 0.0)),
+                "accumulation_rate": float(
+                    getattr(wakefulness, "accumulation_rate", wakefulness.ACCUMULATION_RATE)
+                ),
+                "recovery_rate": float(
+                    getattr(wakefulness, "recovery_rate", wakefulness.RECOVERY_RATE)
+                ),
             }
         except Exception:
             return {}
@@ -5237,6 +5243,12 @@ class Agent:
                 wakefulness.circadian_phase = float(
                     state.get("circadian_phase", getattr(wakefulness, "circadian_phase", 0.0))
                 )
+            # Optional phenotype. An older file omits the rates and the live
+            # genome factors stay on the destination.
+            if "accumulation_rate" in state and hasattr(wakefulness, "accumulation_rate"):
+                wakefulness.accumulation_rate = max(0.0, float(state["accumulation_rate"]))
+            if "recovery_rate" in state and hasattr(wakefulness, "recovery_rate"):
+                wakefulness.recovery_rate = max(0.0, float(state["recovery_rate"]))
             return True
         except Exception:
             return False

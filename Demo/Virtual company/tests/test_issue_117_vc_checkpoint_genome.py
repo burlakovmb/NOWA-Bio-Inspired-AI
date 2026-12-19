@@ -4,6 +4,13 @@ import random
 
 import pytest
 
+from agent import (
+    _AFFECTIVE_RNG_SALT,
+    _REALIZER_RNG_SALT,
+    _SELECTOR_RNG_SALT,
+    _SLEEP_RNG_SALT,
+    _fork_rng,
+)
 from agent_factory import AgentConfig, AgentFactory
 from genome import GENE_REGISTRY
 from neuromodulators import NeuromodulatorField
@@ -157,3 +164,86 @@ def test_employee_legacy_mind_keeps_spawn_default_phenotype(tmp_path):
     _assert_spawn_default(restored)
     assert "INTERACTION_MATRIX" in restored.neuromodulators.interaction_field.__dict__
     assert NeuromodulatorField.INTERACTION_MATRIX is class_matrix
+
+
+def _reseed(agent, seed):
+    agent._rng = random.Random(seed)
+    agent._rng_controls_thalamic = True
+    agent._action_rng = _fork_rng(agent._rng, _REALIZER_RNG_SALT)
+    agent.selector.rng = _fork_rng(agent._rng, _SELECTOR_RNG_SALT)
+    manager = getattr(agent, "sleep_manager", None)
+    if manager is not None and not getattr(manager, "_rng_supplied", False):
+        manager._rng = _fork_rng(agent._rng, _SLEEP_RNG_SALT)
+    background = getattr(agent, "affective_background", None)
+    if background is not None:
+        background.rng = _fork_rng(agent._rng, _AFFECTIVE_RNG_SALT)
+
+
+def _sandbox_contexts(count, seed):
+    rng = random.Random(seed)
+    names = (
+        "event:stock_critical_low",
+        "event:supplier_delay",
+        "event:budget_tight",
+        "event:demand_spike",
+    )
+    return [[rng.choice(names)] for _ in range(count)]
+
+
+def _sandbox_trace(agent, contexts):
+    actions = []
+    rewards = []
+    for index, context in enumerate(contexts):
+        decided = agent.step(context, reward=None, decision_only=True, dt=86400)
+        action = decided if isinstance(decided, str) and decided else "wait_and_monitor"
+        reward = 0.5 if action == "wait_and_monitor" else -0.1
+        agent.commit_executed_transition(
+            action=action,
+            reward=reward,
+            context_events=context,
+            decided_action=decided or None,
+            overridden=action != decided,
+        )
+        actions.append(action)
+        rewards.append(reward)
+        if (index + 1) % 4 == 0:
+            agent.sleep(cycles=1)
+    runtime = getattr(agent, "autonomous_runtime", None)
+    energy = None if runtime is None else float(runtime.energy_system.energy)
+    return {
+        "actions": actions,
+        "rewards": rewards,
+        "dopamine": float(agent.neuromodulators.dopamine),
+        "norepinephrine": float(agent.neuromodulators.norepinephrine),
+        "energy": energy,
+        "wakefulness": float(agent.wakefulness.wakefulness),
+    }
+
+
+def test_sandbox_restore_into_other_seed_matches_uninterrupted_decisions(tmp_path):
+    source = create_procurement_agent("trace-src", rng=random.Random(70), seed_intuition=False)
+    other = create_procurement_agent("trace-other", rng=random.Random(71), seed_intuition=False)
+    if getattr(source, "genome", None) is None or getattr(source, "step", None) is None:
+        pytest.skip("core agent unavailable")
+    assert source.genome.genes != other.genome.genes
+    source.plasticity.expected_wake_interval_s = 4 * 86400.0
+
+    _sandbox_trace(source, _sandbox_contexts(4, seed=700))
+    path = save_checkpoint(tmp_path / "trace.pkl", source, SandboxTrainingResult())
+    checkpoint = load_checkpoint(path)
+
+    comparison = _sandbox_contexts(8, seed=701)
+    _reseed(source, 7002)
+    uninterrupted = _sandbox_trace(source, comparison)
+
+    assert restore_agent(checkpoint, other) is True
+    _assert_phenotype(other, dict(checkpoint.genome.genes))
+    _reseed(other, 7002)
+    restored = _sandbox_trace(other, comparison)
+
+    assert restored["actions"] == uninterrupted["actions"]
+    assert restored["rewards"] == uninterrupted["rewards"]
+    assert restored["dopamine"] == pytest.approx(uninterrupted["dopamine"])
+    assert restored["norepinephrine"] == pytest.approx(uninterrupted["norepinephrine"])
+    assert restored["energy"] == pytest.approx(uninterrupted["energy"])
+    assert restored["wakefulness"] == pytest.approx(uninterrupted["wakefulness"])
