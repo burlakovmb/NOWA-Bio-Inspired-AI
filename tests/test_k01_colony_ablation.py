@@ -148,9 +148,10 @@ def test_policy_flag_off_keeps_historical_context_and_forces_sleep() -> None:
     assert agent.physiology_as_policy is False
     assert not any(event.startswith("hunger_bin:") for event in events)
     agent.wakefulness.wakefulness = 0.85
-    before = float(agent.wakefulness.wakefulness)
     agent.sim_step(0.1)
     assert agent.is_sleeping is True
+    before = float(agent.wakefulness.wakefulness)
+    agent.sim_step(1.0)
     assert float(agent.wakefulness.wakefulness) < before
 
 

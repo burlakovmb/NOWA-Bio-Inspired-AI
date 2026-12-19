@@ -379,7 +379,7 @@ def test_flag_off_keeps_body_gate_and_flag_on_leaves_choice():
     sleepy.resources = SharedResources()
     sleepy.hunger = 0.1
     sleepy.thirst = 0.1
-    sleepy.wakefulness.wakefulness = 0.95
+    sleepy.wakefulness.wakefulness = 0.92
     sleepy.sim_step(0.1)
     assert sleepy.current_action == "sleep"
     assert sleepy.is_sleeping is True

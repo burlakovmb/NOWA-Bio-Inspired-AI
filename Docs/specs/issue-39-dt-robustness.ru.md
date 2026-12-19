@@ -95,7 +95,7 @@
 
 **Тело:** `_advance_autonomous_body` режет полные `COLONY_BODY_STEP_S` (1/12) из остатка `_body_step_carry` (см. fix-colony-no-rest).
 
-**Сон:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR` (22.0). `SLEEP_MIN_RECOVERY_DURATION_S` (30) — только историческая константа, на тик не применяется.
+**Сон:** `_sleep_recovery_duration_s(dt) = dt * SLEEP_RECOVERY_DURATION_FACTOR`. В демо колонии было **22.0** до issue-39; **#56 часть 1** удлинила номинальный эпизод сна, снизив до **9.0** (историческое **22.0** сохранено в QA issue-23). `SLEEP_MIN_RECOVERY_DURATION_S` (30) — только историческая константа, на тик не применяется.
 
 ---
 
@@ -113,7 +113,7 @@
 | `UNMET_SLEEP_ENERGY_PER_S` | 0.02 |
 | `SLEEP_WAKEFULNESS_THRESHOLD` | 0.7 |
 | `SLEEP_CRITICAL_THRESHOLD` | 0.9 |
-| `SLEEP_RECOVERY_DURATION_FACTOR` | 22.0 |
+| `SLEEP_RECOVERY_DURATION_FACTOR` | 22.0 (issue-39); **9.0** с #56 часть 1 |
 | `HUNGER_ACCUMULATION_PER_S` | 0.0035 |
 | `THIRST_ACCUMULATION_PER_S` | 0.0045 |
 | Допуск аккумулятора метаболизма | 1e-9 |

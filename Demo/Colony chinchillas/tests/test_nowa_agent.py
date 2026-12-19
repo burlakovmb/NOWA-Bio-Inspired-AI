@@ -89,10 +89,11 @@ def test_tc06_sleep_triggered_by_high_wakefulness() -> None:
     agent.colony = []
     agent.resources = SharedResources()
     agent.wakefulness._wakefulness = 0.85
-    before = float(agent.wakefulness.wakefulness)
     agent.sim_step(0.1)
-
     assert agent.is_sleeping is True
+    # On the onset tick waking pressure is applied before recovery; check recovery on the next tick.
+    before = float(agent.wakefulness.wakefulness)
+    agent.sim_step(1.0)
     assert float(agent.wakefulness.wakefulness) < before
 
 
@@ -481,7 +482,7 @@ def test_tc30_sleep_recovery_runs_before_sleep_deprivation_mortality() -> None:
     agent.colony = [agent]
     agent.resources = SharedResources()
     agent.energy = 1.0
-    # Recovery on this slice is dt * 22 physiological seconds. Start just
+    # Recovery on this slice is dt * SLEEP_RECOVERY_DURATION_FACTOR physiological seconds. Start just
     # above the 0.95 death line so that slice, applied before mortality,
     # is what keeps the animal alive.
     dt = 0.1

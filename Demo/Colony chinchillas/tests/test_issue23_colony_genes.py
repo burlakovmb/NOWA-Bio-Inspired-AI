@@ -108,7 +108,7 @@ def test_custom_genome_scales_rates_without_replacing_colony_clock() -> None:
         WakefulnessState.ACCUMULATION_RATE * WAKEFULNESS_ACCUMULATION_FACTOR * 1.5
     )
     assert WAKEFULNESS_ACCUMULATION_FACTOR == pytest.approx(30.0)
-    assert SLEEP_RECOVERY_DURATION_FACTOR == pytest.approx(22.0)
+    assert SLEEP_RECOVERY_DURATION_FACTOR == pytest.approx(9.0)
     assert agent.genome is not None
     assert agent.genome.genes["lr_consolidation_threshold"] == pytest.approx(0.22)
     assert phenotype["consolidation_threshold"] == pytest.approx(0.22)
