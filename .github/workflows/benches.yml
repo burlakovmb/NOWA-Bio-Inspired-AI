@@ -106,7 +106,8 @@ jobs:
           BENCH_JOB: ${{ toJSON(matrix.job) }}
           BENCH_REF_A: ${{ needs.plan.outputs.ref_a }}
           BENCH_REF_B: ${{ needs.plan.outputs.ref_b }}
-        run: python tools/bench_ci.py run
+        # exec: the step's stop signal (timeout, cancel) must reach the helper, not only the shell
+        run: exec python tools/bench_ci.py run
       - uses: actions/upload-artifact@v4
         if: always()
         with:
