@@ -2,7 +2,7 @@
 
 Russian: [issue-124-bench-workflow.ru.md](issue-124-bench-workflow.ru.md)
 
-Branch `feat/issue-124-bench-workflow`. Baseline: `a3f1db1` (main).
+Branch `feat/issue-124-bench-workflow`. Baseline: `a3f1db1` (`main` at the time of the trial).
 
 Workflow: `.github/workflows/benches.yml`. Helper: `tools/bench_ci.py`. Test: `tests/test_bench_ci.py`. Trial runs: [Docs/qa/issue-124-bench-workflow.en.md](../qa/issue-124-bench-workflow.en.md).
 
@@ -25,7 +25,7 @@ Nothing in `src/` changes. The `tests` workflow stays as it is. The bench script
 - **By hand:** Actions → `benches` → Run workflow, or `gh workflow run benches.yml -f suite=colony -f ref_a=main -f ref_b=my-branch -f interpreter=pypy`. GitHub allows a manual start to anyone with write access, and only for a workflow file that is on the default branch.
 - **By the `bench` label on a pull request:** the short benches run on the PR merged into its base (the merge commit GitHub makes for the PR, which the `tests` workflow also tests) and on the base it was merged into (the first parent of that commit). CPython, two runs per runner. So the difference between the two trees is the PR itself, even when the PR branch is behind `main`. To run again, remove the label and set it again. The label must exist in the repository (Issues → Labels → New label, name `bench`).
 
-The label decides when the benches run; it does not limit what a PR can run. As for any `pull_request` workflow, the file comes from the PR, and a PR from a fork waits for the approval of its runs that the repository settings ask for. The token of the workflow is read-only (`permissions: contents: read`), the workflow uses no secrets, does not keep the token in the checkouts (`persist-credentials: false`), and does not use `pull_request_target`.
+The label decides when the benches run; it does not limit what a PR can run. As for any `pull_request` workflow, the file comes from the PR, and a PR from a fork waits for the approval of its runs that the repository settings ask for. The workflow uses no repository secrets, only its own token, which is read-only (`permissions: contents: read`) and is not kept in any checkout (`persist-credentials: false`); it does not use `pull_request_target`. GitHub starts no `pull_request` run for a PR with a merge conflict, so the label does nothing until the conflict is resolved.
 
 Any other label also starts the workflow; its jobs are skipped, because the label is checked in the first job.
 
@@ -45,9 +45,9 @@ A fork gets the workflow when it syncs `main`. A contributor can start it in the
 | `max_jobs` | `20` | jobs at once, 1 to 20 |
 | `interpreter` | `cpython` | `cpython` = CPython 3.12.16, `pypy` = PyPy `pypy3.12-v8.1.1` |
 
-The first job resolves each ref to its commit once, through the GitHub API, and every job checks out that commit. A run that lasts hours therefore measures the same two commits even if `main` moves meanwhile, and so does a rerun of failed jobs. A ref that is not a commit of the repository stops the run there.
+The first job resolves each ref to its commit once, through the GitHub API (a full SHA too), and every job checks out that commit. A run that lasts hours therefore measures the same two commits even if `main` moves meanwhile, and so does a rerun of failed jobs. A ref that is not a commit of the repository stops the run there.
 
-`seeds` and `arms` apply to one suite, so they must be empty for `short`. The first job also refuses an unknown suite, arm or interpreter, an arm given twice, a number out of range or not finite, and more than 256 jobs, before any bench starts.
+`seeds` and `arms` apply to one suite, so they must be empty for `short`. The first job also refuses an unknown suite, arm or interpreter, an arm given twice, a number out of range or not finite, more than 256 jobs and a plan of more than 100 000 bytes (`collect` gets it in one environment variable), before any bench starts.
 
 ### 2.3 Suites
 
@@ -64,14 +64,14 @@ The bench scripts come from the commit the workflow runs on (for a label, the me
 ### 2.4 Jobs
 
 1. **`plan`** turns the fields into jobs (`python tools/bench_ci.py plan`) and resolves the refs. A short bench gives one job per bench, arm and tree, and its seeds are split over the `runs_per_job` runs of that job. A colony run has one seed, and `runs_per_job` runs share a job. One run of the workflow holds at most 256 jobs (the matrix limit).
-2. **`run`** (the matrix): checks out the two commits, installs the interpreter (`actions/setup-python`), starts the runs of the job side by side and copies every finished row to `rows.jsonl` as soon as the bench prints it. A run that fails, ends without a row for one of its seeds or prints a broken row adds an `error` row and fails the job. A cancel or a step timeout stops the helper with a signal: it keeps the rows already printed and adds an `error` row for every run that had not ended. The artifact `rows-<job>` is uploaded in every case. The step stops at 345 minutes, the job at 358: GitHub's limit for one job is 6 hours.
+2. **`run`** (the matrix): checks out the two commits, installs the interpreter (`actions/setup-python`), starts the runs of the job side by side and copies every finished row to `rows.jsonl` as soon as the bench prints it. A run that fails, ends without a row for one of its seeds or prints a broken row adds an `error` row and fails the job. A cancel or a step timeout stops the helper with a signal: it stops the runs that have not ended, keeps the rows they had printed and adds an `error` row for each. The artifact `rows-<job>` is uploaded even when the job fails; a job that fails before the helper starts leaves none, and `collect` reports its seeds as missing. The step stops at 345 minutes, the job at 358: GitHub's limit for one job is 6 hours.
 3. **`collect`** joins the rows of all jobs into the artifact `bench-rows` (`all-rows.jsonl`) and writes one table per suite to the run summary: per bench, arm and tree the ref, every commit seen, the rows, the `error` rows, the seeds of the plan that have no row, the main numbers, the interpreter and the OS. `contingency`: mean and minimum `evade`, mean `na`. `mem`: mean `evade`, mean cortex patterns at the end, the highest maximum strength. `colony`: collapses (a sample with 3 animals or fewer), mean minimum population, mean deaths and births. `collect` fails when a seed of the plan has no row, when there is an `error` row or when there are no rows.
 
 "Re-run failed jobs" reruns the failed and cancelled jobs; their new artifacts replace the old ones, and `collect` runs again on the rows of all jobs.
 
 ### 2.5 What a row carries
 
-Every row is the bench's own JSON line plus `ci`: `python` (implementation and exact version), `pypy` (the PyPy version or `null`), `os` (system and kernel), `image` (the runner image and its version), `cpu`, `nproc`, `env` (the three variables of 2.3), `side_by_side`, `suite`, `bench`, `arm`, `tree` (`a` or `b`), `ref` as given, `commit` of the checked-out tree and `tag`; a row written when its run ends also has `wall_s`.
+Every row is the bench's own JSON line plus `ci`: `python` (implementation and exact version), `pypy` (the PyPy version or `null`), `os` (system and kernel), `image` (the runner image and its version), `cpu`, `nproc`, `env` (the three variables of 2.3), `side_by_side`, `suite`, `bench`, `arm`, `tree` (`a` or `b`), `ref` as given, `commit` of the checked-out tree, `tag` and `wall_s`: seconds from the start of the job to the copy of the row, at most 2 s after the bench printed it.
 
 ---
 
@@ -81,17 +81,18 @@ Every row is the bench's own JSON line plus `ci`: `python` (implementation and e
 - **Runner numbers and local numbers are not mixed in one table.** A colony run with the simulated clock gave the same trajectory on a laptop and on a runner (#124), but bench B runs on the real clock and the sleep of the short benches is not bit-stable (QA of #112), so a comparison should run all its arms in one place.
 - **Wall-clock times are not compared.** Runners have different processors (AMD EPYC 7763, 9V45, 9V74, Intel Xeon in the trial), so `wall_s` and the milliseconds of a bench are only rough.
 - **The short benches are compared by their means over the seeds.** Single rows of one tree differ between two runs (QA of this issue, section 5).
+- **A difference must exceed the spread of one tree.** Six runs of one `src/` gave the same mean for bench A, means of bench B from 0.9845 to 0.9856, and five runs a mean `evade` of `bench_mem.py` from 0.5889 to 0.5943 (QA, section 5). A smaller difference between two trees is not an effect of the change.
 
 ---
 
 ## 4. Limits
 
-- A job runs for at most 6 hours, and the bench has no save in the middle of a run: a colony run must fit by itself. A run with genome founders and 180 simulated minutes took 43 to 215 minutes under PyPy, two per runner, in the trial of #124; under CPython it is about three times slower, so the slower seeds would not fit. Such a sweep needs `interpreter: pypy`.
-- The free plan runs 20 jobs at once; a runner has 4 vCPU. Two runs per runner is the default because it leaves room under the 6-hour limit: in the trial of #124 (founders without a genome) a runner finished 0.16 runs a minute with one or two runs and 0.20 with four, and four runs with a genome were not measured.
-- PyPI has no PyPy 3.12 builds of `pygame` and `numpy`. The benches import only the standard library and `src/`, so the workflow installs nothing. The colony window and the Tamagochi demo stay on CPython.
+- A job runs for at most 6 hours, and the bench has no save in the middle of a run: a colony run must fit by itself. A run with genome founders and 180 simulated minutes took 43 to 215 minutes under PyPy, two per runner, in the trial of #124; under CPython it is about three times slower, so the slower seeds would not fit. Such a sweep needs `interpreter: pypy`. The defaults of the form (`colony`, both arms, 180 minutes, CPython) are such a sweep: choose `pypy` or fewer minutes.
+- The free plan runs 20 jobs at once; a runner of a public repository has 4 vCPU. Two runs per runner is the default because it leaves room under the 6-hour limit: in the trial of #124 (founders without a genome) a runner finished 0.16 runs a minute with one or two runs and 0.20 with four, and four runs with a genome were not measured.
+- The benches need no third-party packages: they import the standard library and the code of the repository (`src/`, and the colony demo for the colony bench), so the workflow installs nothing, under either interpreter. The colony window and the Tamagochi demo use `pygame` and are not part of the benches.
 
 ---
 
 ## 5. Tests
 
-`tests/test_bench_ci.py`: the plan of the short suite on two trees (jobs, seed split, commands, names), the split of seeds over four runs and a single seed, the colony plan (one seed per run, packing into jobs, `--no-genome`, PyPy), the limit of exactly 256 jobs, refs resolved once (a full SHA is not resolved), seed parsing, refused fields (unknown suite, arm or interpreter, an empty or repeated arm, a repeated seed, `seeds` with `short`, an empty `ref_a`, a ref with a line break, numbers out of range, not numbers, not finite), the arms against `ARMS` of `tools/bench_issue_112.py`, the `plan` output for the workflow, the job runner on a stand-in bench (rows with `ci`, a seed without a row, a broken line, a complete job), the summary (errors, missing seeds, every commit) and the exit code of `collect`.
+`tests/test_bench_ci.py`: the plan of the short suite on two trees (jobs, seed split, commands, names), the split of seeds over four runs and a single seed, the colony plan (one seed per run, packing into jobs, `--no-genome`, PyPy), the limit of exactly 256 jobs, refs resolved once (a full SHA too) and the API calls for a branch, a first parent and an answer that is not a commit, the refusal of a plan too large for `collect`, seed parsing, refused fields (unknown suite, arm or interpreter, an empty or repeated arm, a repeated seed, `seeds` with `short`, an empty `ref_a`, a ref with a line break, numbers out of range, not numbers, not finite), the arms against `ARMS` of `tools/bench_issue_112.py`, the `plan` output for the workflow, the job runner on a stand-in bench (rows with `ci`, each failure of a run alone: a seed without a row, a non-zero exit, a broken line; the environment of the run and the commit in a complete job; a line copied only when complete; a stop request through the installed handler, which keeps the printed row, marks the unfinished run and restores the handlers), the summary (errors, missing seeds, every commit; the mem and colony numbers) and the exit code of `collect`, including a tree of the plan without rows.
