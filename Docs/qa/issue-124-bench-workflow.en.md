@@ -9,11 +9,11 @@ Spec: [Docs/specs/issue-124-bench-workflow.en.md](../specs/issue-124-bench-workf
 ## 1. Summary
 
 - **The workflow runs end to end in the fork** (`AleChief/NOWA-Bio-Inspired-AI`), from the plan to the joined table: the short suite on two trees, the colony under each interpreter, the `bench` label on a pull request, a cancel, a step timeout and "Re-run failed jobs".
-- **The short benches reproduce the numbers of QA #112 on CPython 3.12.16.** Bench A 1× on `main` before #112 (`7a3b030`): mean `0.9891`, minimum `0.9588`, as in QA #112. On `main` at the time of the trial (`a3f1db1`): `0.9844 / 0.9449` in six runs out of six; QA #112 has `0.9845 / 0.9449` for round 2. `bench_mem.py` on `a3f1db1`: `256` cortex patterns on every seed, as in QA #112, against `4 616.8` on average (`4 278` to `4 864`) on `7a3b030`, where QA #112 has `4 686` (max `4 864`): the old `main` is not bit-stable on this bench.
+- **The short benches reproduce the numbers of QA #112 on CPython 3.12.16.** Bench A 1× on `main` before #112 (`7a3b030`): mean `0.9891`, minimum `0.9588`, as in QA #112. On `main` at the time of the trial (`a3f1db1`): mean `0.9844` in seven runs out of eight and `0.9845` in one, minimum `0.9449` in all eight; QA #112 has `0.9845 / 0.9449` for round 2. `bench_mem.py` on `a3f1db1`: `256` cortex patterns on every seed, as in QA #112, against `4 616.8` on average (`4 278` to `4 864`) on `7a3b030`, where QA #112 has `4 686` (max `4 864`): the old `main` is not bit-stable on this bench.
 - **The colony gives the same trajectory under CPython and PyPy.** Seeds 1 and 2, 60 simulated minutes, with and without a genome: the same `digest`, deaths and births on all four runs. With genome founders on the same processor (EPYC 9V74) PyPy took 200–210 s against 544–546 s under CPython.
 - **Refs are pinned to commits once.** A branch name and a short SHA resolved to full commits in the plan, and every job checked out those.
 - **The label compares the PR with its base.** Tree `a` was the first parent of the PR merge commit (`a3f1db1`), tree `b` the merge commit.
-- **A stopped job leaves a trace.** A cancel and a step timeout each kept the rows printed so far (5 to 8 of 30 seeds per job) and added an `error` row for each run that had not ended; `collect` listed the missing seeds and failed. "Re-run failed jobs" after the cancel computed the two jobs again, and `collect` passed with all 30 seeds.
+- **A stopped job leaves a trace.** A cancel and a step timeout each kept the rows printed so far (4 to 8 of 30 seeds per job) and added an `error` row for each run that had not ended; `collect` listed the missing seeds and failed. "Re-run failed jobs" after the cancel computed the two jobs again, and `collect` passed with all 30 seeds.
 - **A short suite on two trees takes 7 min 41 s to 9 min 56 s** from the start of the plan to the table; `bench_mem.py` is the longest job (6 to 9.5 minutes).
 
 ---
@@ -33,6 +33,7 @@ All runs were on `ubuntu-latest` in the fork. The jobs, artifacts and tables are
 | [50479425538](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50479425538) | `2e082fe` | the `bench` label on PR 3 of the fork | label defaults | 6 jobs, 9 min 56 s |
 | [50482364507](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50482364507) | `9257e68` | push, fields fixed | `suite=contingency`, `ref_a=a3f1db1`, `arms=sleep200`, `runs_per_job=1`, CPython | cancelled after about a minute of benches, then "Re-run failed jobs" |
 | [50483539680](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50483539680) | `20d9779` | push, fields fixed, the step limit set to 1 minute | the same | the step timed out |
+| [50485014485](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/50485014485) | `e6b8b5c` | the `bench` label on PR 3 of the fork | label defaults | 6 jobs, 8 min 46 s |
 
 Times are from the start of the `plan` job to the end of `collect`; the run page also counts the queue before `plan`.
 
@@ -77,21 +78,21 @@ The `digest`, deaths and births are the same under both interpreters on all four
 
 ## 5. Repeatability between runs
 
-The `src/` of `a3f1db1` ran five times with the short suite: tree `b` of 50475534727, trees `a` and `b` of 50476193235 (`be99380` has the same `src/`) and trees `a` and `b` of 50479425538; benches A and B ran a sixth time in attempt 2 of 50482364507. Rows of the first three were compared per seed with the timing fields left out.
+The `src/` of `a3f1db1` ran seven times with the short suite: tree `b` of 50475534727, trees `a` and `b` of 50476193235 (`be99380` has the same `src/`), of 50479425538 and of 50485014485; benches A and B ran an eighth time in attempt 2 of 50482364507. Rows of the first three were compared per seed with the timing fields left out.
 
 | Bench | Identical rows, 50476193235 `a` vs `b` | Identical rows, 50475534727 vs 50476193235 `a` | Mean over the seeds, every run |
 |---|---|---|---|
-| A 1× | 28 of 30 (seeds 9 and 26 differ) | 30 of 30 | 0.9844 in all six |
-| B | 25 of 30 | 24 of 30 | 0.9845, 0.9854, 0.9850, 0.9856, 0.9847, 0.9847 |
-| `bench_mem.py` | 0 of 6 | 0 of 6 | `evade` 0.5889 to 0.5943; 256 patterns on every seed; highest strength 0.71 to 0.74 |
+| A 1× | 28 of 30 (seeds 9 and 26 differ) | 30 of 30 | 0.9844 in seven, 0.9845 in tree `b` of 50485014485 |
+| B | 25 of 30 | 24 of 30 | 0.9845, 0.9854, 0.9850, 0.9856, 0.9847, 0.9854, 0.9850, 0.9847 |
+| `bench_mem.py` | 0 of 6 | 0 of 6 | `evade` 0.5889 to 0.5943; 256 patterns on every seed; highest strength 0.70 to 0.74 |
 
-Bench B runs on the real clock, and the sleep of these benches is not bit-stable (QA #112), so single rows differ between runs of one tree. The means vary much less: not at all for bench A, by 0.0011 for bench B, by 0.0054 for the `evade` of `bench_mem.py`. The spec takes this spread as the least difference worth reading.
+Bench B runs on the real clock, and the sleep of these benches is not bit-stable (QA #112), so single rows differ between runs of one tree. The means vary much less: by 0.0001 for bench A, by 0.0011 for bench B, by 0.0054 for the `evade` of `bench_mem.py`. The spec takes this spread as the least difference worth reading.
 
 ---
 
 ## 6. Refs, a stopped job and a rerun
 
-**Refs.** In 50478786468 the plan printed `feat/issue-124-bench-workflow = 7f59283d…` and `7a3b030 = 7a3b03048a2f…`, and the rows carry these commits. In 50479425538 the plan printed `dd849d70…^1 = a3f1db10…` for tree `a` and the merge commit `dd849d70…` for tree `b`.
+**Refs.** In 50478786468 the plan printed `feat/issue-124-bench-workflow = 7f59283d…` and `7a3b030 = 7a3b03048a2f…`, and the rows carry these commits. In 50479425538 the plan printed `dd849d70…^1 = a3f1db10…` for tree `a` and the merge commit `dd849d70…` for tree `b`; in 50485014485 (workflow `e6b8b5c`, where a full SHA also goes through the API) `c00402f3…^1 = a3f1db10…` and `c00402f3… = c00402f3…`.
 
 **A cancel without the signal reaching the helper** (50478786468, attempt 1, workflow `7f59283`). The run was cancelled after about a minute of benches. One run had printed its row; the other three printed nothing and wrote no `error` row, because the step started the helper through the shell and the stop signal stopped only the shell. `collect` still showed it: tree `a` 1 row, seed 1 missing; tree `b` 0 rows, seeds 1–2 missing; `collect` failed. The workflow now starts the helper with `exec` (`2e082fe`).
 

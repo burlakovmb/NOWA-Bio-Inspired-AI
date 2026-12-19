@@ -125,6 +125,18 @@ def test_refs_are_resolved_through_the_api(monkeypatch):
     with pytest.raises(ValueError, match="not a commit"):
         bench_ci.resolve_ref_with_api("main")
 
+    def failing_run(argv, **_kw):
+        raise subprocess.CalledProcessError(1, argv, stderr="gh: No commit found for SHA: nope (HTTP 422)")
+
+    monkeypatch.setattr(bench_ci.subprocess, "run", failing_run)
+    with pytest.raises(ValueError, match="HTTP 422"):
+        bench_ci.resolve_ref_with_api("nope")
+
+
+def test_refs_may_hold_characters_git_allows():
+    plan = bench_ci.build_plan({"suite": "mem", "ref_a": "fix+x=1#2,3"}, resolve=lambda ref: SHA_A)
+    assert plan["commits"] == {"a": SHA_A}
+
 
 def test_seed_parsing():
     assert bench_ci.parse_seeds("0-3,7, 9") == [0, 1, 2, 3, 7, 9]
@@ -254,10 +266,10 @@ def test_rows_are_copied_only_when_their_line_is_complete(tmp_path, monkeypatch)
     assert run.bad_lines == 0
 
 
-def test_a_stop_request_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path, monkeypatch):
+@pytest.mark.parametrize("sig", [signal.SIGINT, signal.SIGTERM])
+def test_a_stop_signal_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path, monkeypatch, sig):
     body = "import json, time\nprint(json.dumps({'seed': 1}), flush=True)\ntime.sleep(60)\n"
-    # The installed handler is what a cancel reaches; call it as the signal would.
-    timer = threading.Timer(3.0, lambda: signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None))
+    timer = threading.Timer(3.0, signal.raise_signal, args=(sig,))
     timer.start()
     try:
         started = time.time()
@@ -267,8 +279,36 @@ def test_a_stop_request_keeps_printed_rows_and_marks_the_unfinished_run(tmp_path
     assert time.time() - started < 30
     assert rc == 1
     assert rows[0]["seed"] == 1 and rows[0]["ci"]["wall_s"] < 30
-    assert rows[1]["missing_seeds"] == [2] and "stopped by signal" in rows[1]["error"]
+    assert rows[1]["missing_seeds"] == [2] and rows[1]["error"].startswith(f"stopped by signal {int(sig)} ")
+    assert "wall_s" in rows[1]["ci"]
     assert bench_ci.request_stop not in (signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT))
+
+
+def test_a_stop_copies_late_rows_and_marks_only_the_run_that_did_not_end(tmp_path, monkeypatch):
+    quick = tmp_path / "quick.py"
+    quick.write_text("import json\nprint(json.dumps({'seed': 1}))\n", encoding="utf-8")
+    slow = tmp_path / "slow.py"
+    slow.write_text("import json, time\nprint(json.dumps({'seed': 2}), flush=True)\ntime.sleep(60)\n", encoding="utf-8")
+    spec = {"suite": "colony", "bench": "", "arm": "genome", "tree": "a", "env": {}}
+    job = {"id": "000", "name": "000", "runs": [dict(spec, tag="q", seeds=[1], argv=[str(quick)]),
+                                                dict(spec, tag="s", seeds=[2, 3], argv=[str(slow)])]}
+    real_sleep = time.sleep
+
+    def sleep_until_both_printed(_seconds):
+        # Before the first copy: the quick run has ended, the slow one has printed its row; then stop.
+        for _ in range(200):
+            if all(Path(f"out{n}.txt").exists() and b"\n" in Path(f"out{n}.txt").read_bytes() for n in (0, 1)):
+                break
+            real_sleep(0.05)
+        real_sleep(0.5)
+        bench_ci.request_stop(signal.SIGTERM)
+
+    monkeypatch.setattr(bench_ci.time, "sleep", sleep_until_both_printed)
+    rc, rows = _run_job(tmp_path, monkeypatch, job)
+    assert rc == 1
+    assert sorted(r["seed"] for r in rows if "seed" in r) == [1, 2]
+    errors = [r for r in rows if "error" in r]
+    assert len(errors) == 1 and errors[0]["missing_seeds"] == [3]
 
 
 def _ci(**kw):
@@ -313,6 +353,11 @@ def test_collect_fails_when_rows_are_missing_or_wrong(tmp_path, monkeypatch):
         (folder / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
         assert bench_ci.main(["collect", str(tmp_path / "rows")]) == rc
     assert (tmp_path / "all-rows.jsonl").exists()
+    # A job killed in the middle of a write leaves a broken last line: the other rows still make the table.
+    (folder / "rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in good) + '{"seed": 2, "eva',
+                                       encoding="utf-8")
+    assert bench_ci.main(["collect", str(tmp_path / "rows")]) == 1
+    assert len((tmp_path / "all-rows.jsonl").read_text(encoding="utf-8").splitlines()) == 2
     # A tree of the plan without a single row (every job of it lost) fails as well.
     matrix["include"][0]["job"]["runs"].append(dict(matrix["include"][0]["job"]["runs"][0], tree="b"))
     monkeypatch.setenv("BENCH_MATRIX", json.dumps(matrix))

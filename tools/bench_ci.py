@@ -36,9 +36,9 @@ from pathlib import Path
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
-MAX_MATRIX_JOBS = 256
+MAX_MATRIX_JOBS = 256  # GitHub's limit of jobs in one matrix
 # collect gets the matrix in one environment variable; Linux caps one at 128 KiB.
-MAX_MATRIX_BYTES = 100_000  # GitHub's limit of jobs in one matrix
+MAX_MATRIX_BYTES = 100_000
 SUITES = {
     "contingency": {"benches": ("A", "B"), "arms": "sleep200", "seeds": "0-29"},
     "mem": {"arms": "sleep", "seeds": "0-5"},
@@ -132,6 +132,7 @@ def resolve_ref_with_api(ref: str) -> str:
     """Commit of ``ref`` in $BENCH_REPO through the GitHub API (branch, tag, short or full SHA).
 
     ``<ref>^1`` is the first parent of ``<ref>``: for a PR merge commit, the base it was merged into.
+    The API also finds a commit of a fork of the repository by its SHA.
     """
     repo = os.environ.get("BENCH_REPO", "")
     parent = ref.endswith("^1")
@@ -212,7 +213,8 @@ def build_plan(fields: dict, resolve=None) -> dict:
         job["id"] = f"{i:03d}"
         job["name"] = f"{job['id']} {first['suite']} {first['bench'] + ' ' if first['bench'] else ''}{first['arm']} " \
                       f"{first['tree']} seeds {seeds_text(seeds)}"
-    size = len(matrix_json(jobs))
+    # The run step gets one job as toJSON prints it, indented.
+    size = max(len(matrix_json(jobs)), max(len(json.dumps(job, indent=2)) for job in jobs))
     if size > MAX_MATRIX_BYTES:
         raise ValueError(f"the plan takes {size} bytes; one run holds at most {MAX_MATRIX_BYTES}. "
                          "Split the seeds over two runs.")
@@ -375,6 +377,9 @@ def _run_job(job: dict, names: dict, info: dict, commits: dict, base_env: dict) 
                     run.proc.wait()
                     run.copy_new_rows(rows, started)
                     live.remove(run)
+                    if run.proc.returncode == 0 and run.got >= set(run.spec["seeds"]) and not run.bad_lines:
+                        print("done", run.spec["tag"], "rc=0", f"rows={len(run.got)}", flush=True)
+                        continue  # it ended by itself between the check and the kill
                     failed += 1
                     rows.write(json.dumps(run.error_row(f"stopped by signal {_stop[0]} while running", started)) + "\n")
                     rows.flush()
@@ -392,7 +397,7 @@ def _run_job(job: dict, names: dict, info: dict, commits: dict, base_env: dict) 
                     rows.flush()
                 print("done", run.spec["tag"], f"rc={run.proc.returncode}", f"rows={len(run.got)}",
                       f"wall={round(time.time() - started, 1)}s", flush=True)
-    return 1 if failed or _stop else 0
+    return 1 if failed else 0
 
 
 def _mean(values: list):
@@ -464,8 +469,16 @@ def summarize(rows: list, expected: dict = None) -> tuple:
 
 def cmd_collect(folder: str) -> int:
     rows = []
+    broken = 0
     for path in sorted(Path(folder).rglob("rows.jsonl")):
-        rows.extend(json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip())
+        for ln in path.read_text(encoding="utf-8").splitlines():
+            if not ln.strip():
+                continue
+            try:
+                rows.append(json.loads(ln))
+            except json.JSONDecodeError:  # a job killed in the middle of a write
+                broken += 1
+                print(f"::error::broken line in {path}")
     Path("all-rows.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
     matrix = json.loads(os.environ.get("BENCH_MATRIX") or '{"include": []}')
     table, missing = summarize(rows, expected_seeds(matrix))
@@ -474,7 +487,7 @@ def cmd_collect(folder: str) -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write(table + "\n")
-    return 1 if missing or not rows or any("error" in r for r in rows) else 0
+    return 1 if missing or broken or not rows or any("error" in r for r in rows) else 0
 
 
 def main(argv=None) -> int:
