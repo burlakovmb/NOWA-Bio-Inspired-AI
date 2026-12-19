@@ -37,7 +37,7 @@ from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_MATRIX_JOBS = 256  # GitHub's limit of jobs in one matrix
-# collect gets the matrix in one environment variable; Linux caps one at 128 KiB.
+# collect gets the matrix, and each run step its job, in one environment variable; Linux caps one at 128 KiB.
 MAX_MATRIX_BYTES = 100_000
 SUITES = {
     "contingency": {"benches": ("A", "B"), "arms": "sleep200", "seeds": "0-29"},
@@ -169,7 +169,8 @@ def build_plan(fields: dict, resolve=None) -> dict:
         raise ValueError("ref_a is empty")
     for key, ref in names.items():
         if ref and not re.fullmatch(r"[^\s~^:?*\[\\]+(\^1)?", ref):
-            raise ValueError(f"ref_{key} {ref!r} has characters a ref cannot have")
+            raise ValueError(f"ref_{key} {ref!r} has characters the workflow does not take in a ref "
+                             "(spaces, ~ ^ : ? * [ \\)")
     trees = ["a"] + (["b"] if names["b"] else [])
     commits = {t: (names[t] if resolve is None else resolve(names[t])) for t in trees}
     try:
@@ -213,10 +214,14 @@ def build_plan(fields: dict, resolve=None) -> dict:
         job["id"] = f"{i:03d}"
         job["name"] = f"{job['id']} {first['suite']} {first['bench'] + ' ' if first['bench'] else ''}{first['arm']} " \
                       f"{first['tree']} seeds {seeds_text(seeds)}"
-    # The run step gets one job as toJSON prints it, indented.
-    size = max(len(matrix_json(jobs)), max(len(json.dumps(job, indent=2)) for job in jobs))
+    size = len(matrix_json(jobs))
     if size > MAX_MATRIX_BYTES:
         raise ValueError(f"the plan takes {size} bytes; one run holds at most {MAX_MATRIX_BYTES}. "
+                         "Split the seeds over two runs.")
+    # The run step gets one job as toJSON prints it, indented.
+    size = max(len(json.dumps(job, indent=2)) for job in jobs)
+    if size > MAX_MATRIX_BYTES:
+        raise ValueError(f"one job takes {size} bytes; a job holds at most {MAX_MATRIX_BYTES}. "
                          "Split the seeds over two runs.")
     return {"jobs": jobs, "names": names, "commits": commits, "python": INTERPRETERS[interpreter],
             "max_jobs": max_jobs}

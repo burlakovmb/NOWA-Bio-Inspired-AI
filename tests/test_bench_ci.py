@@ -83,6 +83,12 @@ def test_a_plan_too_large_for_the_collect_step_is_refused():
                              "arms": "genome,no-genome", "runs_per_job": "4"})
 
 
+def test_a_job_too_large_for_its_step_is_refused():
+    # One mem job with 10 000 seeds: the matrix fits, the job as the run step gets it does not.
+    with pytest.raises(ValueError, match="one job takes"):
+        bench_ci.build_plan({"suite": "mem", "ref_a": "main", "seeds": "0-9999", "runs_per_job": "1"})
+
+
 def test_matrix_limit_is_256_jobs():
     fields = {"suite": "colony", "ref_a": SHA_A, "seeds": "0-255", "runs_per_job": "1"}
     assert len(bench_ci.build_plan(fields)["jobs"]) == 256
@@ -129,7 +135,7 @@ def test_refs_are_resolved_through_the_api(monkeypatch):
         raise subprocess.CalledProcessError(1, argv, stderr="gh: No commit found for SHA: nope (HTTP 422)")
 
     monkeypatch.setattr(bench_ci.subprocess, "run", failing_run)
-    with pytest.raises(ValueError, match="HTTP 422"):
+    with pytest.raises(ValueError, match="did not resolve to a commit .*HTTP 422"):
         bench_ci.resolve_ref_with_api("nope")
 
 
@@ -316,6 +322,31 @@ def test_a_stop_copies_late_rows_and_marks_only_the_run_that_did_not_end(tmp_pat
     assert sorted(r["seed"] for r in rows if "seed" in r) == [1, 2]
     errors = [r for r in rows if "error" in r]
     assert len(errors) == 1 and errors[0]["missing_seeds"] == [3]
+
+
+def test_a_run_that_ended_just_before_the_kill_is_not_marked_stopped(tmp_path, monkeypatch):
+    class EndedProc:  # looked alive at the check, had exited by the kill
+        returncode = None
+
+        def poll(self):
+            return self.returncode
+
+        def kill(self):
+            pass
+
+        def wait(self):
+            self.returncode = 0
+            return 0
+
+    def start(run, _argv, _env):
+        run.out_path.write_text("".join(json.dumps({"seed": s}) + "\n" for s in run.spec["seeds"]), encoding="utf-8")
+        run.proc = EndedProc()
+
+    monkeypatch.setattr(bench_ci._Run, "start", start)
+    monkeypatch.setattr(bench_ci.time, "sleep", lambda _s: bench_ci.request_stop(signal.SIGTERM))
+    rc, rows = _run_job(tmp_path, monkeypatch, _job(tmp_path, "", [1, 2]))
+    assert rc == 0
+    assert [r.get("seed") for r in rows] == [1, 2]
 
 
 def _ci(**kw):
