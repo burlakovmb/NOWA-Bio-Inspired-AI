@@ -882,12 +882,22 @@ class ChinchillaAgent(Agent):
         # the sleep bout. Returning through the interrupt path keeps the
         # hold-end reason visible to the action-hold tests.
         sleep_breaks_hold = self._need_sleep_requires_bout() and held_now != "sleep"
+        interrupt_reason = self._hold_interrupt_reason(context_events)
         interrupted = sleep_breaks_hold or self._sleep_hold_broken() or (
-            self._hold_interrupt_reason(context_events) is not None
+            interrupt_reason is not None
         )
         if interrupted:
             self._action_hold_s = 0.0
             self._exclusive_action_timer = 0.0
+            # The interrupt tick does not replay the held motor action, so a
+            # sleeping animal would otherwise stay in the need bout. panic_hide
+            # has to wake it before recovery can reopen sleep at onset.
+            if interrupt_reason == "reflex:panic_hide" and (
+                self.is_sleeping or self._sleep_entered_by_need
+            ):
+                self._wake_from_sleep()
+                self.current_action = "hide"
+                self._set_position("house")
             self._run_open_hold_body(dt, host_dt, motor=False)
             if self._hold_commit is not None:
                 self._finish_action_hold(interrupted=True)
@@ -1134,9 +1144,14 @@ class ChinchillaAgent(Agent):
             except Exception:
                 pass
             if self._need_sleep_requires_bout():
-                # Crossing 0.70 on this tick still belongs to sleep. Drop the
-                # waking increment so recovery starts from the pre-tick value.
-                self.wakefulness.wakefulness = wake_before_tick
+                # Crossing 0.70 on this tick still belongs to sleep. Rolling
+                # all the way back would leave Process S below 0.70, and the
+                # bout would never open. Keep the onset threshold and drop
+                # only the surplus waking increment.
+                if wake_before_tick < SLEEP_WAKEFULNESS_THRESHOLD:
+                    self.wakefulness.wakefulness = SLEEP_WAKEFULNESS_THRESHOLD
+                else:
+                    self.wakefulness.wakefulness = wake_before_tick
         context_events = self._build_context_events()
         novelty = self._compute_novelty()
         host_dt = _host_dt(dt)

@@ -88,3 +88,83 @@ def test_need_sleep_bout_holds_until_hysteresis_wake_threshold() -> None:
     assert saw_below_onset is True
     assert float(agent.wakefulness.wakefulness) < SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS
     assert 540.0 <= elapsed <= 780.0
+
+
+def test_natural_crossing_of_onset_starts_need_sleep() -> None:
+    """A well-fed agent without a genome must not stall just below Process S 0.70."""
+    agent = ChinchillaAgent(sex="F", rng_seed=4, physiology_as_policy=False, action_hold=True)
+    agent.colony = [agent]
+    agent.resources = SharedResources()
+    agent.hunger = 0.1
+    agent.thirst = 0.1
+    agent.energy = 1.0
+    agent.genome = None
+    agent.wakefulness.wakefulness = 0.69997
+
+    agent.sim_step(0.1)
+
+    assert agent.is_sleeping is True
+    assert agent._sleep_entered_by_need is True
+    assert agent.current_action == "sleep"
+    # Recovery runs on the onset tick, so Process S may already be below 0.70.
+    # The stall left the pre-tick value unchanged and never opened the bout.
+    assert float(agent.wakefulness.wakefulness) < 0.69997
+
+    climber = ChinchillaAgent(sex="M", rng_seed=5, physiology_as_policy=False, action_hold=True)
+    climber.colony = [climber]
+    climber.resources = SharedResources()
+    climber.hunger = 0.1
+    climber.thirst = 0.1
+    climber.energy = 1.0
+    climber.genome = None
+    climber.wakefulness.wakefulness = 0.20
+    slept = False
+    for _ in range(20000):
+        climber.hunger = 0.1
+        climber.thirst = 0.1
+        climber.sim_step(0.25)
+        if climber.is_sleeping and climber._sleep_entered_by_need:
+            slept = True
+            break
+        if float(climber.wakefulness.wakefulness) > 0.71:
+            break
+    assert slept is True
+
+
+def test_onset_at_deprivation_line_survives_colony_steps() -> None:
+    for dt in (0.1, 0.25, 2.5):
+        agent = ChinchillaAgent(sex="M", physiology_as_policy=False, action_hold=True)
+        agent.colony = [agent]
+        agent.resources = SharedResources()
+        agent.hunger = 0.1
+        agent.thirst = 0.1
+        agent.energy = 1.0
+        agent.replaced_policy_action = "rest"
+        agent.wakefulness.wakefulness = 0.95
+        agent.sim_step(dt)
+        assert agent.mortality_system.is_dead() is False
+        assert agent.is_sleeping is True
+        assert float(agent.wakefulness.wakefulness) < 0.95
+
+
+def test_panic_hide_wakes_need_sleep_while_action_hold_is_on() -> None:
+    agent = ChinchillaAgent(sex="M", rng_seed=6, physiology_as_policy=True, action_hold=True)
+    agent.colony = [agent]
+    agent.resources = SharedResources()
+    agent.hunger = 0.1
+    agent.thirst = 0.1
+    agent.energy = 1.0
+    agent.wakefulness.wakefulness = 0.72
+    agent.sim_step(0.25)
+    assert agent.is_sleeping is True
+    assert agent._sleep_entered_by_need is True
+    assert agent._action_hold_s > 0.0
+
+    agent.affective_space.axes["stress"] = 0.95
+    agent._alarm_heard_this_tick = True
+    agent.sim_step(0.25)
+
+    assert agent._hold_end_reason == "interrupted"
+    assert agent.is_sleeping is False
+    assert agent._sleep_entered_by_need is False
+    assert agent.current_action == "hide"
