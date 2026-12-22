@@ -80,7 +80,7 @@ SLEEP_CRITICAL_THRESHOLD = 0.9
 # long step covering the same simulation second. Recovery is
 # ``dt * SLEEP_RECOVERY_DURATION_FACTOR``.
 SLEEP_MIN_RECOVERY_DURATION_S = 30.0
-SLEEP_RECOVERY_DURATION_FACTOR = 22.0
+SLEEP_RECOVERY_DURATION_FACTOR = 9.0
 SLEEP_CONSOLIDATION_INTERVAL_S = 900.0
 SLEEP_MAX_CONSOLIDATION_CYCLES_PER_TICK = 2
 WAKEFULNESS_ACCUMULATION_FACTOR = 30.0
@@ -876,12 +876,28 @@ class ChinchillaAgent(Agent):
         if not brain and not social and not manual_social:
             return False
 
-        interrupted = self._sleep_hold_broken() or (
-            self._hold_interrupt_reason(context_events) is not None
+        held_now = str((self._hold_commit or {}).get("action") or self.current_action or "")
+        # Need sleep owns the body from onset 0.70 until Process S reaches
+        # 0.49. A hold on eat, drink, or rest ends here; the next tick opens
+        # the sleep bout. Returning through the interrupt path keeps the
+        # hold-end reason visible to the action-hold tests.
+        sleep_breaks_hold = self._need_sleep_requires_bout() and held_now != "sleep"
+        interrupt_reason = self._hold_interrupt_reason(context_events)
+        interrupted = sleep_breaks_hold or self._sleep_hold_broken() or (
+            interrupt_reason is not None
         )
         if interrupted:
             self._action_hold_s = 0.0
             self._exclusive_action_timer = 0.0
+            # The interrupt tick does not replay the held motor action, so a
+            # sleeping animal would otherwise stay in the need bout. panic_hide
+            # has to wake it before recovery can reopen sleep at onset.
+            if interrupt_reason == "reflex:panic_hide" and (
+                self.is_sleeping or self._sleep_entered_by_need
+            ):
+                self._wake_from_sleep()
+                self.current_action = "hide"
+                self._set_position("house")
             self._run_open_hold_body(dt, host_dt, motor=False)
             if self._hold_commit is not None:
                 self._finish_action_hold(interrupted=True)
@@ -1113,7 +1129,13 @@ class ChinchillaAgent(Agent):
             self._wake_from_sleep()
 
         self._perceive()
-        if not self.is_sleeping:
+        # A need-sleep tick must not also accumulate waking pressure. At
+        # SLEEP_RECOVERY_DURATION_FACTOR 9 the waking increment is larger than
+        # one slice of recovery, so applying both on the onset tick raises
+        # Process S and can cross the 0.95 sleep-deprivation line.
+        wake_before_tick = _clamp(float(self.wakefulness.wakefulness), 0.0, 1.0)
+        sleep_tick = self._need_sleep_requires_bout()
+        if not self.is_sleeping and not sleep_tick:
             # Keep wakefulness dynamics on simulation time scale (not wall clock),
             # matching compressed sleep recovery used by this demo.
             try:
@@ -1121,6 +1143,15 @@ class ChinchillaAgent(Agent):
                 self.wakefulness.update_waking(elapsed_seconds=wake_elapsed_s)
             except Exception:
                 pass
+            if self._need_sleep_requires_bout():
+                # Crossing 0.70 on this tick still belongs to sleep. Rolling
+                # all the way back would leave Process S below 0.70, and the
+                # bout would never open. Keep the onset threshold and drop
+                # only the surplus waking increment.
+                if wake_before_tick < SLEEP_WAKEFULNESS_THRESHOLD:
+                    self.wakefulness.wakefulness = SLEEP_WAKEFULNESS_THRESHOLD
+                else:
+                    self.wakefulness.wakefulness = wake_before_tick
         context_events = self._build_context_events()
         novelty = self._compute_novelty()
         host_dt = _host_dt(dt)
@@ -1137,13 +1168,18 @@ class ChinchillaAgent(Agent):
         # commit omits dt so the same tick is not counted twice. Ticks that
         # do not call step() advance the clock explicitly.
         advanced_by_step = False
-        if self._should_continue_sleeping():
+        if self._should_continue_sleeping() or self._need_sleep_requires_bout():
             # Mandatory recovery: the core is not asked, and the episode
-            # records that the body kept sleep.
+            # records that the body kept sleep. Reflexes still resolve, so
+            # panic_hide can interrupt the bout on this tick.
             decided_action = None
-            executed = "sleep"
-            overridden = True
-            override_source = "homeostatic:sleep_recovery"
+            executed, overridden, override_source = self._resolve_executed_action(
+                "sleep",
+                context_events,
+            )
+            if executed == "sleep":
+                overridden = True
+                override_source = override_source or "homeostatic:sleep_recovery"
         elif self.replaced_policy_action:
             decided_action = str(self.replaced_policy_action)
             executed, overridden, override_source = self._resolve_executed_action(
@@ -2009,6 +2045,28 @@ class ChinchillaAgent(Agent):
         wake_resume_threshold = SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS
         return wakefulness_value >= wake_resume_threshold
 
+    def _need_sleep_requires_bout(self) -> bool:
+        """True when need sleep must start or stay open until Process S is 0.49.
+
+        Onset is ``SLEEP_WAKEFULNESS_THRESHOLD`` (0.70). An open bout
+        continues down to ``0.70 * SLEEP_HYSTERESIS`` (0.49). Penalty-band
+        hunger or thirst ends the bout unless Process S is already critical.
+        A sleep choice below onset is quiet rest and does not match.
+        """
+        mortality = getattr(self, "mortality_system", None)
+        is_dead = getattr(mortality, "is_dead", None)
+        if callable(is_dead) and is_dead():
+            return False
+        if self._must_wake_to_drink_or_eat():
+            return False
+        wake = _clamp(float(self.wakefulness.wakefulness), 0.0, 1.0)
+        wake_resume_threshold = SLEEP_WAKEFULNESS_THRESHOLD * SLEEP_HYSTERESIS
+        if wake < wake_resume_threshold:
+            return False
+        if wake >= SLEEP_WAKEFULNESS_THRESHOLD:
+            return True
+        return bool(self._sleep_entered_by_need and self.is_sleeping)
+
     def _sleep_recovery_duration_s(self, dt: float) -> float:
         """Physiological seconds of this slice. Linear in ``dt``.
 
@@ -2067,6 +2125,13 @@ class ChinchillaAgent(Agent):
         # or hunger wakes the animal on this tick.
         if self._must_wake_to_drink_or_eat():
             if self.is_sleeping or self.current_action == "sleep" or self._sleep_entered_by_need:
+                self._wake_from_sleep()
+            return
+
+        # panic_hide is a legitimate interrupt. Onset must not put the
+        # animal back to sleep on the same tick the reflex hid it.
+        if str(self.current_action or "") == "hide":
+            if self.is_sleeping or self._sleep_entered_by_need:
                 self._wake_from_sleep()
             return
 

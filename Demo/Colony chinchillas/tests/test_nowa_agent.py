@@ -481,7 +481,7 @@ def test_tc30_sleep_recovery_runs_before_sleep_deprivation_mortality() -> None:
     agent.colony = [agent]
     agent.resources = SharedResources()
     agent.energy = 1.0
-    # Recovery on this slice is dt * 22 physiological seconds. Start just
+    # Recovery on this slice is dt * SLEEP_RECOVERY_DURATION_FACTOR physiological seconds. Start just
     # above the 0.95 death line so that slice, applied before mortality,
     # is what keeps the animal alive.
     dt = 0.1
