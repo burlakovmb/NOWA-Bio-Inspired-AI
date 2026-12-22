@@ -58,7 +58,7 @@ Bridge maps zone names to 3D base points through `ZONE_POSITIONS_3D`.
 
 Placement rules:
 - zone occupants are separated by `ZONE_OCCUPANT_OFFSETS`;
-- overflow uses deterministic seeded jitter;
+- overflow uses deterministic seeded jitter, computed once per animal, zone and index and kept until the animal is removed;
 - unknown zone fallback uses `DEFAULT_3D` plus deterministic unknown-zone offset;
 - all coordinates are clamped to cage bounds.
 

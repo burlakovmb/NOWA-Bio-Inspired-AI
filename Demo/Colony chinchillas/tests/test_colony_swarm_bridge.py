@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import json
+import random
 
 from colony_agent import ChinchillaAgent
 from colony_swarm_bridge import (
+    COLONY_SWARM_VERSION,
     MIN_AGENT_DISTANCE_COLONY,
     ZONE_JITTER_RANGE,
+    ZONE_OCCUPANT_OFFSETS,
     ColonySwarmBridge,
 )
 from simulation_runner import SimulationRunner
@@ -57,6 +60,46 @@ def test_bridge_same_zone_agents_have_separated_positions() -> None:
             right = positions[j]
             assert left is not None and right is not None
             assert left.distance_to(right) >= MIN_AGENT_DISTANCE_COLONY
+
+
+def _fresh_offset(agent_id: str, zone: str, index: int) -> tuple[float, float]:
+    seeded = random.Random(f"{COLONY_SWARM_VERSION}:{zone}:{agent_id}:{index}")
+    return (
+        seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
+        seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
+    )
+
+
+def test_bridge_overflow_offset_depends_on_animal_zone_and_index() -> None:
+    bridge = ColonySwarmBridge()
+    keys = [(a, z, i) for a in ("a1", "a2") for z in ("floor", "house") for i in (8, 9)]
+    for _ in range(2):  # the second pass reads the kept offsets
+        for agent_id, zone, index in keys:
+            offset = bridge._overflow_offset(agent_id=agent_id, zone=zone, index=index)
+            assert offset == _fresh_offset(agent_id, zone, index)
+
+
+def test_bridge_builds_each_overflow_offset_once_and_drops_it_with_the_animal(monkeypatch) -> None:
+    bridge = ColonySwarmBridge()
+    agents = [
+        ChinchillaAgent(sex="F", position="floor", agent_id=f"a{k:02d}") for k in range(len(ZONE_OCCUPANT_OFFSETS) + 3)
+    ]
+    for agent in agents:
+        bridge.add_agent(agent)
+
+    built: list[str] = []
+    seeded_rng = bridge._seeded_rng
+    monkeypatch.setattr(bridge, "_seeded_rng", lambda key: built.append(key) or seeded_rng(key))
+    before = [bridge._swarm.get_position(agent.agent_id) for agent in agents]
+    bridge.sync_positions()
+    assert built == []
+    assert [bridge._swarm.get_position(agent.agent_id) for agent in agents] == before
+
+    kept = set(bridge._overflow_offsets)
+    last = agents[-1].agent_id
+    assert last in kept
+    bridge.remove_agent(last)
+    assert set(bridge._overflow_offsets) == kept - {last}
 
 
 def test_bridge_update_signals_delivers_payload() -> None:

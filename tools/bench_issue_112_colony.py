@@ -22,11 +22,6 @@ The run is ``tools/bench_issue_28_colony.py`` with ``--sim-clock`` (a scare ever
   ``close_night`` statistics of every animal, the dead included; ``cortex_removed`` and ``cortex_night_runs``
   say what was removed and how many cortical nights pass in a row between two waking matches of a cortex.
 
-- **Speed.** ``ColonySwarmBridge._overflow_offset`` builds ``random.Random(str)`` for every animal above the eighth
-  in a zone, twice per tick; the offset is a pure function of (animal, zone, index), so the bench keeps the values
-  in a dictionary. The trajectory digest is the same with and without it; ``--no-offset-cache`` turns it off. This
-  is temporary as well: remove it once issue #116 is closed.
-
 **Collapse** is a sample with 3 animals or fewer. One JSON line per call: the #28 row, ``samples``, ``collapse``,
 ``min_population`` and the causes of death from the death journal.
 """
@@ -57,7 +52,6 @@ def _parse(argv=None):
     parser.add_argument("--sample-every", type=float, default=10.0, help="simulated minutes")
     parser.add_argument("--no-genome", action="store_true")
     parser.add_argument("--no-determinism", action="store_true")
-    parser.add_argument("--no-offset-cache", action="store_true")
     parser.add_argument("--cortex", action="append", default=[], metavar="KEY=VALUE", help="Phase 6 variant")
     parser.add_argument("--colony-capacity", type=int, default=None)
     return parser.parse_args(argv)
@@ -73,22 +67,6 @@ def _make_deterministic(seed: int) -> None:
     random.Random.__init__ = seeded_init
     id_rng = random.Random(seed * 7919 + 13)
     uuid.uuid4 = lambda: uuid.UUID(int=id_rng.getrandbits(128), version=4)
-
-
-def _cache_overflow_offsets() -> None:
-    bridge = getattr(sys.modules.get("colony_swarm_bridge"), "ColonySwarmBridge", None)
-    original = getattr(bridge, "_overflow_offset", None)
-    if original is None:
-        return
-    cache = {}
-
-    def cached(self, agent_id, zone, index):
-        key = (agent_id, zone, index)
-        if key not in cache:
-            cache[key] = original(self, agent_id=agent_id, zone=zone, index=index)
-        return cache[key]
-
-    bridge._overflow_offset = cached
 
 
 def cortex_row(animals: list) -> dict:
@@ -133,8 +111,6 @@ def main(argv=None) -> int:
     import bench_issue_28_colony as bench  # noqa: E402
     from genome import GenomeVector  # noqa: E402
 
-    if not args.no_offset_cache:
-        _cache_overflow_offsets()
     samples = []
     step = args.sample_every * 60.0
     runners = []
@@ -185,7 +161,7 @@ def main(argv=None) -> int:
     populations = [s["population"] for s in samples] or [args.animals]
     row.update({
         "animals": args.animals, "minutes": args.minutes, "genome": not args.no_genome,
-        "deterministic": not args.no_determinism, "offset_cache": not args.no_offset_cache,
+        "deterministic": not args.no_determinism,
         "min_population": min(populations),
         "collapse": min(populations) <= 3, "death_causes": dict(causes), "samples": samples,
         "end": cortex_row(runners[-1].agents) if runners else None,
