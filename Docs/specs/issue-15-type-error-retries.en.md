@@ -1,0 +1,48 @@
+# Issue #15, part 1: a learning or decision call is not repeated on TypeError
+
+Russian: [issue-15-type-error-retries.ru.md](issue-15-type-error-retries.ru.md)
+
+Part of #15. Does not close it. Baseline: `c23bb87` (main).
+
+Code: `src/call_compat.py` (new), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`. Test: `tests/test_issue_15_type_error_retries.py`. Results: [QA report](../qa/issue-15-type-error-retries.en.md).
+
+---
+
+## 1. Problem
+
+A host or a test may replace a core component with an object whose method takes fewer arguments. The core found that out by calling the method and, on `TypeError`, calling it again with fewer arguments. A `TypeError` raised *inside* the method looks the same, so the call ran again without the arguments that matter.
+
+What that did on `c23bb87`:
+
+| Call | On an inner `TypeError` |
+| --- | --- |
+| `Agent.step` → `hippocampus.store` | The episode is stored with `reward=0.0`. If the error comes after the episode was added, the step leaves 2 or 3 copies of it |
+| `Agent` → `basal_ganglia.process` | A second selection without `exploration_bias`, `decision_threshold_shift`, `habit_gain_scale`, `response_speed`, `caution`, `visit_counts` |
+| `Agent` → `selector.choose` (a selector without `compute_pressures`) | Up to two more calls, without `prediction_pressure`, then without `temporal_chains_bias` |
+| `HippocampusSeeder` → `store`, `reinforce` | The seed episode is stored without its reward |
+| `mcp_body.feedback` → `store` | A rejection is stored without its reward |
+| `SwarmEnvironment` → `agent.step`, `agent.sleep` | The whole step runs again, without the reward |
+
+The other example of the issue, `reward=None` that silently disables the neuromodulator update and the emotional trace, no longer happens: since #36 `Agent._coerce_step_reward` turns it into "outcome unknown".
+
+## 2. Solution
+
+`src/call_compat.py` reads the signature before the call:
+
+- `accepted_kwargs(func, kwargs)` returns the arguments that `func` takes. The names are cached per function, because the agent asks on every step. Each set of dropped names is logged once as a warning (`nowa.call_compat`).
+- `accepts_call(func, *args, **kwargs)` tells whether a call fits the signature. The swarm uses it to choose between `step(context, reward=...)`, `step(context)` and `step()`, and in the same way for `sleep`.
+
+If the signature cannot be read, everything is passed. The call happens once, and an error raised inside it is not caught here.
+
+## 3. What changes for a host
+
+- A `TypeError` raised inside `store`, `process` or `choose` leaves `Agent.step`, as a `ValueError` or a `RuntimeError` from the same place already did. In the swarm the tick reports it with its usual warning and goes on to the next agent.
+- The seeder and the approval feedback still skip an episode that could not be stored, but now they log it. Before, a `TypeError` left an episode without its reward, and any other error left nothing, both without a message.
+- An object with a shorter signature works as before and gets every argument it takes. A `process` that lacked one of the six optional arguments used to lose all six.
+- With the core's own components nothing changes.
+
+## 4. Not in this part
+
+- The broad `except Exception` handlers in `src/agent.py` and `src/sleep.py`, and the strict mode proposed in the issue.
+- Other `except TypeError` retries, which do not repeat a learning or decision call: encoders, callbacks, `mark_slept`, and `mcp_body._compat.apply_impulses`, which tries two forms of input.
+- `Agent._apply_outcome_to_habits` has the same retry, but nothing calls it.
