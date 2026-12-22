@@ -281,3 +281,11 @@ def test_an_error_inside_the_agent_does_not_repeat_the_step_of_the_lab():
     with pytest.raises(TypeError, match="inside"):
         GuidedAgent(SimpleNamespace(step=step)).step(["ctx"], dt=2.0)
     assert calls == [(True, 2.0)]
+
+
+def test_a_shorter_store_and_a_shorter_agent_get_what_they_take():
+    seen = []
+    agent = SimpleNamespace(hippocampus=SimpleNamespace(store=lambda path, reward: seen.append(reward)))
+    store_lesson(agent, ["ctx"], "tool", -1.0)
+    GuidedAgent(SimpleNamespace(step=lambda context_events, dt: seen.append(dt))).step(["ctx"], dt=2.0)
+    assert seen == [-1.0, 2.0]

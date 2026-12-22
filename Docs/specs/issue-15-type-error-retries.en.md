@@ -38,14 +38,14 @@ If the signature cannot be read, everything is passed. The call happens once, an
 
 The Warriner demo also runs without the core, on its own stand-ins. They take every argument, so there `accepted_kwargs` is a plain copy.
 
-`Agent` forgets `last_episode_id` just before `store`. If `store` fails or returns nothing, a later rating without an episode id finds no episode (`updated=False`). Before, it went to the episode of an earlier step.
+`Agent.step` (except with `decision_only`) and `commit_executed_transition` forget `last_episode_id` when they start. If the step fails, or `store` returns nothing, a later rating without an episode id finds no episode (`updated=False`). Before, it went to the episode of an earlier step.
 
 ## 3. What changes for a host
 
 - A `TypeError` raised inside `store`, `process` or `choose` leaves `Agent.step`, as a `ValueError` or a `RuntimeError` from the same place already did. In the swarm the tick reports it with its usual warning and goes on to the next agent.
 - The seeder and the approval feedback still skip an episode that could not be stored, but now they log it. Before, a `TypeError` left an episode without its reward, and any other error left nothing, both without a message.
 - `commit_executed_transition` stores through the same code, so the error leaves it as well. The appraisal of that step (affect, neuromodulators) has already been applied by then, as with a `ValueError` before.
-- An object with a shorter signature works as before and gets every argument it takes. A `process` that lacked one of the six optional arguments used to lose all six.
+- An object with a shorter signature works as before and gets every argument it takes. The names it does not take are logged once; the swarm picks a shorter call without a message, as before. A `process` that lacked one of the six optional arguments used to lose all six.
 - The signature must tell the truth. A wrapper such as `lambda *a, **kw: short(*a, **kw)` or a `MagicMock(side_effect=short)` promises to take everything, so it gets everything, and the `TypeError` of `short` now reaches the caller. Such a wrapper should use `functools.wraps(short)` or a signature of its own.
 - With the core's own components nothing changes.
 
@@ -53,5 +53,5 @@ The Warriner demo also runs without the core, on its own stand-ins. They take ev
 
 - The broad `except Exception` handlers in `src/agent.py` and `src/sleep.py`, and the strict mode proposed in the issue.
 - `SwarmEnvironment._resolve_reward` still tries `reward_fn` with fewer and fewer arguments; if every try fails, the reward is `0.0`. It hides every other error too, so it belongs with the handlers above. The same goes for `evaluate_internal` in `src/autonomous_organism.py`.
-- The remaining `except TypeError` retries are around encoders, factories, callbacks, `mark_slept` and affect input (`apply_impulses`, `AffectiveSpace.step`), in `src/` and in the demos.
+- The remaining `except TypeError` retries do not call `step`, `store`, `reinforce`, `process` or `choose`. They are around encoders, factories, callbacks, `mark_slept`, affect input (`apply_impulses`, `AffectiveSpace.step`), `recall` in `src/autonomous_organism.py`, `get_age_fraction` in the colony observer and `PressureKnob.update_waking` in the Virtual company lab.
 - `Agent._apply_outcome_to_habits` has the same retry, but nothing calls it.

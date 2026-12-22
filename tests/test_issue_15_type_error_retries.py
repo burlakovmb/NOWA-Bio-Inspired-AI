@@ -106,11 +106,16 @@ def test_dropped_arguments_are_logged_once(caplog, monkeypatch):
     def only_a(a):
         pass
 
+    class Callable:
+        def __call__(self, a):
+            pass
+
     with caplog.at_level(logging.WARNING, logger="nowa.call_compat"):
         for _ in range(3):
             accepted_kwargs(only_a, {"a": 1, "reward": 2.0})
+            accepted_kwargs(Callable(), {"a": 1, "reward": 2.0})
     assert [record.getMessage() for record in caplog.records] == [
-        f"{only_a.__module__}.{only_a.__qualname__} does not take reward; called without"
+        f"{func.__module__}.{func.__qualname__} does not take reward; called without" for func in (only_a, Callable)
     ]
 
 
@@ -136,13 +141,18 @@ def test_an_error_inside_store_reaches_the_caller_of_commit():
     assert [call["reward"] for call in calls] == [-1.0]
 
 
-def test_a_rating_after_a_failed_store_does_not_reach_the_episode_before():
+@pytest.mark.parametrize("fail", ["store", "process", "commit"])
+def test_a_rating_after_a_failed_step_does_not_reach_the_episode_before(fail):
     agent = _agent()
     agent.step(["ctx"], reward=None)
     earlier = agent.hippocampus.experiences[-1]
-    _raise_inside(agent.hippocampus, "store")
+    assert agent.step(["ctx"], decision_only=True) and agent.last_episode_id == earlier.episode_id
+    _raise_inside(*((agent.basal_ganglia, "process") if fail == "process" else (agent.hippocampus, "store")))
     with pytest.raises(TypeError, match="inside"):
-        agent.step(["ctx"], reward=None)
+        if fail == "commit":
+            agent.commit_executed_transition("a", context_events=["ctx"])
+        else:
+            agent.step(["ctx"], reward=None)
     assert agent.apply_feedback_to_last_experience(2)["updated"] is False
     assert agent.apply_feedback_to_last_experience(2, episode_id=earlier.episode_id)["updated"] is True
 

@@ -448,6 +448,9 @@ class Agent:
         import time
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        if not decision_only:
+            # If this step fails, a rating that follows must not reach the episode of an earlier step.
+            self.last_episode_id = None
         self.lived_steps += 1
         try:
             if hasattr(self, "external_interaction_layer") and self.external_interaction_layer is not None:
@@ -1111,6 +1114,7 @@ class Agent:
             self._advance_host_clock(dt, wall_fallback=False)
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        self.last_episode_id = None  # see step
         context_events = list(context_events or [])
         path = Path()
         for item in context_events:
@@ -1278,8 +1282,6 @@ class Agent:
         # Store experience (immutable)
         base_encoding_strength = max(0.0, min(2.0, float(intensity)))
         encoding_strength = base_encoding_strength * (1.0 + (0.5 * max(0.0, min(1.0, ach_snapshot_for_step))))
-        # Until this episode is stored there is none to rate: feedback must not reach the episode of an earlier step.
-        self.last_episode_id = None
         store = self.hippocampus.store
         stored_experience = store(
             path,

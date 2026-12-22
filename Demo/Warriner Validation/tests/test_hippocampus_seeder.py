@@ -125,3 +125,18 @@ def test_an_error_inside_the_hippocampus_is_not_retried(method):
     with pytest.raises(TypeError, match="inside"):
         getattr(HippocampusSeeder, method)(Broken(), "path", "consequence", **kwargs)
     assert calls == [{"consequence": "consequence", **kwargs}]
+
+
+def test_a_shorter_hippocampus_gets_what_it_takes():
+    seen = []
+
+    class Short:
+        def store(self, path, reward):
+            seen.append(reward)
+
+        def reinforce(self, path):
+            seen.append("reinforced")
+
+    HippocampusSeeder._store(Short(), "path", "consequence", intensity=0.8, reward=-0.8, encoding_strength=1.0)
+    HippocampusSeeder._reinforce(Short(), "path", "consequence", intensity=0.8)
+    assert seen == [-0.8, "reinforced"]
