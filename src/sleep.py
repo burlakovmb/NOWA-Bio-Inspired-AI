@@ -3686,8 +3686,8 @@ class SleepManager:
     def _chain_contribution(self, exp) -> float:
         """What one experience adds to the net_affect of a chain that shares an event with it.
 
-        The value of a 'feedback:X' consequence, else the known reward, else the raw signed reward, else a tenth
-        of the intensity. Any other consequence adds nothing.
+        With a consequence: the number of 'feedback:X', and 0 for any other one. Without: the known reward, else the
+        raw reward clipped to [-1, 1] unless it is about 0, else a tenth of the intensity.
         """
         if getattr(exp, 'consequence', None) and exp.consequence is not None:
             name = getattr(exp.consequence, 'name', '')
@@ -3762,7 +3762,7 @@ class SleepManager:
                             if j not in contributions:
                                 contributions[j] = self._chain_contribution(exp)
                             net += contributions[j]
-                    # normalize net by number of contributing exps
+                    # over all recent experiences, not only the contributing ones
                     net = net / max(1.0, len(recent))
                     net_by_episodes[episodes] = net
 

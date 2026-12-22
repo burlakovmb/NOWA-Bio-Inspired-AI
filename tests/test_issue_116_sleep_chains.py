@@ -92,7 +92,7 @@ SOURCES = {
     "raw_not_a_number": lambda rng: (None, "bad", None),
     "raw_not_finite": lambda rng: (None, rng.choice((math.nan, math.inf)), None),
     "raw_missing": lambda rng: (None, None, None),
-    "intensity": lambda rng: (None, rng.choice((0.0, 1e-13)), None),
+    "intensity": lambda rng: (None, rng.choice((0.0, 1e-13, 1e-12)), None),
 }
 
 
@@ -129,8 +129,8 @@ def _manager(episodes):
 
 def _state(memory):
     return [
-        (key, chain.signature, float(chain.net_affect).hex(), float(chain.stability).hex(), chain.usage_count,
-         chain.last_seen_sleep, chain.created_at, chain.last_updated)
+        (key, chain.signature, type(chain.net_affect), float(chain.net_affect).hex(),
+         float(chain.stability).hex(), chain.usage_count, chain.last_seen_sleep, chain.created_at, chain.last_updated)
         for key, chain in memory.chains.items()
     ]
 
@@ -170,6 +170,15 @@ def test_same_chains_on_mixed_episodes(monkeypatch, seed):
 def test_same_chains_for_each_source_of_net_affect(monkeypatch, source):
     log = _assert_same(monkeypatch, _episodes(random.Random(source), 15, [source]))
     assert log[0][0] > 0
+
+
+def test_same_chains_for_other_windows_and_repeated_episodes(monkeypatch):
+    rng = random.Random(3)
+    episodes = _episodes(rng, 12, ["raw", "committed", "intensity"])
+    episodes += episodes[:4]  # the same objects again: each place counts
+    calls = [{"min_len": 1, "max_len": 2}, {"min_len": 4}, {"max_recent": 0}, {"max_recent": -5}, {"max_recent": 6}]
+    log = _assert_same(monkeypatch, episodes, calls)
+    assert all(result > 0 for result, _ in log)
 
 
 def test_same_result_without_chains(monkeypatch):
