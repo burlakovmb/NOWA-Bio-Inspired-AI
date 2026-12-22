@@ -20,6 +20,7 @@ import random
 import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 from call_compat import accepted_kwargs
+from error_guard import report_error
 from experience import Event, Path, EventType
 from affect import AffectiveState
 from temporal import TemporalLevels
@@ -1275,6 +1276,7 @@ class Agent:
                 )
                 ach_snapshot_for_step = float(getattr(self.neuromodulators, "acetylcholine", 0.0))
         except Exception:
+            report_error("Agent neuromodulator update", "the neuromodulator change of this step")
             ach_snapshot_for_step = float(
                 getattr(getattr(self, "neuromodulators", None), "acetylcholine", 0.0)
             )
@@ -1329,7 +1331,7 @@ class Agent:
                         intensity=max(0.0, min(1.0, abs(float(reward))))
                     )
         except Exception:
-            pass
+            report_error("Agent emotional trace", "the emotional trace of this episode")
 
         # Labile tags only. Stable Q is written later, by sleep replay.
         value_update = None
@@ -1350,7 +1352,9 @@ class Agent:
                     conflict=float(conflict),
                 )
         except Exception:
-            value_update = None
+            # No prediction error, no plastic change: the episode stays as one with an unknown outcome.
+            report_error("Agent outcome record", "waking learning from this outcome")
+            outcome_known = False
         if stored_experience is not None and not outcome_known:
             stored_experience.td_outcome_committed = False
             stored_experience.value_terminal = bool(getattr(self, "_transition_terminal", False))
@@ -1440,7 +1444,7 @@ class Agent:
                 )
                 stored_experience.stability_flag = bool(stability_index_snapshot >= threshold)
         except Exception:
-            pass
+            report_error("Agent replay metadata", "the replay metadata of this episode")
         
         # TD dopamine and wakefulness share one bounded impulse into the field.
         try:
@@ -1478,7 +1482,7 @@ class Agent:
                 if impulses and hasattr(self.neuromodulators, "apply_impulses"):
                     self.neuromodulators.apply_impulses(impulses)
         except Exception:
-            pass
+            report_error("Agent neuromodulator impulses", "the dopamine and wakefulness impulse of this step")
 
         # Log current affective snapshot to temporal levels (T0/T1)
         try:
@@ -1500,7 +1504,7 @@ class Agent:
             self.affect_state.affect_trend = self.temporal.trend()
             self.affect_state.affect_baseline = self.temporal.get_levels().get("T2_baseline", {})
         except Exception:
-            pass
+            report_error("Agent temporal levels", "the affect of this step in the temporal levels")
 
         # Update affective persistence traces (Phase 3.5)
         try:
@@ -1511,7 +1515,7 @@ class Agent:
                 time_elapsed=time_elapsed,
             )
         except Exception:
-            pass
+            report_error("Agent affective persistence", "the persistence traces of this step")
 
         # Affective background, semantic emotions, emotional memory and
         # expectations are stable. The day's inputs are queued and applied
@@ -1559,9 +1563,9 @@ class Agent:
                 if hasattr(self, "emotional_regulation") and self.emotional_regulation is not None:
                     self.emotional_regulation.sync_from_canonical(self.affective_space.axes)
             except Exception:
-                pass
+                report_error("Agent regulation sync", "the regulation of the affect of this step")
         except Exception:
-            pass
+            report_error("Agent affective space", "the affect change of this step")
 
         # Update emotional regulation (CER) - compute modulation factors only
         try:
@@ -1586,7 +1590,7 @@ class Agent:
                             float(factors.get("novelty_sensitivity_scale", 1.0))
                         )
                 except Exception:
-                    pass
+                    report_error("Agent novelty sensitivity", "the novelty sensitivity set by the regulation")
                 try:
                     if hasattr(self.emotional_regulation, "apply_neuromodulator_guidance"):
                         self.emotional_regulation.apply_neuromodulator_guidance(
@@ -1595,16 +1599,16 @@ class Agent:
                             gain=0.5,
                         )
                 except Exception:
-                    pass
+                    report_error("Agent neuromodulator guidance", "the regulation of the neuromodulators")
                 try:
                     if hasattr(self, "emotional_regulation") and self.emotional_regulation is not None:
                         self.emotional_regulation.sync_from_canonical(
                             getattr(self.affective_space, "axes", {}) or {}
                         )
                 except Exception:
-                    pass
+                    report_error("Agent regulation sync", "the regulation of the affect of this step")
         except Exception:
-            pass
+            report_error("Agent emotional regulation", "the emotional regulation of this step")
         try:
             if hasattr(self, "stability_monitor") and self.stability_monitor is not None:
                 exp_snapshot = getattr(self.emotional_expectations, "snapshot", lambda: {})()
@@ -1637,7 +1641,7 @@ class Agent:
                     timestamp=time.time(),
                 )
         except Exception:
-            pass
+            report_error("Agent stability monitor", "this step in the stability index")
 
         # Slow affective statistics and ACC outcome windows wait for sleep.
         try:
@@ -1652,7 +1656,7 @@ class Agent:
                 step_elapsed=float(time_elapsed),
             )
         except Exception:
-            pass
+            report_error("Agent slow affect queue", "this step in the slow affect of the next sleep")
 
         # Keep short rolling histories for multi-criteria fitness evaluation.
         try:
@@ -2659,6 +2663,7 @@ class Agent:
             try:
                 model_value = float(self.effective_action_value(action_state, action_id))
             except Exception:
+                report_error("Agent planned action value", "the learned value of an action in planning")
                 model_value = 0.0
             action_experiences = self._filter_similar_action_experiences(
                 action_snapshot=action_state,
@@ -3193,13 +3198,9 @@ class Agent:
             self.labile.pop_contribution(episode_id, now)
         state_key = ""
         stable_q = 0.0
-        try:
-            if getattr(self, "value_layer", None) is not None:
-                state_key = str(self.value_layer.encoder.encode(state_snapshot or {}))
-                stable_q = float(self.value_layer.get_value(state_snapshot))
-        except Exception:
-            state_key = ""
-            stable_q = 0.0
+        if getattr(self, "value_layer", None) is not None:
+            state_key = str(self.value_layer.encoder.encode(state_snapshot or {}))
+            stable_q = float(self.value_layer.get_value(state_snapshot))
         q_offset = 0.0
         if getattr(self, "labile", None) is not None:
             q_offset = float(self.labile.q_offset(state_key, action_name, now))
@@ -3232,33 +3233,31 @@ class Agent:
                 g_da=1.0,
             )
         if episode is not None:
-            try:
-                episode.labile_contribution = dict(applied)
-                episode.encoded_at = float(now)
-                if not hasattr(episode, "consolidated"):
-                    episode.consolidated = False
-                previous_reward = getattr(episode, "td_committed_reward", None)
-                already = bool(getattr(episode, "td_outcome_committed", False))
-                changed = (
-                    not already
-                    or previous_reward is None
-                    or abs(float(previous_reward) - float(outcome)) > 1e-9
-                )
-                if changed:
-                    episode.outcome_revision = int(getattr(episode, "outcome_revision", 0) or 0) + 1
-                episode.td_outcome_committed = True
-                episode.td_committed_reward = float(outcome)
-                episode.td_prior_value = float(q_eff)
-                episode.td_applied_delta = float(applied.get("q_delta", 0.0))
-                episode.value_terminal = bool(terminal)
-                episode.value_next_context_events = list(next_context_events)
-                episode.value_state_snapshot = dict(state_snapshot or {})
-                if isinstance(next_state_snapshot, dict):
-                    episode.value_next_state_snapshot = dict(next_state_snapshot)
-                episode.value_state_key = state_key
-                episode.td_error_snapshot = float(td_error)
-            except Exception:
-                pass
+            episode.labile_contribution = dict(applied)
+            episode.encoded_at = float(now)
+            if not hasattr(episode, "consolidated"):
+                episode.consolidated = False
+            previous_reward = getattr(episode, "td_committed_reward", None)
+            already = bool(getattr(episode, "td_outcome_committed", False))
+            changed = (
+                not already
+                or previous_reward is None
+                or abs(float(previous_reward) - float(outcome)) > 1e-9
+            )
+            if changed:
+                episode.outcome_revision = int(getattr(episode, "outcome_revision", 0) or 0) + 1
+            episode.td_prior_value = float(q_eff)
+            episode.td_applied_delta = float(applied.get("q_delta", 0.0))
+            episode.value_terminal = bool(terminal)
+            episode.value_next_context_events = list(next_context_events)
+            episode.value_state_snapshot = dict(state_snapshot or {})
+            if isinstance(next_state_snapshot, dict):
+                episode.value_next_state_snapshot = dict(next_state_snapshot)
+            episode.value_state_key = state_key
+            episode.td_error_snapshot = float(td_error)
+            # Last: an error above leaves the outcome open, and a later rating can still record it.
+            episode.td_committed_reward = float(outcome)
+            episode.td_outcome_committed = True
         # Diagnostics only. The Q table itself is not written while awake.
         # g_DA stays 1 (owner decision after PR A): the labile step is not
         # scaled by the current dopamine level.
@@ -3270,7 +3269,7 @@ class Agent:
                 layer.last_reward_raw = float(outcome)
                 layer.last_dopamine_delta = float(layer.compute_dopamine_delta(td_error))
             except Exception:
-                pass
+                report_error("Agent last prediction error", "the exploration change after this outcome")
         self._count_evaluated_outcome(episode_id, action_name, outcome)
         return {
             "td_error": float(td_error),
@@ -3330,6 +3329,7 @@ class Agent:
             numeric = float(outcome)
             channel.record_outcome(numeric)
         except Exception:
+            report_error("Agent outcome count", "this outcome in the count of the action")
             return
         if episode_key:
             slots[episode_key] = (action_name, -1)
@@ -3499,6 +3499,7 @@ class Agent:
         try:
             return getter(target_id)
         except Exception:
+            report_error("Agent episode lookup", "the rating: its episode was not found")
             return None
 
     def apply_feedback_to_last_experience(
@@ -3556,25 +3557,29 @@ class Agent:
             result["salience"] = float(getattr(exp, "replay_salience", 0.0))
             result["importance"] = float(getattr(exp, "replay_importance", 0.0))
             return result
-        try:
-            exp.reward = reward_signal
-        except Exception:
-            pass
         resolved_action = str(action_id or getattr(exp, "replay_action_id", "") or "")
         next_context = getattr(exp, "value_next_context_events", None)
         if not isinstance(next_context, list):
             next_context = list(context_events or [])
-        self._record_known_outcome(
-            context_events=list(context_events or []),
-            action_id=resolved_action,
-            outcome=reward_signal,
-            episode=exp,
-            state_snapshot=getattr(exp, "value_state_snapshot", None),
-            next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
-            next_context_events=next_context,
-            terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
-            intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
-        )
+        try:
+            recorded = self._record_known_outcome(
+                context_events=list(context_events or []),
+                action_id=resolved_action,
+                outcome=reward_signal,
+                episode=exp,
+                state_snapshot=getattr(exp, "value_state_snapshot", None),
+                next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
+                next_context_events=next_context,
+                terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
+                intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
+            )
+        except Exception:
+            report_error("Agent rating record", "waking learning from this rating")
+            return result
+        try:
+            exp.reward = reward_signal
+        except Exception:
+            pass
 
         state_snapshot = getattr(exp, "value_state_snapshot", None)
         if not isinstance(state_snapshot, dict):
@@ -3608,6 +3613,7 @@ class Agent:
             )
             stability_index = float(stability_snapshot.get("stability_index", 1.0))
         except Exception:
+            report_error("Agent stability index", "the stability index for this rating")
             stability_index = None
 
         value_update = None
@@ -3622,7 +3628,9 @@ class Agent:
                     context_events=list(context_events or []),
                 )
         except Exception:
-            value_update = None
+            report_error("Agent rating replay metadata", "the replay metadata of this rating")
+            result.update({"updated": True, "td_error": float(recorded["td_error"])})
+            return result
 
         td_snapshot = float(value_update.get("td_error", reward_signal)) if value_update is not None else reward_signal
         salience = max(0.0, min(1.0, abs(reward_signal)))
@@ -3659,11 +3667,6 @@ class Agent:
         state_key = ""
         if value_update is not None:
             state_key = str(value_update.get("state_key", ""))
-        elif hasattr(self, "value_layer") and self.value_layer is not None:
-            try:
-                state_key = self.value_layer.encoder.encode(state_snapshot)
-            except Exception:
-                state_key = ""
 
         try:
             exp.feedback_rating = rating
@@ -3707,7 +3710,7 @@ class Agent:
             )
             exp.stability_flag = bool(stability_index_snapshot >= threshold)
         except Exception:
-            pass
+            report_error("Agent rating replay metadata", "the replay metadata of this rating")
 
         if prediction_shock and hasattr(self, "neuromodulators") and self.neuromodulators is not None:
             try:
@@ -3716,7 +3719,7 @@ class Agent:
                     self.neuromodulators.cortisol + stress_delta
                 )
             except Exception:
-                pass
+                report_error("Agent shock cortisol", "the cortisol rise after a prediction shock")
 
         result.update(
             {
@@ -3776,7 +3779,8 @@ class Agent:
             try:
                 gain = float(self.affect_state.get_habit_reinforcement_modifier(1.0))
             except Exception:
-                gain = 1.0
+                # 1.0 is no modulation: the rate of a synapse that got no modulatory signal.
+                report_error("Agent affect gain", "the affective gain of this episode")
             if not math.isfinite(gain):
                 gain = 1.0
             episode.affect_gain_at_encoding = gain
@@ -3826,7 +3830,7 @@ class Agent:
                 try:
                     labile.pop_contribution(episode_id, now)
                 except Exception:
-                    pass
+                    report_error("Agent evicted episode", "the removal of the labile tag of a forgotten episode")
 
     def _queue_slow_affect(self, reward: float, td_error: float, step_elapsed: float) -> None:
         """Record one waking step for the sleep-only affective statistics."""
@@ -3835,38 +3839,24 @@ class Agent:
             pending = []
             self._pending_slow_affect = pending
         space = getattr(self, "affective_space", None)
+        # A step that could not be read is not queued: sleep cannot replay what was not encoded.
         traces = []
-        try:
-            for trace in list(self.affective_persistence.get_traces() or []):
-                trace_type = getattr(trace, "trace_type", None) or getattr(trace, "type", None)
-                if isinstance(trace, dict):
-                    trace_type = trace.get("trace_type", trace.get("type"))
-                    intensity = trace.get("intensity", 0.0)
-                else:
-                    intensity = getattr(trace, "intensity", 0.0)
-                if trace_type:
-                    traces.append({"trace_type": str(trace_type), "intensity": float(intensity or 0.0)})
-        except Exception:
-            traces = []
-        try:
-            axes = dict(getattr(space, "axes", {}) or {})
-            inertia = dict(getattr(space, "inertia", {}) or {})
-            fall_rate = dict(getattr(space, "fall_rate", {}) or {})
-            speed = float(space.speed()) if space is not None and callable(getattr(space, "speed", None)) else 0.0
-        except Exception:
-            axes, inertia, fall_rate, speed = {}, {}, {}, 0.0
-        try:
-            wakefulness = float(self.wakefulness.wakefulness)
-        except Exception:
-            wakefulness = 1.0
-        try:
-            lifetime_progress = float(self.get_lifetime_progress())
-        except Exception:
-            lifetime_progress = 0.0
-        try:
-            agent_lifetime = float(self.get_lifetime())
-        except Exception:
-            agent_lifetime = 0.0
+        for trace in list(self.affective_persistence.get_traces() or []):
+            trace_type = getattr(trace, "trace_type", None) or getattr(trace, "type", None)
+            if isinstance(trace, dict):
+                trace_type = trace.get("trace_type", trace.get("type"))
+                intensity = trace.get("intensity", 0.0)
+            else:
+                intensity = getattr(trace, "intensity", 0.0)
+            if trace_type:
+                traces.append({"trace_type": str(trace_type), "intensity": float(intensity or 0.0)})
+        axes = dict(getattr(space, "axes", {}) or {})
+        inertia = dict(getattr(space, "inertia", {}) or {})
+        fall_rate = dict(getattr(space, "fall_rate", {}) or {})
+        speed = float(space.speed()) if space is not None and callable(getattr(space, "speed", None)) else 0.0
+        wakefulness = float(self.wakefulness.wakefulness)
+        lifetime_progress = float(self.get_lifetime_progress())
+        agent_lifetime = float(self.get_lifetime())
         pending.append(
             {
                 "traces": traces,
@@ -3920,7 +3910,7 @@ class Agent:
                     time_elapsed=float(item.get("time_elapsed", 1.0)),
                 )
             except Exception:
-                pass
+                report_error("Sleep affective background", "a waking step in the affective background")
             view = _SpaceView(item)
             try:
                 if self.semantic_emotions is not None:
@@ -3930,7 +3920,7 @@ class Agent:
                         agent_lifetime=float(item.get("agent_lifetime", 0.0)),
                     )
             except Exception:
-                pass
+                report_error("Sleep semantic emotions", "a waking step in the semantic emotions")
             try:
                 if self.emotional_memory is not None:
                     self.emotional_memory.update_from_layers(
@@ -3941,7 +3931,7 @@ class Agent:
                         timestamp=float(item.get("timestamp", time.time())),
                     )
             except Exception:
-                pass
+                report_error("Sleep emotional memory", "a waking step in the emotional memory")
             try:
                 if self.emotional_expectations is not None:
                     self.emotional_expectations.update(
@@ -3952,7 +3942,7 @@ class Agent:
                         timestamp=float(item.get("timestamp", time.time())),
                     )
             except Exception:
-                pass
+                report_error("Sleep emotional expectations", "a waking step in the emotional expectations")
             try:
                 if self.conflict_arbitration is not None:
                     self.conflict_arbitration.register_outcome(
@@ -3960,7 +3950,7 @@ class Agent:
                         prediction_error=float(item.get("td_error", 0.0)),
                     )
             except Exception:
-                pass
+                report_error("Sleep conflict arbitration", "an outcome in the conflict arbitration")
 
     def sleep(self, cycles: int = 3, sleep_duration_seconds: float = None) -> dict:
         """
@@ -4033,7 +4023,7 @@ class Agent:
                 rest_units = max(0.0, float(sleep_duration_seconds)) / 60.0
                 runtime.energy_system.recover(rest_time=rest_units)
         except Exception:
-            pass
+            report_error("Sleep energy recovery", "the energy recovered in this sleep")
         
         import inspect
 
@@ -4188,10 +4178,7 @@ class Agent:
                 novelty=float(novelty),
                 conflict=float(conflict),
             )
-            try:
-                value = float(self.effective_action_value(snapshot, action))
-            except Exception:
-                continue
+            value = float(self.effective_action_value(snapshot, action))
             if best is None or value > best:
                 best = value
         return 0.0 if best is None else float(best)
@@ -4222,6 +4209,7 @@ class Agent:
             try:
                 q_values[action] = float(self.effective_action_value(snapshot, str(action)))
             except Exception:
+                report_error("Agent learned action value", "the learned value of an action in this choice")
                 q_values[action] = 0.0
         max_abs_q = max((abs(value) for value in q_values.values()), default=0.0)
         if max_abs_q <= 1e-8:
@@ -4891,14 +4879,8 @@ class Agent:
         state_key = ""
         layer = getattr(self, "value_layer", None)
         if layer is not None:
-            try:
-                stable = float(layer.get_value(snapshot))
-            except Exception:
-                stable = 0.0
-            try:
-                state_key = str(layer.encoder.encode(snapshot))
-            except Exception:
-                state_key = ""
+            stable = float(layer.get_value(snapshot))
+            state_key = str(layer.encoder.encode(snapshot))
         offset = 0.0
         labile = getattr(self, "labile", None)
         if labile is not None:
@@ -4955,21 +4937,25 @@ class Agent:
     ) -> dict:
         drives, strategies = self._external_learning_targets()
         strategy_drive_coupling = {}
-        try:
-            action_metadata = getattr(self.selector, "action_metadata", {})
-            if isinstance(action_metadata, dict):
-                for action_id, meta in action_metadata.items():
-                    if not isinstance(meta, Mapping):
-                        continue
+        action_metadata = getattr(self.selector, "action_metadata", {})
+        if isinstance(action_metadata, dict):
+            for action_id, meta in action_metadata.items():
+                if not isinstance(meta, Mapping):
+                    continue
+                coupling = {}
+                try:
                     predicted_effect = dict(meta.get("predicted_effect", {}) or {})
                     drive_delta = dict(predicted_effect.get("drives", {}) or {})
-                    coupling = {}
-                    for drive_name, delta in drive_delta.items():
-                        coupling[str(drive_name)] = max(-1.0, min(1.0, -float(delta)))
-                    if coupling:
-                        strategy_drive_coupling[str(action_id)] = coupling
-        except Exception:
-            strategy_drive_coupling = {}
+                    coupling = {
+                        str(drive_name): max(-1.0, min(1.0, -float(delta)))
+                        for drive_name, delta in drive_delta.items()
+                    }
+                except Exception:
+                    # An empty coupling: the drives do not move this strategy. A missing one would be guessed.
+                    report_error("Sleep strategy coupling", "the drives in the learning of a strategy")
+                    strategy_drive_coupling[str(action_id)] = {}
+                if coupling:
+                    strategy_drive_coupling[str(action_id)] = coupling
 
         updates = self.external_interaction_layer.apply_learning_hooks(
             feedback=feedback,
@@ -4988,7 +4974,7 @@ class Agent:
                     if action_id in self.selector.action_metadata:
                         self.selector.action_metadata[action_id]["strategy_weight"] = float(weight)
         except Exception:
-            pass
+            report_error("Sleep strategy weights", "the learned strategy weights in the selector")
         return updates
 
     def init_autonomous_runtime(
