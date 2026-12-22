@@ -18,7 +18,7 @@ The model does not change: the same windows, the same episodes per window, the s
 
 - The signature of each episode is built once. For each event name a bit mask keeps the episodes that contain it.
 - The episodes of a window are the union of the masks of its names. `net_affect` depends only on that set, so it is summed once per set and kept for the other windows with the same set.
-- `_chain_contribution` holds the rule for one episode, moved out of the loop unchanged: the value of a `feedback:X` consequence, else the known reward, else the raw signed reward clipped to [-1, 1], else a tenth of the intensity; any other consequence adds nothing. It is worked out once per episode.
+- `_chain_contribution` holds the rule for one episode, moved out of the loop unchanged: the value of a `feedback:X` consequence, else the known reward, else the raw signed reward clipped to [-1, 1], else a tenth of the intensity; any other consequence adds nothing. Later the last step was removed: an episode with an unknown outcome adds 0. It is worked out once per episode.
 
 The sum goes in the order of the episodes, because float addition is not associative. An episode is still worked out only when the first window needs it, so a broken episode raises at the same window, with the same chains already formed.
 
