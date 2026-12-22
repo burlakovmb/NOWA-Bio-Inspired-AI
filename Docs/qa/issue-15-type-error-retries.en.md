@@ -10,10 +10,10 @@ Russian: [issue-15-type-error-retries.ru.md](issue-15-type-error-retries.ru.md).
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, split into five jobs ([run 51091757674](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51091757674), ubuntu-latest, CPython 3.12) | 2675 passed, 12 skipped; `main` has 2657 passed, 12 skipped |
-| `tests/test_issue_15_type_error_retries.py` | 18 passed |
-| The same file on the code of `main` (with `call_compat.py` added, so it imports) | 13 failed, 5 passed: the helper and the serving of shorter swarm agents |
-| Mutants of the new code | 20 of 20 caught |
+| Full suite in the fork, split into five jobs ([run 51098074555](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51098074555), ubuntu-latest, CPython 3.12) | 2684 passed, 12 skipped; `main` has 2657 passed, 12 skipped |
+| `tests/test_issue_15_type_error_retries.py`; new tests of the two demos | 22 passed; 5 passed |
+| The same file on the code of `main` (with `call_compat.py` added, so it imports) | 15 failed, 7 passed: the helper, the arguments of the core components and the serving of shorter swarm agents. All 5 demo tests fail |
+| Mutants of the new code | 38 of 38 caught |
 
 ## 2. An injected TypeError, before and after
 
@@ -25,6 +25,7 @@ One step with `reward=-1.0`.
 | In `store`, after the episode was added, once | The step returns; 2 episodes, both `-1.0` | `TypeError` from `step`; 1 episode, `-1.0` |
 | The same, twice | The step returns; 3 episodes: `-1.0`, `-1.0`, `0.0` | `TypeError` from `step`; 1 episode, `-1.0` |
 | In `process`, once | The step returns after a second call with fewer arguments | `TypeError` from `step` |
+| In the agent of the Virtual company lab, `decision_only` step | The step runs again as a full step | `TypeError` from `GuidedAgent.step`, one call |
 
 A `ValueError` or a `RuntimeError` raised in `store` or `process` leaves `step` on both trees.
 
@@ -32,7 +33,7 @@ A `ValueError` or a `RuntimeError` raised in `store` or `process` leaves `step` 
 
 Eight seeded agents, four plain and four from `AgentFactory`: 420 steps each, a sleep every 100 steps, a save and a load after step 300. The digest covers the actions, dopamine and cortisol of every step and the stable memory of the agent before and after the load. It is the same on `main` and on this change for 8 of 8.
 
-`accepted_kwargs` takes about 0.9 µs per call with the signature cached. A step of the small agent used here takes about 1.4 ms and makes two such calls.
+`accepted_kwargs` takes about 1.5 µs per call with the signature cached. A step of the small agent used here takes about 2 ms and makes two such calls. `accepts_call` does not cache and takes about 27 µs; the swarm calls it once per agent and tick.
 
 ## 4. A test that fails now and then, also on `main`
 

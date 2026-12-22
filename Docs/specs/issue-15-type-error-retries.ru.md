@@ -4,7 +4,7 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 
 Часть #15, не закрывает его. База: `c23bb87` (main).
 
-Код: `src/call_compat.py` (новый), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`. Тест: `tests/test_issue_15_type_error_retries.py`. Результаты: [отчёт QA](../qa/issue-15-type-error-retries.ru.md).
+Код: `src/call_compat.py` (новый), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`; в демо — `nowa_validation` (Warriner Validation) и `nowa_body` (Virtual company). Тесты: `tests/test_issue_15_type_error_retries.py` и по одному-два на демо. Результаты: [отчёт QA](../qa/issue-15-type-error-retries.ru.md).
 
 ---
 
@@ -22,6 +22,8 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 | `HippocampusSeeder` → `store`, `reinforce` | Эпизод засева сохраняется без награды |
 | `mcp_body.feedback` → `store` | Отказ сохраняется без награды |
 | `SwarmEnvironment` → `agent.step`, `agent.sleep` | Весь шаг выполняется ещё раз, без награды |
+| Warriner Validation → `agent.step`, `store`, `reinforce` | То же: шаг или эпизод без награды |
+| Virtual company → `agent.step` (`GuidedAgent`), `store` (уроки) | Шаг с `decision_only` выполняется ещё раз как полный и пишет эпизод; урок сохраняется без награды |
 
 Второго примера из issue, когда `reward=None` молча отключает обновление нейромодуляторов и эмоциональный след, больше нет: с #36 `Agent._coerce_step_reward` превращает его в «исход неизвестен».
 
@@ -34,15 +36,22 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 
 Если сигнатуру прочитать нельзя, передаётся всё. Вызов происходит один раз, и ошибка изнутри здесь не перехватывается.
 
+Демо Warriner работает и без ядра, на собственных заглушках. Они принимают все аргументы, поэтому там `accepted_kwargs` — простая копия.
+
+`Agent` забывает `last_episode_id` прямо перед `store`. Если `store` завершился ошибкой или ничего не вернул, последующая оценка без идентификатора эпизода не находит эпизода (`updated=False`). Раньше она попадала в эпизод одного из прошлых шагов.
+
 ## 3. Что меняется для хоста
 
 - `TypeError`, возникший внутри `store`, `process` или `choose`, выходит из `Agent.step`, как уже выходили `ValueError` и `RuntimeError` из того же места. В рое такт сообщает о нём обычным предупреждением и переходит к следующему агенту.
 - Засев и запись одобрений по-прежнему пропускают эпизод, который не удалось сохранить, но теперь пишут об этом в лог. Раньше `TypeError` оставлял эпизод без награды, а любая другая ошибка не оставляла ничего, и оба случая проходили без сообщения.
+- `commit_executed_transition` сохраняет эпизод тем же кодом, поэтому ошибка выходит и из него. Оценка этого шага (аффект, нейромодуляторы) к этому моменту уже применена, как и раньше при `ValueError`.
 - Объект с более короткой сигнатурой работает как раньше и получает все аргументы, которые принимает. Раньше `process`, которому не хватало одного из шести необязательных аргументов, терял все шесть.
+- Сигнатура должна быть честной. Обёртка вида `lambda *a, **kw: short(*a, **kw)` или `MagicMock(side_effect=short)` обещает принять всё, поэтому получает всё, и `TypeError` из `short` теперь доходит до вызывающего. Такой обёртке нужны `functools.wraps(short)` или собственная сигнатура.
 - С собственными компонентами ядра ничего не меняется.
 
 ## 4. Не входит в эту часть
 
 - Широкие обработчики `except Exception` в `src/agent.py` и `src/sleep.py` и строгий режим, предложенный в issue.
-- Другие повторы при `except TypeError`, которые не повторяют вызов обучения или решения: кодировщики, обратные вызовы, `mark_slept`, а также `mcp_body._compat.apply_impulses`, который пробует две формы входа.
+- `SwarmEnvironment._resolve_reward` по-прежнему пробует `reward_fn` со всё меньшим числом аргументов; если не удалась ни одна попытка, награда равна `0.0`. Он скрывает и все остальные ошибки, поэтому относится к обработчикам из пункта выше. То же с `evaluate_internal` в `src/autonomous_organism.py`.
+- Остальные повторы при `except TypeError` стоят вокруг кодировщиков, фабрик, обратных вызовов, `mark_slept` и входа аффекта (`apply_impulses`, `AffectiveSpace.step`), в `src/` и в демо.
 - В `Agent._apply_outcome_to_habits` такой же повтор, но этот метод никто не вызывает.
