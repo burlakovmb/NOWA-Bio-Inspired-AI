@@ -4,7 +4,7 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 
 Часть #15, не закрывает его. База: `c23bb87` (main).
 
-Код: `src/call_compat.py` (новый), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`; в демо — `nowa_validation` (Warriner Validation) и `nowa_body` (Virtual company). Тесты: `tests/test_issue_15_type_error_retries.py` и по одному-два на демо. Результаты: [отчёт QA](../qa/issue-15-type-error-retries.ru.md).
+Код: `src/call_compat.py` (новый), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`; в демо — `nowa_validation` (Warriner Validation) и `nowa_body` (Virtual company). Тесты: `tests/test_issue_15_type_error_retries.py` и тесты обоих демо. Результаты: [отчёт QA](../qa/issue-15-type-error-retries.ru.md).
 
 ---
 

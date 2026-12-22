@@ -10,10 +10,10 @@ Russian: [issue-15-type-error-retries.ru.md](issue-15-type-error-retries.ru.md).
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, split into five jobs ([run 51098074555](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51098074555), ubuntu-latest, CPython 3.12) | 2684 passed, 12 skipped; `main` has 2657 passed, 12 skipped |
-| `tests/test_issue_15_type_error_retries.py`; new tests of the two demos | 22 passed; 5 passed |
-| The same file on the code of `main` (with `call_compat.py` added, so it imports) | 15 failed, 7 passed: the helper, the arguments of the core components and the serving of shorter swarm agents. All 5 demo tests fail |
-| Mutants of the new code | 38 of 38 caught |
+| Full suite in the fork, split into five jobs ([run 51102040094](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51102040094), ubuntu-latest, CPython 3.12) | 2688 passed, 12 skipped; `main` has 2657 passed, 12 skipped |
+| `tests/test_issue_15_type_error_retries.py`; new tests of the two demos | 24 passed; 7 passed |
+| The same file on the code of `main` (with `call_compat.py` added, so it imports) | 17 failed, 7 passed: the helper, the arguments of the core components and the serving of shorter swarm agents. All 7 demo tests fail |
+| Mutants of the new code | 43 of 43 caught |
 
 ## 2. An injected TypeError, before and after
 

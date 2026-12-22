@@ -4,7 +4,7 @@ Russian: [issue-15-type-error-retries.ru.md](issue-15-type-error-retries.ru.md)
 
 Part of #15. Does not close it. Baseline: `c23bb87` (main).
 
-Code: `src/call_compat.py` (new), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`; in the demos `nowa_validation` (Warriner Validation) and `nowa_body` (Virtual company). Tests: `tests/test_issue_15_type_error_retries.py` and one or two per demo. Results: [QA report](../qa/issue-15-type-error-retries.en.md).
+Code: `src/call_compat.py` (new), `src/agent.py`, `src/hippocampus_seeder.py`, `src/mcp_body/feedback.py`, `src/swarm.py`; in the demos `nowa_validation` (Warriner Validation) and `nowa_body` (Virtual company). Tests: `tests/test_issue_15_type_error_retries.py` and the tests of both demos. Results: [QA report](../qa/issue-15-type-error-retries.en.md).
 
 ---
 

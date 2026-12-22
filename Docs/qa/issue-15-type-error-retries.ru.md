@@ -10,10 +10,10 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md).
 
 | Проверка | Результат |
 | --- | --- |
-| Полный набор в форке, разбитый на пять заданий ([запуск 51098074555](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51098074555), ubuntu-latest, CPython 3.12) | 2684 passed, 12 skipped; у `main` 2657 passed, 12 skipped |
-| `tests/test_issue_15_type_error_retries.py`; новые тесты двух демо | 22 passed; 5 passed |
-| Тот же файл на коде `main` (добавлен `call_compat.py`, чтобы файл импортировался) | 15 failed, 7 passed: помощник, аргументы компонентов ядра и обслуживание агентов роя с короткой сигнатурой. Все 5 тестов демо падают |
-| Мутанты нового кода | пойманы 38 из 38 |
+| Полный набор в форке, разбитый на пять заданий ([запуск 51102040094](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51102040094), ubuntu-latest, CPython 3.12) | 2688 passed, 12 skipped; у `main` 2657 passed, 12 skipped |
+| `tests/test_issue_15_type_error_retries.py`; новые тесты двух демо | 24 passed; 7 passed |
+| Тот же файл на коде `main` (добавлен `call_compat.py`, чтобы файл импортировался) | 17 failed, 7 passed: помощник, аргументы компонентов ядра и обслуживание агентов роя с короткой сигнатурой. Все 7 тестов демо падают |
+| Мутанты нового кода | пойманы 43 из 43 |
 
 ## 2. Внесённый TypeError, до и после
 
