@@ -1,5 +1,6 @@
 import pytest
 
+from agent import Agent
 from hippocampus import NOWAHippocampus
 from cortex import CortexMemory
 from sleep import SleepManager
@@ -52,3 +53,22 @@ def test_chain_formation_and_bias():
     sel = ActionSelector(actions=['say_hello', 'do_nothing'])
     chosen = sel.choose([], [], intent_pressure=None, affect_modifier=1.0, temporal_chains_bias=bias)
     assert chosen == 'say_hello'
+
+
+@pytest.mark.parametrize("reward, sign", [(None, 0), (0.0, 0), (0.6, 1), (-0.6, -1)])
+def test_only_a_known_outcome_gives_a_chain_its_net_affect(reward, sign):
+    """A strong episode whose outcome is unknown must not pull toward the action that ended it."""
+    hip = NOWAHippocampus()
+    cortex = CortexMemory()
+    sm = SleepManager(hip, cortex)
+    agent = Agent(hip, cortex, ActionSelector(actions=["approach", "hide"]), sm)
+    for _ in range(4):
+        agent.step(["loud_noise"], reward=reward, intensity=1.0)
+    assert sm._form_chains_from_recent() > 0
+
+    chains = sm.chain_memory.chains.values()
+    assert all(chain.net_affect * sign > 0 if sign else chain.net_affect == 0 for chain in chains)
+    flat = [name for exp in hip.experiences for name in exp.path.signature()]
+    bias = sm.chain_memory.match_bias(flat)
+    assert bias
+    assert all(value * sign > 0 if sign else value == 0 for value in bias.values())

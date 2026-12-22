@@ -1,6 +1,7 @@
 """Issue #116: forming temporal chains from recent episodes is faster and gives the same chains bit for bit.
 
-``_form_chains_reference`` is ``SleepManager._form_chains_from_recent`` as it was on ``main`` at c23bb87. The
+``_form_chains_reference`` is ``SleepManager._form_chains_from_recent`` as it was on ``main`` at c23bb87, except that
+an episode with an unknown outcome adds 0 there too (it added a tenth of its intensity). The
 reference and the current method get the same generated episodes and the same scripted clock; after every call the
 chain memories must agree in the chains, their order, every float bit, usage counts, stability, night stamps and
 time stamps.
@@ -60,17 +61,13 @@ def _form_chains_reference(self, max_recent: int = 50, min_len: int = 2, max_len
                         net += float(self._offline_reward(exp))
                     else:
                         raw_rew = getattr(exp, "reward", None)
-                        has_signed_rew = False
                         if raw_rew is not None:
                             try:
                                 rew_v = float(raw_rew)
-                                if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
+                                if math.isfinite(rew_v):
                                     net += max(-1.0, min(1.0, rew_v))
-                                    has_signed_rew = True
                             except (TypeError, ValueError):
                                 pass
-                        if not has_signed_rew:
-                            net += exp.intensity * 0.1
 
             net = net / max(1.0, len(recent))
 
@@ -92,7 +89,7 @@ SOURCES = {
     "raw_not_a_number": lambda rng: (None, "bad", None),
     "raw_not_finite": lambda rng: (None, rng.choice((math.nan, math.inf)), None),
     "raw_missing": lambda rng: (None, None, None),
-    "intensity": lambda rng: (None, rng.choice((0.0, 1e-13, 1e-12)), None),
+    "raw_about_zero": lambda rng: (None, rng.choice((0.0, 1e-13, 1e-12)), None),
 }
 
 
@@ -174,7 +171,7 @@ def test_same_chains_for_each_source_of_net_affect(monkeypatch, source):
 
 def test_same_chains_for_other_windows_and_repeated_episodes(monkeypatch):
     rng = random.Random(3)
-    episodes = _episodes(rng, 12, ["raw", "committed", "intensity"])
+    episodes = _episodes(rng, 12, ["raw", "committed", "raw_about_zero"])
     episodes += episodes[:4]  # the same objects again: each place counts
     calls = [{"min_len": 1, "max_len": 2}, {"min_len": 4}, {"max_recent": 0}, {"max_recent": -5}, {"max_recent": 6}]
     log = _assert_same(monkeypatch, episodes, calls)
@@ -197,7 +194,7 @@ def test_same_chains_when_only_the_events_name_the_path(monkeypatch):
 def test_a_broken_episode_stops_at_the_same_window(monkeypatch):
     rng = random.Random(1)
     episodes = [_episode(rng, "raw", [f"a{k}", f"b{k}", f"c{k}"]) for k in range(6)]
-    episodes[4] = SimpleNamespace(path=episodes[4].path, consequence=None, reward=None)  # no intensity
+    episodes[4] = SimpleNamespace(path=episodes[4].path, consequence=SimpleNamespace(name=5))  # not a text
     result, chains = _assert_same(monkeypatch, episodes)[0]
     assert result == "AttributeError"
     assert len(chains) == 11  # the windows of two events before the first one that holds a4

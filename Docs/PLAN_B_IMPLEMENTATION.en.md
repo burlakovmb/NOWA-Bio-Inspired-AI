@@ -75,7 +75,7 @@ def sleep_cycle(self) -> dict:
 2. Build all possible sub-sequences of length 2–7 (tunable)
 3. For each subsequence, compute retrospective net_affect:
    - If consequence event exists, extract numeric value
-   - Otherwise, use mean intensity of contributing experiences
+   - Otherwise, use the known reward of the contributing experiences; an experience whose outcome is unknown adds 0
 4. Call `chain_memory.add_or_update(signature, net_affect)`
 
 ### 4. Integration into ActionSelector (selector.py)

@@ -83,7 +83,7 @@ A new area under the sleep tab:
 2. Build all subsequences (2–7 events long)
 3. Compute retrospective **net_affect**:
    - from the consequence, if it is available
-   - otherwise from the experience intensity
+   - otherwise from the known reward; an unknown outcome adds 0
 4. Store or update the chain with net_affect
 
 ### Bias (During Action Selection)
@@ -115,7 +115,7 @@ agent.sleep(cycles=3)  # Forms chain: ("user:greeting", "action:B") → net_affe
 | --- | --- |
 | **Chain length** | 2–7 events (configurable) |
 | **Formation trigger** | Sleep only |
-| **Net affect source** | Consequence or experience intensity |
+| **Net affect source** | Consequence or known reward |
 | **Bias strength** | Moderate (0.5 base + 0.5×stability) |
 | **Decision type** | Proto-strategic (biased, not deterministic) |
 | **Gradient requirement** | None |

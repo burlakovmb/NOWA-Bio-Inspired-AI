@@ -3687,7 +3687,8 @@ class SleepManager:
         """What one experience adds to the net_affect of a chain that shares an event with it.
 
         With a consequence: the number of 'feedback:X', and 0 for any other one. Without: the known reward, else the
-        raw reward clipped to [-1, 1] unless it is about 0, else a tenth of the intensity.
+        raw reward clipped to [-1, 1]. An unknown outcome adds 0: how strong an episode was does not say whether it
+        ended well, so its intensity must not pull toward the action.
         """
         if getattr(exp, 'consequence', None) and exp.consequence is not None:
             name = getattr(exp.consequence, 'name', '')
@@ -3703,11 +3704,11 @@ class SleepManager:
         if raw_rew is not None:
             try:
                 rew_v = float(raw_rew)
-                if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
+                if math.isfinite(rew_v):
                     return max(-1.0, min(1.0, rew_v))
             except (TypeError, ValueError):
                 pass
-        return exp.intensity * 0.1
+        return 0.0
 
     def _form_chains_from_recent(self, max_recent: int = 50, min_len: int = 2, max_len: int = 7) -> int:
         """Create/update TemporalChains from recent hippocampal experiences.
