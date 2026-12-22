@@ -479,6 +479,8 @@ class SwarmEnvironment:
             step_fn(context_events, reward=reward)
         elif accepts_call(step_fn, context_events):
             step_fn(context_events)
+        elif accepts_call(step_fn, context_events, reward=reward):
+            step_fn(context_events, reward=reward)
         else:
             step_fn()
 

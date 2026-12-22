@@ -1606,7 +1606,7 @@ class Agent:
                             getattr(self.affective_space, "axes", {}) or {}
                         )
                 except Exception:
-                    report_error("Agent regulation sync", "the regulation of the affect of this step")
+                    report_error("Agent regulation sync after update", "the regulation of the affect of this step")
         except Exception:
             report_error("Agent emotional regulation", "the emotional regulation of this step")
         try:
@@ -3628,7 +3628,7 @@ class Agent:
                     context_events=list(context_events or []),
                 )
         except Exception:
-            report_error("Agent rating replay metadata", "the replay metadata of this rating")
+            report_error("Agent rating value update", "the replay metadata of this rating")
             result.update({"updated": True, "td_error": float(recorded["td_error"])})
             return result
 
