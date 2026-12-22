@@ -108,6 +108,8 @@ class ColonySwarmBridge:
             factory=factory,
         )
         self._zone_occupants: dict[str, list[str]] = {}
+        # agent_id -> {(zone, index): offset}, see _overflow_offset
+        self._overflow_offsets: dict[str, dict[tuple[str, int], tuple[float, float]]] = {}
 
     def _agent_id(self, agent: Any) -> str:
         return str(getattr(agent, "agent_id", ""))
@@ -129,11 +131,17 @@ class ColonySwarmBridge:
         )
 
     def _overflow_offset(self, agent_id: str, zone: str, index: int) -> tuple[float, float]:
-        seeded = self._seeded_rng(f"{zone}:{agent_id}:{index}")
-        return (
-            seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
-            seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
-        )
+        # The same arguments always give the same offset, and seeding a generator from a string is slow under PyPy
+        # (SHA-512 in Python), so each offset is computed once and kept until the animal is removed.
+        offsets = self._overflow_offsets.setdefault(agent_id, {})
+        offset = offsets.get((zone, index))
+        if offset is None:
+            seeded = self._seeded_rng(f"{zone}:{agent_id}:{index}")
+            offset = offsets[(zone, index)] = (
+                seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
+                seeded.uniform(-ZONE_JITTER_RANGE, ZONE_JITTER_RANGE),
+            )
+        return offset
 
     def _position_for_zone(self, zone: str, agent_id: str, index: int) -> Position3D:
         base = ZONE_POSITIONS_3D.get(zone)
@@ -256,6 +264,7 @@ class ColonySwarmBridge:
 
     def remove_agent(self, agent_id: str) -> None:
         self._swarm.remove_agent(str(agent_id))
+        self._overflow_offsets.pop(str(agent_id), None)
         for zone_agents in self._zone_occupants.values():
             while agent_id in zone_agents:
                 zone_agents.remove(agent_id)
