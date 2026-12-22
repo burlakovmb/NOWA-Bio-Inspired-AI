@@ -143,13 +143,21 @@ def test_eat_and_drink_events_match_the_bowl_on_a_metabolism_tick(monkeypatch) -
 
     _feed_and_water()
 
-    # Same 1 s step: the bite lands, then the metabolism second grows the
-    # need. The bowl must lose the bite and nothing from that second.
-    assert eater.hunger == pytest.approx(0.8 - EAT_RELIEF + HUNGER_ACCUMULATION_PER_S)
-    assert drinker.thirst == pytest.approx(0.8 - DRINK_RELIEF + THIRST_ACCUMULATION_PER_S)
+    # ACTION_HOLD spreads one bite and one relief across the bout. A 1 s
+    # tick used to apply the whole EAT_RELIEF / DRINK_RELIEF and a full
+    # bite; that per-tick portion was the issue #56 bug. The bowl still
+    # loses only what this tick consumed, then metabolism grows the need.
+    eat_duration = float(eater._hold_bout_duration_s or 0.0)
+    drink_duration = float(drinker._hold_bout_duration_s or 0.0)
+    assert eat_duration > 1.0
+    assert drink_duration > 1.0
+    eat_frac = 1.0 / eat_duration
+    drink_frac = 1.0 / drink_duration
+    assert eater.hunger == pytest.approx(0.8 - EAT_RELIEF * eat_frac + HUNGER_ACCUMULATION_PER_S)
+    assert drinker.thirst == pytest.approx(0.8 - DRINK_RELIEF * drink_frac + THIRST_ACCUMULATION_PER_S)
     assert eater._metabolism_tick == pytest.approx(0.0)
-    assert intake.food == pytest.approx([BITE])
-    assert intake.water == pytest.approx([BITE])
+    assert intake.food == pytest.approx([BITE * eat_frac])
+    assert intake.water == pytest.approx([BITE * drink_frac])
     assert start_food - (float(runner.resources.food_pellets) + float(runner.resources.hay)) == pytest.approx(
         sum(intake.food)
     )
@@ -166,6 +174,12 @@ def test_eat_and_drink_events_match_the_bowl_on_a_metabolism_tick(monkeypatch) -
     drinker.thirst = 0.1
     eater.replaced_policy_action = "explore"
     drinker.replaced_policy_action = "explore"
+    # An open meal hold keeps the rate slice even after hunger is set low.
+    # Close the bout so this tick checks idle animals, not a continuing meal.
+    if eater._hold_commit is not None:
+        eater._finish_action_hold(interrupted=True)
+    if drinker._hold_commit is not None:
+        drinker._finish_action_hold(interrupted=True)
     runner._tick_once(1.0)
 
     assert float(runner.resources.food_pellets) + float(runner.resources.hay) == food_before_idle
