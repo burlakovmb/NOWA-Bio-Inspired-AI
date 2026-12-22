@@ -36,7 +36,7 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 
 Если сигнатуру прочитать нельзя, передаётся всё. Вызов происходит один раз, и ошибка изнутри здесь не перехватывается.
 
-Демо Warriner работает и без ядра, на собственных заглушках. Они принимают все аргументы, поэтому там `accepted_kwargs` — простая копия.
+Демо Warriner работает и без ядра, на собственных заглушках. Они принимают все аргументы, поэтому там `accepted_kwargs` — простая копия; собственному агенту с более коротким `step` нужно ядро.
 
 `Agent.step` (кроме вызова с `decision_only`) и `commit_executed_transition` забывают `last_episode_id` в самом начале. Если шаг завершился ошибкой или `store` ничего не вернул, последующая оценка без идентификатора эпизода не находит эпизода (`updated=False`). Раньше она попадала в эпизод одного из прошлых шагов.
 
@@ -53,5 +53,5 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 
 - Широкие обработчики `except Exception` в `src/agent.py` и `src/sleep.py` и строгий режим, предложенный в issue.
 - `SwarmEnvironment._resolve_reward` по-прежнему пробует `reward_fn` со всё меньшим числом аргументов; если не удалась ни одна попытка, награда равна `0.0`. Он скрывает и все остальные ошибки, поэтому относится к обработчикам из пункта выше. То же с `evaluate_internal` в `src/autonomous_organism.py`.
-- Остальные повторы при `except TypeError` не вызывают `step`, `store`, `reinforce`, `process` и `choose`. Они стоят вокруг кодировщиков, фабрик, обратных вызовов, `mark_slept`, входа аффекта (`apply_impulses`, `AffectiveSpace.step`), `recall` в `src/autonomous_organism.py`, `get_age_fraction` в наблюдателе колонии и `PressureKnob.update_waking` в лаборатории Virtual company.
+- Остальные повторы при `except TypeError` не вызывают `Agent.step`, `store`, `reinforce`, `process` и `choose`. Они стоят вокруг кодировщиков, фабрик, обратных вызовов, `mark_slept`, входа аффекта (`apply_impulses`, `AffectiveSpace.step`), `recall` в `src/autonomous_organism.py`, `get_age_fraction` в наблюдателе колонии и `PressureKnob.update_waking` в лаборатории Virtual company.
 - В `Agent._apply_outcome_to_habits` такой же повтор, но этот метод никто не вызывает.

@@ -36,7 +36,7 @@ The other example of the issue, `reward=None` that silently disables the neuromo
 
 If the signature cannot be read, everything is passed. The call happens once, and an error raised inside it is not caught here.
 
-The Warriner demo also runs without the core, on its own stand-ins. They take every argument, so there `accepted_kwargs` is a plain copy.
+The Warriner demo also runs without the core, on its own stand-ins. They take every argument, so there `accepted_kwargs` is a plain copy; an agent of your own with a shorter `step` needs the core.
 
 `Agent.step` (except with `decision_only`) and `commit_executed_transition` forget `last_episode_id` when they start. If the step fails, or `store` returns nothing, a later rating without an episode id finds no episode (`updated=False`). Before, it went to the episode of an earlier step.
 
@@ -53,5 +53,5 @@ The Warriner demo also runs without the core, on its own stand-ins. They take ev
 
 - The broad `except Exception` handlers in `src/agent.py` and `src/sleep.py`, and the strict mode proposed in the issue.
 - `SwarmEnvironment._resolve_reward` still tries `reward_fn` with fewer and fewer arguments; if every try fails, the reward is `0.0`. It hides every other error too, so it belongs with the handlers above. The same goes for `evaluate_internal` in `src/autonomous_organism.py`.
-- The remaining `except TypeError` retries do not call `step`, `store`, `reinforce`, `process` or `choose`. They are around encoders, factories, callbacks, `mark_slept`, affect input (`apply_impulses`, `AffectiveSpace.step`), `recall` in `src/autonomous_organism.py`, `get_age_fraction` in the colony observer and `PressureKnob.update_waking` in the Virtual company lab.
+- The remaining `except TypeError` retries do not call `Agent.step`, `store`, `reinforce`, `process` or `choose`. They are around encoders, factories, callbacks, `mark_slept`, affect input (`apply_impulses`, `AffectiveSpace.step`), `recall` in `src/autonomous_organism.py`, `get_age_fraction` in the colony observer and `PressureKnob.update_waking` in the Virtual company lab.
 - `Agent._apply_outcome_to_habits` has the same retry, but nothing calls it.
