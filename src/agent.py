@@ -19,6 +19,7 @@ import math
 import random
 import time
 from typing import Any, Dict, Mapping, Optional, Tuple
+from call_compat import accepted_kwargs
 from experience import Event, Path, EventType
 from affect import AffectiveState
 from temporal import TemporalLevels
@@ -1277,28 +1278,19 @@ class Agent:
         # Store experience (immutable)
         base_encoding_strength = max(0.0, min(2.0, float(intensity)))
         encoding_strength = base_encoding_strength * (1.0 + (0.5 * max(0.0, min(1.0, ach_snapshot_for_step))))
-        try:
-            stored_experience = self.hippocampus.store(
-                path,
-                consequence=consequence,
-                intensity=intensity,
-                reward=reward,
-                encoding_strength=encoding_strength,
-            )
-        except TypeError:
-            try:
-                stored_experience = self.hippocampus.store(
-                    path,
-                    consequence=consequence,
-                    intensity=intensity,
-                    reward=reward,
-                )
-            except TypeError:
-                stored_experience = self.hippocampus.store(
-                    path,
-                    consequence=consequence,
-                    intensity=intensity,
-                )
+        store = self.hippocampus.store
+        stored_experience = store(
+            path,
+            **accepted_kwargs(
+                store,
+                {
+                    "consequence": consequence,
+                    "intensity": intensity,
+                    "reward": reward,
+                    "encoding_strength": encoding_strength,
+                },
+            ),
+        )
         try:
             if stored_experience is not None:
                 stored_experience.encoding_strength = float(encoding_strength)
@@ -1861,38 +1853,16 @@ class Agent:
 
         # Backward compatibility: if selector lacks compute_pressures, use choose()
         # only as proposer and still pass through mandatory BG+Thalamic pipeline.
-        action_hint = ""
-        try:
-            action_hint = str(
-                selector.choose(
-                    hip_exps,
-                    ctx_patterns,
-                    intent_pressure=intent_pressure,
-                    affect_modifier=affect_modifier,
-                    temporal_chains_bias=chain_bias,
-                    prediction_pressure=prediction_pressure,
-                )
-            ).strip()
-        except TypeError:
-            try:
-                action_hint = str(
-                    selector.choose(
-                        hip_exps,
-                        ctx_patterns,
-                        intent_pressure=intent_pressure,
-                        affect_modifier=affect_modifier,
-                        temporal_chains_bias=chain_bias,
-                    )
-                ).strip()
-            except TypeError:
-                action_hint = str(
-                    selector.choose(
-                        hip_exps,
-                        ctx_patterns,
-                        intent_pressure=intent_pressure,
-                        affect_modifier=affect_modifier,
-                    )
-                ).strip()
+        choose_kwargs = accepted_kwargs(
+            selector.choose,
+            {
+                "intent_pressure": intent_pressure,
+                "affect_modifier": affect_modifier,
+                "temporal_chains_bias": chain_bias,
+                "prediction_pressure": prediction_pressure,
+            },
+        )
+        action_hint = str(selector.choose(hip_exps, ctx_patterns, **choose_kwargs)).strip()
         actions_attr = getattr(selector, "actions", [])
         try:
             action_keys = list(actions_attr) if isinstance(actions_attr, (list, tuple, set)) else []
@@ -2960,33 +2930,24 @@ class Agent:
             min(1.5, exploration_bias + 0.2 * (novelty_seek - 0.5)),
         )
 
-        try:
-            gated = self.basal_ganglia.process(
-                pressure_vector=pressures,
-                dopamine_level=float(getattr(self.neuromodulators, "dopamine", 0.0)),
-                cortisol_level=float(getattr(self.neuromodulators, "cortisol", 0.0)),
-                norepinephrine_level=float(getattr(self.neuromodulators, "norepinephrine", 0.0)),
-                habit_strengths=habit_strengths,
-                aversive_signal=self._compute_bg_aversive_signal(),
-                channel_modulators=channel_modulators,
-                exploration_bias=exploration_bias,
-                decision_threshold_shift=decision_threshold_shift,
-                habit_gain_scale=habit_gain_scale,
-                response_speed=response_speed,
-                caution=caution,
-                visit_counts=None if visit_counts is None else dict(visit_counts),
-            )
-        except TypeError:
-            # Backward compatibility for monkeypatched/custom process implementations.
-            gated = self.basal_ganglia.process(
-                pressure_vector=pressures,
-                dopamine_level=float(getattr(self.neuromodulators, "dopamine", 0.0)),
-                cortisol_level=float(getattr(self.neuromodulators, "cortisol", 0.0)),
-                norepinephrine_level=float(getattr(self.neuromodulators, "norepinephrine", 0.0)),
-                habit_strengths=habit_strengths,
-                aversive_signal=self._compute_bg_aversive_signal(),
-                channel_modulators=channel_modulators,
-            )
+        process_kwargs = {
+            "pressure_vector": pressures,
+            "dopamine_level": float(getattr(self.neuromodulators, "dopamine", 0.0)),
+            "cortisol_level": float(getattr(self.neuromodulators, "cortisol", 0.0)),
+            "norepinephrine_level": float(getattr(self.neuromodulators, "norepinephrine", 0.0)),
+            "habit_strengths": habit_strengths,
+            "aversive_signal": self._compute_bg_aversive_signal(),
+            "channel_modulators": channel_modulators,
+            "exploration_bias": exploration_bias,
+            "decision_threshold_shift": decision_threshold_shift,
+            "habit_gain_scale": habit_gain_scale,
+            "response_speed": response_speed,
+            "caution": caution,
+            "visit_counts": None if visit_counts is None else dict(visit_counts),
+        }
+        # Monkeypatched/custom process implementations may take fewer arguments.
+        process = self.basal_ganglia.process
+        gated = process(**accepted_kwargs(process, process_kwargs))
         selected_action = self.thalamic_gate.select(
             gated_scores=gated,
             norepinephrine_level=float(getattr(self.neuromodulators, "norepinephrine", 0.0)),

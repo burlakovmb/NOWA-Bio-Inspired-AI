@@ -5,8 +5,13 @@ Each stored path has context tokens plus exactly one ``EventType.ACTION``.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any, List, Tuple, Type
+
+from call_compat import accepted_kwargs
+
+_LOG = logging.getLogger(__name__)
 
 
 def load_experience_types() -> Tuple[Type[Any], Type[Any], Any]:
@@ -61,8 +66,10 @@ class HippocampusSeeder:
                             hippocampus, path, consequence, float(ep.intensity)
                         )
                     except Exception:
+                        _LOG.warning("seed episode for %s was not reinforced", action, exc_info=True)
                         continue
             except Exception:
+                _LOG.warning("seed episode for %r was skipped", getattr(ep, "action", None), exc_info=True)
                 continue
         return added
 
@@ -91,25 +98,13 @@ class HippocampusSeeder:
 
     @staticmethod
     def _store(hippocampus: Any, path: Any, consequence: Any, intensity: float, reward: float) -> Any:
-        try:
-            return hippocampus.store(
-                path, consequence=consequence, intensity=intensity, reward=reward
-            )
-        except TypeError:
-            try:
-                return hippocampus.store(path, consequence=consequence, intensity=intensity)
-            except TypeError:
-                return hippocampus.store(path, consequence=consequence)
+        kwargs = {"consequence": consequence, "intensity": intensity, "reward": reward}
+        return hippocampus.store(path, **accepted_kwargs(hippocampus.store, kwargs))
 
     @staticmethod
     def _reinforce(hippocampus: Any, path: Any, consequence: Any, intensity: float) -> Any:
-        try:
-            return hippocampus.reinforce(path, consequence=consequence, intensity=intensity)
-        except TypeError:
-            try:
-                return hippocampus.reinforce(path, consequence=consequence)
-            except TypeError:
-                return hippocampus.reinforce(path)
+        kwargs = {"consequence": consequence, "intensity": intensity}
+        return hippocampus.reinforce(path, **accepted_kwargs(hippocampus.reinforce, kwargs))
 
 
 BusinessHippocampusSeeder = HippocampusSeeder
