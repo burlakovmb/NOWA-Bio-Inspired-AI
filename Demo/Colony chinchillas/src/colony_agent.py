@@ -875,12 +875,32 @@ class ChinchillaAgent(Agent):
         self._hold_bout_elapsed_s = 0.0
         return sampled
 
+    def _at_meal_resource(self, action: str) -> bool:
+        """True when eat or drink can use the resource underfoot."""
+        if action == "drink":
+            return str(self.position) == "waterer"
+        if action == "eat":
+            return self._food_source_here() is not None
+        return False
+
+    def _stationary_hold_in_progress(self) -> bool:
+        """True when a held meal is underway at the bowl or the waterer."""
+        action = str(self.current_action or "")
+        return bool(
+            self.action_hold
+            and action in {"eat", "drink"}
+            and self._at_meal_resource(action)
+        )
+
     def _begin_hold_rate_tick(self, action: str) -> None:
         """Credit this sim_step's dt against the held bout, clamped to the end.
 
         ``ACTION_HOLD=False``, and a direct ``_interpret_action`` call outside
         ``sim_step``, leave ``_hold_rate_fraction`` unset so the caller keeps
         the historical one-shot bite or impulse.
+
+        Eat and drink credit time only at the bowl or the waterer. A walk
+        there does not spend the sampled meal, and the arrival tick does.
         """
         self._hold_rate_fraction = None
         if not self.action_hold or not self._in_sim_step:
@@ -892,6 +912,9 @@ class ChinchillaAgent(Agent):
         if not math.isfinite(dt) or dt <= 0.0:
             return
         duration = self._ensure_hold_bout_duration(action)
+        if action in {"eat", "drink"} and not self._at_meal_resource(action):
+            self._hold_rate_fraction = 0.0
+            return
         elapsed = max(0.0, float(self._hold_bout_elapsed_s))
         remaining = max(0.0, duration - elapsed)
         slice_dt = min(dt, remaining)
@@ -1046,6 +1069,17 @@ class ChinchillaAgent(Agent):
             return True
 
         held = str(self._hold_commit.get("action") or "")
+        # Travel still spends the hold timer, so a stuck walk can end and the
+        # 15 s travel timeout can run. The first tick at the bowl or waterer
+        # puts the remaining hold back to the uneaten part of the sampled meal.
+        if (
+            held in {"eat", "drink"}
+            and self._hold_bout_duration_s is not None
+            and self._at_meal_resource(held)
+        ):
+            elapsed = max(0.0, float(self._hold_bout_elapsed_s))
+            meal_left = max(0.0, float(self._hold_bout_duration_s) - elapsed)
+            self._action_hold_s = max(float(self._action_hold_s), meal_left)
         if (
             self._exclusive_action_timer > 0.0
             and held
@@ -1143,7 +1177,12 @@ class ChinchillaAgent(Agent):
             self._hold_bout_duration_s = float(sampled)
             self._hold_bout_action = visible
             self._hold_bout_elapsed_s = min(float(dt), float(sampled))
-        remaining = float(sampled) - float(dt)
+        if visible in {"eat", "drink"} and float(self._hold_bout_elapsed_s) > 0.0:
+            # An eating tick has already credited its slice. A walk leaves
+            # elapsed at 0, so the hold still spends this dt.
+            remaining = float(sampled) - float(self._hold_bout_elapsed_s)
+        else:
+            remaining = float(sampled) - float(dt)
         if remaining <= 1e-9:
             self._action_hold_s = 0.0
             self._finish_action_hold(interrupted=False)
@@ -2495,18 +2534,24 @@ class ChinchillaAgent(Agent):
             self._wheel_run_started_at = None
 
         if action == "eat":
-            # Move first. A step that lands on the bowl feeds in this same
-            # tick. Food is not taken, and hunger does not fall, until then.
-            self._begin_hold_rate_tick("eat")
+            # Sample before the walk so the duration RNG matches the old
+            # order. Move next: a step that lands on the bowl feeds in this
+            # same tick. The rate clock starts only after that step, so
+            # travel ticks do not spend the sampled meal.
+            if self.action_hold and self._in_sim_step:
+                self._ensure_hold_bout_duration("eat")
             travel = self._eat_travel_zone()
             if travel is not None and self.position != travel:
                 self._move_towards_any([travel])
+            self._begin_hold_rate_tick("eat")
             self._try_acquire_resource("food_pellets")
         elif action == "drink":
             # The waterer is the only drink. bowl_hay is just the graph hop.
-            self._begin_hold_rate_tick("drink")
+            if self.action_hold and self._in_sim_step:
+                self._ensure_hold_bout_duration("drink")
             if self.position != "waterer":
                 self._move_towards_any(["waterer"])
+            self._begin_hold_rate_tick("drink")
             if self.position == "waterer":
                 self._try_acquire_resource("water")
         elif action == "run_wheel":
@@ -4160,6 +4205,12 @@ class ChinchillaAgent(Agent):
 
     def _unstick_position(self) -> None:
         if self.is_sleeping or self.current_action in {"sleep", "dead", "mount_display", "allogroom", "nurse"}:
+            return
+        # A held meal stays at the bowl or the waterer on purpose. Walking
+        # the animal off after STUCK_MOVE_TIMEOUT_S drops the rest of the
+        # rate relief. A walk that has not reached the resource still uses
+        # the stuck timer.
+        if self._stationary_hold_in_progress():
             return
         if self.current_action == "run_wheel":
             wheel_owner = None if self.resources is None else self.resources.wheel_lock

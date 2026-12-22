@@ -104,6 +104,53 @@ def test_eat_and_drink_full_bout_relief_is_dt_invariant(monkeypatch: pytest.Monk
     assert drink_taken[0] == pytest.approx(drink_taken[2], abs=1e-9)
 
 
+def _run_until_hold_ends(agent: ChinchillaAgent, dt: float, *, limit_s: float = 180.0) -> None:
+    elapsed = 0.0
+    agent.sim_step(dt)
+    elapsed += dt
+    while agent._hold_commit is not None and elapsed < limit_s:
+        agent.sim_step(dt)
+        elapsed += dt
+    assert agent._hold_commit is None
+
+
+def test_long_eat_bout_stays_on_the_bowl_and_delivers_full_relief() -> None:
+    """Seed 101 samples an eat bout longer than STUCK_MOVE_TIMEOUT_S.
+
+    At dt=0.25 the old unstick walk left the bowl at 10 s, so the meal
+    finished short of EAT_RELIEF. The same seed at 5x and 10x already
+    integrated to one relief.
+    """
+    for dt in (DT_1X, DT_5X, DT_10X):
+        agent = _held_eater(seed=101)
+        hunger_before = agent.hunger
+        food_before = float(agent.resources.food_pellets)
+        agent.sim_step(dt)
+        duration = float(agent._hold_bout_duration_s or 0.0)
+        assert duration > 10.0
+        while agent._hold_commit is not None and agent.sim_time < duration + 5.0:
+            assert agent.position == "bowl_pellets"
+            agent.sim_step(dt)
+        assert agent._hold_commit is None
+        assert agent.position == "bowl_pellets"
+        assert hunger_before - agent.hunger == pytest.approx(EAT_RELIEF, abs=1e-6)
+        assert food_before - float(agent.resources.food_pellets) == pytest.approx(BITE, abs=1e-9)
+
+
+def test_eat_from_floor_delivers_full_relief_after_travel() -> None:
+    """Seed 77 walks from floor to the bowl. Travel must not spend the meal."""
+    for dt in (DT_1X, DT_5X, DT_10X):
+        agent = _held_eater(seed=77)
+        agent.position = "floor"
+        hunger_before = agent.hunger
+        food_before = float(agent.resources.food_pellets) + float(agent.resources.hay)
+        _run_until_hold_ends(agent, dt)
+        assert agent.position in {"bowl_pellets", "bowl_hay"}
+        assert hunger_before - agent.hunger == pytest.approx(EAT_RELIEF, abs=1e-6)
+        food_after = float(agent.resources.food_pellets) + float(agent.resources.hay)
+        assert food_before - food_after == pytest.approx(BITE, abs=1e-9)
+
+
 def test_interrupted_eat_hold_delivers_partial_relief(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(colony_agent_module, "sample_action_duration", lambda _action, _rng: BOUT_S)
     agent = _held_eater(seed=31)
