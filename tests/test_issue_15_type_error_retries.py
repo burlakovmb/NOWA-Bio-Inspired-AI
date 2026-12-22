@@ -7,6 +7,7 @@ call ran again, without the reward. Now the signature is read before the call, a
 
 from __future__ import annotations
 
+import inspect
 import logging
 import types
 
@@ -56,6 +57,16 @@ def test_accepted_kwargs_keeps_what_the_function_takes():
     assert accepted_kwargs(lambda x, *, b: None, kwargs) == {"b": 2}
     assert accepted_kwargs(lambda **other: None, kwargs) == kwargs
     assert accepted_kwargs(lambda *a: None, kwargs) == {}  # *a is not a keyword named "a"
+    assert accepted_kwargs(lambda a, /, b: None, kwargs) == {"b": 2}
+
+
+def test_a_function_and_its_bound_method_are_read_apart():
+    def store(first, a):
+        pass
+
+    kwargs = {"first": 0, "a": 1}
+    assert accepted_kwargs(types.MethodType(store, object()), kwargs) == {"a": 1}
+    assert accepted_kwargs(store, kwargs) == kwargs
 
 
 def test_accepted_kwargs_reads_a_signature_once_and_keeps_methods_apart(monkeypatch):
@@ -89,14 +100,18 @@ def test_accepted_kwargs_passes_everything_when_the_signature_cannot_be_read():
     assert accepts_call(Opaque(), 1, a=1)
 
 
-def test_dropped_arguments_are_logged_once(caplog):
+def test_dropped_arguments_are_logged_once(caplog, monkeypatch):
+    monkeypatch.setattr(call_compat, "_REPORTED", set())
+
     def only_a(a):
         pass
 
     with caplog.at_level(logging.WARNING, logger="nowa.call_compat"):
         for _ in range(3):
             accepted_kwargs(only_a, {"a": 1, "reward": 2.0})
-    assert [record.getMessage() for record in caplog.records] == [f"{only_a.__qualname__} does not take reward; called without"]
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{only_a.__module__}.{only_a.__qualname__} does not take reward; called without"
+    ]
 
 
 # --- the agent
@@ -110,6 +125,43 @@ def test_an_error_inside_store_reaches_the_caller_of_step(after):
         agent.step(["ctx"], reward=-1.0)
     assert [call["reward"] for call in calls] == [-1.0]
     assert [exp.reward for exp in agent.hippocampus.experiences] == ([-1.0] if after else [])
+
+
+def test_an_error_inside_store_reaches_the_caller_of_commit():
+    agent = _agent()
+    action = agent.step(["ctx"], decision_only=True)
+    calls = _raise_inside(agent.hippocampus, "store")
+    with pytest.raises(TypeError, match="inside"):
+        agent.commit_executed_transition(action, reward=-1.0, context_events=["ctx"])
+    assert [call["reward"] for call in calls] == [-1.0]
+
+
+def test_a_rating_after_a_failed_store_does_not_reach_the_episode_before():
+    agent = _agent()
+    agent.step(["ctx"], reward=None)
+    earlier = agent.hippocampus.experiences[-1]
+    _raise_inside(agent.hippocampus, "store")
+    with pytest.raises(TypeError, match="inside"):
+        agent.step(["ctx"], reward=None)
+    assert agent.apply_feedback_to_last_experience(2)["updated"] is False
+    assert agent.apply_feedback_to_last_experience(2, episode_id=earlier.episode_id)["updated"] is True
+
+
+def test_the_core_components_get_every_argument():
+    agent, seen = _agent(), {}
+
+    def record(owner, name):
+        original = getattr(owner, name)
+        setattr(owner, name, lambda *args, **kwargs: seen.setdefault(name, kwargs) and original(*args, **kwargs))
+
+    record(agent.hippocampus, "store")
+    record(agent.basal_ganglia, "process")
+    agent.step(["ctx"], reward=-1.0, intensity=0.7)
+    assert set(seen["store"]) == {"consequence", "intensity", "reward", "encoding_strength"}
+    assert (seen["store"]["reward"], seen["store"]["intensity"]) == (-1.0, 0.7)
+    assert seen["store"]["encoding_strength"] >= 0.7
+    process = inspect.signature(type(agent.basal_ganglia).process).parameters
+    assert set(seen["process"]) == set(process) - {"self"}
 
 
 def test_a_shorter_store_gets_the_arguments_it_takes():
@@ -147,23 +199,25 @@ class _Proposer:
     def __init__(self, broken=False):
         self.broken, self.calls = broken, []
 
-    def choose(self, hippocampal, cortical, temporal_chains_bias=None):
-        self.calls.append(temporal_chains_bias)
+    def choose(self, hippocampal, cortical, intent_pressure, temporal_chains_bias, prediction_pressure):
+        self.calls.append((intent_pressure, temporal_chains_bias, prediction_pressure))
         if self.broken:
             raise TypeError("inside")
         return "b"
 
 
 def test_choose_is_called_once_with_the_arguments_it_takes():
-    chains = {"a": 0.5}
-    extract = lambda selector: _agent(selector)._extract_selector_pressures([], [], {}, 1.0, chains, {})  # noqa: E731
+    pressures = ({"a": 0.1}, {"a": 0.5}, {"b": 0.2})
+    extract = lambda selector: _agent(selector)._extract_selector_pressures(  # noqa: E731
+        [], [], pressures[0], 1.0, pressures[1], pressures[2]
+    )
     selector = _Proposer()
     assert extract(selector) == {"a": 0.0, "b": 1.0}
-    assert selector.calls == [chains]
+    assert selector.calls == [pressures]
     selector = _Proposer(broken=True)
     with pytest.raises(TypeError, match="inside"):
         extract(selector)
-    assert selector.calls == [chains]
+    assert selector.calls == [pressures]
 
 
 # --- the seeder and the approval feedback: they skip a failed episode, and say so
@@ -242,6 +296,6 @@ def test_the_swarm_serves_shorter_agents():
         lambda: seen.append("step"),
     ):
         _swarm()._invoke_agent_step(types.SimpleNamespace(step=step), ["ctx"], -1.0)
-    for sleep in (lambda cycles: seen.append(cycles), lambda n: seen.append(n), lambda: seen.append("sleep")):
+    for sleep in (lambda *, cycles: seen.append(cycles), lambda n: seen.append(n), lambda: seen.append("sleep")):
         _swarm()._invoke_agent_sleep(types.SimpleNamespace(sleep=sleep), cycles=2)
     assert seen == [(["ctx"], -1.0), ["ctx"], "step", 2, 2, "sleep"]

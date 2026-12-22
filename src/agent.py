@@ -1278,6 +1278,8 @@ class Agent:
         # Store experience (immutable)
         base_encoding_strength = max(0.0, min(2.0, float(intensity)))
         encoding_strength = base_encoding_strength * (1.0 + (0.5 * max(0.0, min(1.0, ach_snapshot_for_step))))
+        # Until this episode is stored there is none to rate: feedback must not reach the episode of an earlier step.
+        self.last_episode_id = None
         store = self.hippocampus.store
         stored_experience = store(
             path,

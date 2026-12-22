@@ -1,3 +1,5 @@
+import pytest
+
 from nowa_validation.hippocampus_seeder import HippocampusSeeder, _word_to_events
 
 
@@ -104,3 +106,22 @@ def test_seed_colony_uses_same_corpus_for_all_agents():
     words_a = {exp.warriner_word for exp in agents[0].hippocampus.stored}
     words_b = {exp.warriner_word for exp in agents[1].hippocampus.stored}
     assert words_a == words_b
+
+
+@pytest.mark.parametrize("method", ["_store", "_reinforce"])
+def test_an_error_inside_the_hippocampus_is_not_retried(method):
+    calls = []
+
+    class Broken:
+        def store(self, path, **kwargs):
+            calls.append(kwargs)
+            raise TypeError("inside")
+
+        reinforce = store
+
+    kwargs = {"intensity": 0.8}
+    if method == "_store":
+        kwargs.update(reward=-0.8, encoding_strength=1.0)
+    with pytest.raises(TypeError, match="inside"):
+        getattr(HippocampusSeeder, method)(Broken(), "path", "consequence", **kwargs)
+    assert calls == [{"consequence": "consequence", **kwargs}]

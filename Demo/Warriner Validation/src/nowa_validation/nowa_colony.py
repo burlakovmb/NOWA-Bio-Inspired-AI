@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ._common import (
+    accepted_kwargs,
     clamp,
     ensure_core_src_on_path,
     mean,
@@ -527,20 +528,14 @@ class NOWAColony:
     ) -> None:
         if not hasattr(agent, "step"):
             return
-        try:
-            agent.step(
-                list(context_events or []),
-                reward=float(memory_reward),
-                intensity=float(intensity),
-                novelty=float(novelty),
-                conflict=float(conflict),
-                affective_inputs=dict(affective_inputs or {}),
-            )
-        except TypeError:
-            try:
-                agent.step(list(context_events or []), affective_inputs=dict(affective_inputs or {}))
-            except TypeError:
-                agent.step(list(context_events or []))
+        kwargs = {
+            "reward": float(memory_reward),
+            "intensity": float(intensity),
+            "novelty": float(novelty),
+            "conflict": float(conflict),
+            "affective_inputs": dict(affective_inputs or {}),
+        }
+        agent.step(list(context_events or []), **accepted_kwargs(agent.step, kwargs))
 
     @staticmethod
     def _tick_agent_decay(agent: Any) -> None:

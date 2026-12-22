@@ -14,8 +14,9 @@ from typing import Any, Callable, Dict, Mapping, Optional
 _LOG = logging.getLogger("nowa.call_compat")
 
 # Function -> names it takes as keywords, or None when it takes any. inspect.signature costs about 10 us, and the
-# agent asks on every step.
-_KEYWORDS: "weakref.WeakKeyDictionary[Any, Optional[frozenset]]" = weakref.WeakKeyDictionary()
+# agent asks on every step. Bound methods apart: the same function called directly also takes its first parameter.
+_FUNCTIONS: "weakref.WeakKeyDictionary[Any, Optional[frozenset]]" = weakref.WeakKeyDictionary()
+_METHODS: "weakref.WeakKeyDictionary[Any, Optional[frozenset]]" = weakref.WeakKeyDictionary()
 _REPORTED = set()
 
 
@@ -34,11 +35,12 @@ def _read_keywords(func: Callable[..., Any]) -> Optional[frozenset]:
 
 
 def _keywords(func: Callable[..., Any]) -> Optional[frozenset]:
-    key = getattr(func, "__func__", func)  # a bound method is a new object on every access
+    # A bound method is a new object on every access, its function is not.
+    cache, key = (_METHODS, func.__func__) if inspect.ismethod(func) else (_FUNCTIONS, func)
     try:
-        return _KEYWORDS[key]
+        return cache[key]
     except KeyError:
-        names = _KEYWORDS[key] = _read_keywords(func)
+        names = cache[key] = _read_keywords(func)
         return names
     except TypeError:  # not hashable or no weak references
         return _read_keywords(func)
@@ -51,7 +53,8 @@ def accepted_kwargs(func: Callable[..., Any], kwargs: Mapping[str, Any]) -> Dict
         return dict(kwargs)
     dropped = tuple(name for name in kwargs if name not in names)
     if dropped:
-        report = (getattr(func, "__qualname__", type(func).__name__), dropped)
+        owner = func if hasattr(func, "__qualname__") else type(func)
+        report = (f"{owner.__module__}.{owner.__qualname__}", dropped)
         if report not in _REPORTED:
             _REPORTED.add(report)
             _LOG.warning("%s does not take %s; called without", report[0], ", ".join(dropped))

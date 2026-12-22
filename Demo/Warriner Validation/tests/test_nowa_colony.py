@@ -1,3 +1,5 @@
+import pytest
+
 from nowa_validation.nowa_colony import NOWAColony
 from nowa_validation._common import population_sd
 from nowa_validation.word_stimulus_encoder import WordStimulusEncoder
@@ -231,3 +233,22 @@ def test_memory_top_k_filters_irrelevant():
     )
 
     assert v == 0.9
+
+
+def test_an_error_inside_step_does_not_repeat_the_step_without_the_reward():
+    calls = []
+
+    class Broken:
+        def step(self, context_events, reward=0.0, **kwargs):
+            calls.append(reward)
+            raise TypeError("inside")
+
+    class Short:
+        def step(self, context_events, reward):
+            calls.append(reward)
+
+    signal = dict(context_events=["word:war"], memory_reward=-0.8, affective_inputs={}, intensity=1.0, novelty=0.0, conflict=0.0)
+    with pytest.raises(TypeError, match="inside"):
+        NOWAColony._run_agent_step(Broken(), **signal)
+    NOWAColony._run_agent_step(Short(), **signal)
+    assert calls == [-0.8, -0.8]

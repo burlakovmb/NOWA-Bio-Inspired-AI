@@ -6,6 +6,7 @@ import random
 from typing import Any, Dict, List, Literal, Optional, Sequence
 
 from ._common import (
+    accepted_kwargs,
     clamp,
     ensure_core_src_on_path,
     normalize_warriner_records,
@@ -171,34 +172,18 @@ class HippocampusSeeder:
         reward: float,
         encoding_strength: float,
     ) -> Any:
-        try:
-            return hippocampus.store(
-                path,
-                consequence=consequence,
-                intensity=intensity,
-                reward=reward,
-                encoding_strength=encoding_strength,
-            )
-        except TypeError:
-            try:
-                return hippocampus.store(
-                    path,
-                    consequence=consequence,
-                    intensity=intensity,
-                    reward=reward,
-                )
-            except TypeError:
-                return hippocampus.store(path, consequence=consequence, intensity=intensity)
+        kwargs = {
+            "consequence": consequence,
+            "intensity": intensity,
+            "reward": reward,
+            "encoding_strength": encoding_strength,
+        }
+        return hippocampus.store(path, **accepted_kwargs(hippocampus.store, kwargs))
 
     @staticmethod
     def _reinforce(hippocampus: Any, path: Any, consequence: Any, intensity: float) -> Any:
-        try:
-            return hippocampus.reinforce(path, consequence=consequence, intensity=intensity)
-        except TypeError:
-            try:
-                return hippocampus.reinforce(path, consequence=consequence)
-            except TypeError:
-                return hippocampus.reinforce(path)
+        kwargs = {"consequence": consequence, "intensity": intensity}
+        return hippocampus.reinforce(path, **accepted_kwargs(hippocampus.reinforce, kwargs))
 
     @staticmethod
     def _attach_warriner_metadata(
