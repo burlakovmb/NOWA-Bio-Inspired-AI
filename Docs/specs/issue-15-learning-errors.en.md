@@ -1,0 +1,68 @@
+# Issue #15, part 2: an error in learning is visible, and no made-up number replaces the lost signal
+
+Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md)
+
+Part of #15. Does not close it. Baseline: `main` `7a8a79d` with [part 1](issue-15-type-error-retries.en.md) (#138).
+
+Code: `src/error_guard.py` (new), `src/agent.py`, `src/sleep.py`, `src/swarm.py`, `tests/conftest.py`. Tests: `tests/test_issue_15_learning_errors.py`. Results: [QA report](../qa/issue-15-learning-errors.en.md).
+
+---
+
+## 1. Problem
+
+The outcome record, the rating, the slow affect and the sleep sit inside broad `except Exception` handlers. They kept a live agent running, and they hid that a part of learning was gone. Some put a number of their own in place of the lost signal, and learning ran on it:
+
+| What failed | What the code went on with |
+| --- | --- |
+| Reading the value of the state, in a waking step | `Q = 0` under an empty state key: a full labile change of the wrong place |
+| Reading the values, in sleep | `Q = 0`, `V(s') = 0`: the bare reward became the prediction error |
+| The value of one successor action | The best of the others |
+| Reading the emotion of a step | A step without emotion, replayed in sleep as such |
+| The state change of a replayed episode | "No change": full causal credit |
+| The certainty of a value | "Certain": the gate fully open |
+| `reward_fn` of the swarm | A known outcome of `0`, counted for the action |
+
+## 2. The rule
+
+**No signal, no plastic change.** Synaptic plasticity needs its signal: a dopamine prediction error, a tag, a replayed trace. When the signal is missing, the synapse stays as it is. So the part that depends on a failed calculation does not run, and the rest of the step goes on.
+
+`src/error_guard.py`:
+
+- `NOWA_STRICT_ERRORS=1`: the error is raised. `tests/conftest.py` sets it.
+- Not set (production): a warning in the log `nowa.errors` that names the place and what was lost, with the traceback, once per place and exception type. The step goes on.
+- `WakingLearningError` is always raised. It exists only under `NOWA_STRICT_LEARNING`, which promises to raise it; the broad handlers used to swallow it.
+
+## 3. What changes
+
+- **Outcome of a step.** If it cannot be recorded, the episode stays as one with an unknown outcome: no labile Q, no Go/NoGo tag. A rating can still record it later. The mark "outcome recorded" is set last.
+- **Rating.** If it cannot be recorded, `apply_feedback_to_last_experience` returns `updated=False`, the episode keeps its previous outcome (its waking tag is gone), and the same rating can be given again. If only the replay metadata fails, the result carries the real prediction error, not the reward.
+- **Slow affect.** A step that cannot be read is not queued for the sleep. Before, it was queued without emotion, awake at `1.0` and at age `0`.
+- **Sleep.** An episode whose prediction error cannot be computed does not change the value table. Before, the sleep also broke off with the same error later in the replay.
+- **Dopamine in sleep.** The strength of a pattern is capped before it is written. A failed cap used to leave the pattern above the cap.
+- **External strategies.** One action with unreadable drives no longer takes the drives of all the others with it. Its own drives are not guessed.
+- **Swarm.** The signature of `reward_fn` is read before the call, as in part 1, and it is called once. If it fails, the agent gets no reward: the outcome is unknown.
+
+Without errors nothing changes.
+
+## 4. The values that stay, and what they stand for
+
+| Place | Value after an error | Counterpart |
+| --- | --- | --- |
+| Prediction error in sleep | `0.0` | No phasic dopamine: the synapse does not change |
+| Tag at capture | `0, 0` | No synaptic tag, nothing to capture. The sleep step still learns from the known outcome |
+| Affective gain at encoding | `1.0` | No modulatory signal: the unmodulated rate |
+| Acetylcholine of the step | The current level | A concentration stays when nothing changes it |
+| Causal credit in replay | None (distance `1.0`) | A transition that is not known links nothing |
+| Gate of the value certainty | Closed (variance `inf`) | An estimate of unknown certainty is not consolidated |
+| Order of consolidation | Last | Nothing marks the episode as salient |
+| Value of an action in a choice or a plan | `0.0` | An action without a learned value, as one never tried |
+| Exploration change after a replay | `0.0` | No signal, exploration at its baseline |
+| Chains formed in the cycle | `0` | A count for the statistics, not a parameter |
+
+## 5. Not in this part
+
+- The handlers of decision and affect outside learning: the choice pipeline in `Agent.step`, planning, the autonomous runtime, `evaluate_internal` in `src/autonomous_organism.py`. That is part 3. The value of an action in a choice and in planning is here only because it is read by the same function.
+- Handlers that read optional or saved data, and those of the windows and of `storage.py`.
+- Numbers that are not finite. They raise no exception, so no handler sees them.
+- `Agent._remember_bg_outcome` and `Agent._apply_outcome_to_habits` have such handlers, but nothing calls them.
+- A swarm without `reward_fn` still gives every agent a known outcome of `0` on each tick.
