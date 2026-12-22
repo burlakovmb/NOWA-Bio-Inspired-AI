@@ -29,9 +29,11 @@ def _link_pair(a: ChinchillaAgent, b: ChinchillaAgent, affinity_ab: float, affin
 
 
 def test_tc03_allogroom_increases_affinity_and_can_create_bond() -> None:
-    runner = SimulationRunner()
-    a0 = ChinchillaAgent(sex="F", position="floor")
-    a1 = ChinchillaAgent(sex="M", position="floor")
+    # Whether the two meet and choose grooming within 300 s depends on the draw:
+    # without seeds about 3 runs in 100 end without a single groom.
+    runner = SimulationRunner(seed=1)
+    a0 = ChinchillaAgent(sex="F", position="floor", rng_seed=2)
+    a1 = ChinchillaAgent(sex="M", position="floor", rng_seed=3)
     _link_pair(a0, a1, affinity_ab=0.35, affinity_ba=0.35)
     a0.social_drive = 0.95
     a1.social_drive = 0.95

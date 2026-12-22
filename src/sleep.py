@@ -3683,6 +3683,32 @@ class SleepManager:
             pass
         return False
 
+    def _chain_contribution(self, exp) -> float:
+        """What one experience adds to the net_affect of a chain that shares an event with it.
+
+        With a consequence: the number of 'feedback:X', and 0 for any other one. Without: the known reward, else the
+        raw reward clipped to [-1, 1] unless it is about 0, else a tenth of the intensity.
+        """
+        if getattr(exp, 'consequence', None) and exp.consequence is not None:
+            name = getattr(exp.consequence, 'name', '')
+            if name.startswith('feedback:'):
+                try:
+                    return float(name.split(':', 1)[1])
+                except Exception:
+                    pass
+            return 0.0
+        if self._episode_reward_known(exp):
+            return float(self._offline_reward(exp))
+        raw_rew = getattr(exp, "reward", None)
+        if raw_rew is not None:
+            try:
+                rew_v = float(raw_rew)
+                if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
+                    return max(-1.0, min(1.0, rew_v))
+            except (TypeError, ValueError):
+                pass
+        return exp.intensity * 0.1
+
     def _form_chains_from_recent(self, max_recent: int = 50, min_len: int = 2, max_len: int = 7) -> int:
         """Create/update TemporalChains from recent hippocampal experiences.
 
@@ -3698,8 +3724,12 @@ class SleepManager:
 
         # Build a flat sequence of event names from recent experiences
         flat_events = []
-        for exp in recent:
-            flat_events.extend(list(exp.path.signature()))
+        # Event name -> bit mask of the recent experiences that contain it (bit j: recent[j]).
+        episodes_with = {}
+        for j, exp in enumerate(recent):
+            for name in exp.path.signature():
+                flat_events.append(name)
+                episodes_with[name] = episodes_with.get(name, 0) | (1 << j)
 
         # DEBUG: If no events found, try building from path more carefully
         if not flat_events:
@@ -3712,44 +3742,29 @@ class SleepManager:
         if not flat_events:
             return 0
 
+        # A window's net_affect depends only on which experiences share an event with it, so it is summed once per
+        # such set. The sum goes in the order of ``recent``: float addition is not associative.
+        contributions = {}
+        net_by_episodes = {}
+
         # For each possible subsequence window length, create chains
         for L in range(min_len, max_len + 1):
             for i in range(0, max(0, len(flat_events) - L + 1)):
                 subseq = tuple(flat_events[i:i+L])
-                # Compute a crude net_affect: use consequence if present else intensity
-                # If consequence looks like 'feedback:X' derive numeric reward
-                net = 0.0
-                # try to find consequence in the experiences that contributed
-                # we approximate by checking events in subseq for consequence tokens
-                # otherwise fall back to mean intensity of recent experiences
-                for exp in recent:
-                    if any(e in subseq for e in exp.path.signature()):
-                        if getattr(exp, 'consequence', None) and exp.consequence is not None:
-                            name = getattr(exp.consequence, 'name', '')
-                            if name.startswith('feedback:'):
-                                try:
-                                    val = float(name.split(':', 1)[1])
-                                    net += val
-                                except Exception:
-                                    pass
-                        elif self._episode_reward_known(exp):
-                            net += float(self._offline_reward(exp))
-                        else:
-                            raw_rew = getattr(exp, "reward", None)
-                            has_signed_rew = False
-                            if raw_rew is not None:
-                                try:
-                                    rew_v = float(raw_rew)
-                                    if math.isfinite(rew_v) and abs(rew_v) > 1e-12:
-                                        net += max(-1.0, min(1.0, rew_v))
-                                        has_signed_rew = True
-                                except (TypeError, ValueError):
-                                    pass
-                            if not has_signed_rew:
-                                net += exp.intensity * 0.1
-
-                # normalize net by number of contributing exps
-                net = net / max(1.0, len(recent))
+                episodes = 0
+                for name in subseq:
+                    episodes |= episodes_with.get(name, 0)
+                net = net_by_episodes.get(episodes)
+                if net is None:
+                    net = 0.0
+                    for j, exp in enumerate(recent):
+                        if episodes >> j & 1:
+                            if j not in contributions:
+                                contributions[j] = self._chain_contribution(exp)
+                            net += contributions[j]
+                    # over all recent experiences, not only the contributing ones
+                    net = net / max(1.0, len(recent))
+                    net_by_episodes[episodes] = net
 
                 self.chain_memory.add_or_update(subseq, net)
                 updated += 1
