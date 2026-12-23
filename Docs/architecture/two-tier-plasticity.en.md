@@ -78,7 +78,7 @@ Only the sleep path opens the guard for learning. `SleepManager._apply_replay_td
 3. **Sleep** when your application’s schedule says so: `agent.sleep(cycles=...)`. Without sleep, stable memory never updates (by design).
 4. **Register channels** for new actions: `register_action_channel(action_id)` (stable seeding under `initializing()`).
 5. **After load**, wrap any manual stable seeding in `with initializing(): ...`.
-6. **Tests / CI:** set `NOWA_STRICT_LEARNING=1` to catch accidental stable writes while awake, and `NOWA_STRICT_ERRORS=1` to catch errors that take away a learning step.
+6. **Tests / CI:** set `NOWA_STRICT_LEARNING=1` to catch accidental stable writes while awake, and `NOWA_STRICT_ERRORS=1` to catch errors that take away a learning step or an input of a decision.
 
 `PlasticityConfig` is persisted in agent save/load with the labile layer and host clock.
 

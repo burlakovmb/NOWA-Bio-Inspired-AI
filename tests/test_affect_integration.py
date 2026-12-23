@@ -22,7 +22,7 @@ class TestAgentAffectiveIntegration:
     
     def setup_method(self):
         """Setup mock components for Agent"""
-        self.mock_hippocampus = Mock()
+        self.mock_hippocampus = Mock(spec=["activate", "store", "get_statistics"])
         self.mock_hippocampus.activate.return_value = []
         self.mock_hippocampus.store.return_value = None
         self.mock_hippocampus.get_statistics.return_value = {"active": 0}

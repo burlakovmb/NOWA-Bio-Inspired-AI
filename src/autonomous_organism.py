@@ -685,6 +685,7 @@ class InternalSimulationLoop:
                         return selected
         except Exception:
             report_error("Organism imagined pressures", "the pressures of the actions in an imagined choice")
+            return NO_ACTION
 
         # Strictly hypothetical proposal path; never call selector on live state.
         try:
@@ -700,6 +701,7 @@ class InternalSimulationLoop:
                     return self._extract_action_name(out, str(hypothetical_state.get("active_drive", "state")))
         except Exception:
             report_error("Organism proposal", "the proposed action of an imagined choice")
+            return NO_ACTION
 
         try:
             if hasattr(core, "choose"):
@@ -724,6 +726,7 @@ class InternalSimulationLoop:
                     return self._extract_action_name(out, str(hypothetical_state.get("active_drive", "state")))
         except Exception:
             report_error("Organism imagined choice", "the chosen action of an imagined choice")
+            return NO_ACTION
         if inferred:
             return inferred
         return ""

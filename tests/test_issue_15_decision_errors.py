@@ -16,6 +16,7 @@ import error_guard
 import hippocampal_imagine_engine
 from affective_space import AffectiveSpace
 from agent import Agent
+from autonomous_organism import AXES
 from basal_ganglia import NO_ACTION
 from cortex import CortexMemory
 from hippocampus import NOWAHippocampus
@@ -104,6 +105,21 @@ def _module_class(name):
     return lambda monkeypatch, agent: monkeypatch.setattr(agent_module, name, _broken)
 
 
+def _uncertain_episodes(monkeypatch, agent):
+    for episode in agent.hippocampus.experiences:
+        episode.expectation_confidence_score, episode.expected_reward_var = 0.0, Unreadable()
+
+
+def _uncertain_value(monkeypatch, agent):
+    for episode in agent.hippocampus.experiences:
+        episode.expectation_confidence_score, episode.expected_reward_var = 0.0, 1.0
+    agent.value_layer.last_confidence_score, agent.value_layer.last_expected_reward_var = 0.0, Unreadable()
+
+
+def _strategy_weight(monkeypatch, agent):
+    agent.selector.action_metadata["b"]["strategy_weight"] = Unreadable()
+
+
 def _replay_causality(monkeypatch, agent):
     agent.sleep_manager.last_sleep_replay_stats = {"replay_causality_mean": Unreadable()}
 
@@ -152,6 +168,11 @@ PARTS = {
         lambda agent: agent._estimate_pattern_completion_confidence(["new"], []),
     ),
     "Choice selector pressures": ("selector.compute_pressures", _decide),
+    "Choice predicted pressure": (
+        None,
+        lambda agent: agent.selector.compute_pressures([], [], prediction_pressure={"a": Unreadable()}),
+    ),
+    "Choice strategy weights": (_strategy_weight, _decide),
     "Choice affective weights": ("affective_space.rank_weights", _decide),
     "Choice recalled emotion": (
         "affective_space.recall_trace",
@@ -170,6 +191,8 @@ PARTS = {
         lambda agent: agent._estimate_action_reward_from_memory("a", {}, agent.hippocampus.experiences),
     ),
     "Planning similar episodes": (_similarity(agent_module), _plan),
+    "Planning episode certainty": (_uncertain_episodes, _plan),
+    "Planning certainty": (_uncertain_value, _plan),
     "Planning cost": ("affective_space.rank_weights", _plan),
     "Imagined state value": ("value_layer.get_value", _plan),
     "Imagined state similarity": (_similarity(hippocampal_imagine_engine), _plan),
@@ -274,6 +297,92 @@ def _spy(monkeypatch, owner, name):
     return calls
 
 
+REST = AffectiveSpace().rank_weights()
+
+# place: what breaks, and the answer that has the same meaning: at rest, or no signal
+SAME_AS = {
+    "Choice regulation": {"emotional_regulation.snapshot": {}},
+    "Choice sequence bias": {"sleep_manager.chain_memory.match_bias": {}},
+    "Choice prediction": {"prediction_layer.predict": {}},
+    "Prediction neuromodulators": {"neuromodulators.snapshot": {}},
+    "Choice last prediction error": {"value_layer.snapshot": {}},
+    "Choice exploration coupling": {"value_layer.compute_exploration_coupling": 0.0},
+    "Choice affective weights": {"affective_space.rank_weights": REST, "affective_space.decision_bias": {}},
+    "Choice recalled emotion": {"affective_space.recall_trace": None},
+    "Imagined state value": {"value_layer.get_value": 0.0},
+    "Planning cost": {"affective_space.rank_weights": {"cost_aversion": 0.0}},
+}
+
+
+@pytest.mark.parametrize("place", SAME_AS)
+def test_a_lost_input_is_the_same_as_no_signal(production, monkeypatch, place):
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    broken, silent = _lived(), _lived()
+    heard = []
+    for agent in (broken, silent):
+        for path, answer in SAME_AS[place].items():
+            *owners, name = path.split(".")
+            owner = agent
+            for step in owners:
+                owner = getattr(owner, step)
+            monkeypatch.setattr(owner, name, _broken if agent is broken else lambda *a, answer=answer, **k: answer)
+        if place.startswith("Choice") or place.startswith("Prediction"):
+            gate = _spy(monkeypatch, agent.basal_ganglia, "process")
+            arbitration = _spy(monkeypatch, agent.decision_arbitrator, "arbitrate")
+            _decide(agent)
+            assert gate and arbitration
+            heard.append((gate, arbitration))
+        else:
+            heard.append(_plan(agent))
+    assert heard[0] == heard[1]
+
+
+# place: what the call of PARTS gives back
+GIVES = {
+    "Choice threat": 0.0,
+    "Choice pattern completion": 0.0,
+    "Choice recalled emotion": [],
+    "Organism recall": [],
+    "Organism hypotheses": [],
+    "Organism habits": {},
+    "Organism imagined affect": {"axes": dict.fromkeys(AXES, 0.0)},
+    "Organism speech": "[speech:curiosity]",
+}
+
+
+@pytest.mark.parametrize("place", GIVES)
+def test_a_lost_part_gives_nothing(production, monkeypatch, place):
+    breaks, call = PARTS[place]
+    agent = _lived()
+    if callable(breaks):
+        breaks(monkeypatch, agent)
+    else:
+        _break(monkeypatch, agent, breaks)
+    assert call(agent) == GIVES[place]
+
+
+def test_a_lost_part_leaves_what_is_known(production, monkeypatch):
+    agent = _lived()
+    agent.affect_state.threat = 0.4
+    agent.affective_space.axes["stress"] = Unreadable()
+    assert agent._compute_bg_aversive_signal() == 0.4
+
+    organism = agent.autonomous_runtime
+    organism.decision_engine = SimpleNamespace(speech_relevance=_broken)
+    assert organism._speech_relevance("curiosity", {"relevance_score": 0.3}) == 0.3
+
+    _break(monkeypatch, agent, "value_layer.encoder.encode")
+    state = {"context_signature": "ctx", "action": "a", "consequence": "won"}
+    engine = hippocampal_imagine_engine.HippocampalImagineEngine()
+    assert engine._state_signature(state, agent.value_layer) == "ctx|a|won"
+
+    legacy = agent.affect_state.get_action_pressure_modifier()
+    _break(monkeypatch, agent, "affective_space.decision_bias")
+    assert agent._compute_affective_space_modifier() == legacy != 1.0
+    _break(monkeypatch, agent, "affect_state.get_action_pressure_modifier")
+    assert agent._compute_affective_space_modifier() == 1.0
+
+
 def test_an_unreadable_affect_leaves_the_caution_of_an_affect_at_rest(production, monkeypatch):
     """The caution was 0: an agent that lost its affect was fearless."""
     rest = AffectiveSpace().rank_weights()
@@ -324,13 +433,39 @@ def test_action_stability_that_was_read_in_part_is_not_used(production, monkeypa
     assert calls[0]["action_stability_mean"] is None
 
 
-def test_a_failed_selector_gives_no_action_an_advantage(production, monkeypatch):
-    """``choose`` was asked instead, and its answer got the full pressure of 1."""
+def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):
+    """``choose`` was asked instead, and its answer got the full pressure of 1.
+
+    The optimistic prior of a new context is not for a lost signal either.
+    """
     agent = _lived()
     monkeypatch.setattr(agent.selector, "compute_pressures", _broken)
     monkeypatch.setattr(agent.selector, "choose", lambda *args, **kwargs: "a")
-    pressures = agent._extract_selector_pressures([], [], {}, 1.0, None, None)
-    assert pressures == {"a": 0.0, "b": 0.0}
+    calls = _spy(monkeypatch, agent.basal_ganglia, "process")
+    _decide(agent)
+    # What is left is the learned value of each action. The prior is above 0.1.
+    assert set(calls[0]["pressure_vector"]) == {"a", "b"}
+    assert max(map(abs, calls[0]["pressure_vector"].values())) < 0.01
+
+
+def test_a_new_context_still_gets_its_prior(monkeypatch):
+    agent = _lived()
+    monkeypatch.setattr(agent.selector, "compute_pressures", lambda *args, **kwargs: {"a": 0.0, "b": 0.0})
+    calls = _spy(monkeypatch, agent.basal_ganglia, "process")
+    _decide(agent)
+    assert min(calls[0]["pressure_vector"].values()) > 0.1
+
+
+@pytest.mark.parametrize("breaks", ["predictions", "strategies"])
+def test_a_bias_of_the_selector_is_added_for_every_action_or_for_none(production, breaks):
+    """The actions before the unreadable number got it, the ones after it did not."""
+    selector = ActionSelector(actions=["a", "b"])
+    plain = selector.compute_pressures([], [], intent_pressure={"a": 0.3})
+    predictions = {"a": 0.5, "b": Unreadable()} if breaks == "predictions" else None
+    if breaks == "strategies":
+        selector.action_metadata["a"]["strategy_weight"] = 0.9
+        selector.action_metadata["b"]["strategy_weight"] = Unreadable()
+    assert selector.compute_pressures([], [], intent_pressure={"a": 0.3}, prediction_pressure=predictions) == plain
 
 
 def test_a_failed_recall_leaves_no_older_emotion_for_the_commit(production, monkeypatch):
@@ -363,6 +498,34 @@ def test_an_episode_that_cannot_be_compared_takes_no_part_in_planning(production
     assert agent._filter_similar_action_experiences({}, episodes) == []
 
 
+@pytest.mark.parametrize("breaks", [_uncertain_episodes, _uncertain_value])
+def test_an_unknown_certainty_is_not_certainty(production, monkeypatch, breaks):
+    """The certainty was 1, and the plan changed the pressures."""
+    agent = _lived()
+    assert _plan(agent)[0] != {"a": 0.1, "b": 0.1}
+    breaks(monkeypatch, agent)
+    assert _plan(agent)[0] == {"a": 0.1, "b": 0.1}
+
+
+def test_an_episode_that_cannot_be_read_takes_no_part_in_imagination(production, monkeypatch):
+    """It counted for every action, and an episode that was not compared passed a threshold of 0."""
+    agent = _lived()
+    engine = hippocampal_imagine_engine.HippocampalImagineEngine(similarity_threshold=0.0)
+    episode = agent.hippocampus.experiences[0]
+
+    def candidates(one):
+        return engine._select_candidates(
+            current_state=episode.value_state_snapshot, experiences=[one], value_layer=None, action_id="a"
+        )
+
+    unread = SimpleNamespace(path=UNREADABLE_EPISODE.path, value_state_snapshot=episode.value_state_snapshot)
+    known = SimpleNamespace(replay_action_id="a", value_state_snapshot=episode.value_state_snapshot)
+    assert candidates(known) == [known]
+    assert candidates(unread) == []
+    monkeypatch.setattr(hippocampal_imagine_engine, "state_similarity", _broken)
+    assert candidates(known) == []
+
+
 @pytest.mark.parametrize("owner", ["affective_space", "affect_state"])
 def test_the_temporal_levels_take_a_whole_step_or_nothing(production, monkeypatch, caplog, owner):
     agent = _lived()
@@ -387,6 +550,17 @@ def test_a_failed_gate_opens_for_no_imagined_action(production, monkeypatch):
     agent = _lived()
     _break(monkeypatch, agent, "basal_ganglia.process")
     assert _loop(agent)._propose_action(IMAGINED) == NO_ACTION
+
+
+@pytest.mark.parametrize("breaks", ["compute_pressures", "propose", "choose"])
+def test_a_failed_imagined_choice_is_no_action(production, breaks):
+    """The next way to an action was tried, down to the hypothesis itself, and it went past the gate."""
+    loop = _loop(_lived())
+    core = {"propose": lambda state: "a", "choose": lambda *args, **kwargs: "a"}
+    if breaks == "choose":
+        del core["propose"]
+    loop.cognitive_core = SimpleNamespace(**{**core, breaks: _broken})
+    assert loop._propose_action(IMAGINED, hypothesis="b") == NO_ACTION
 
 
 # --- the call is made once, as in test_issue_15_no_typeerror_retry.py

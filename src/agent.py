@@ -578,12 +578,17 @@ class Agent:
             chain_bias=chain_bias,
             prediction_pressure=prediction_pressure,
         )
+        cortex_lost = pressure_vector is None
+        if cortex_lost:
+            # No cortical input. The prior below is for a new context, not for a lost signal.
+            pressure_vector = {str(action): 0.0 for action in getattr(self.selector, "actions", None) or []}
         # Bootstrap weak context-conditioned pressure when cognitive evidence
         # is absent. This keeps behavior responsive to context while still
         # allowing NO_ACTION in fully neutral/no-input states.
         if (
             isinstance(pressure_vector, dict)
             and pressure_vector
+            and not cortex_lost
             and not any(abs(float(v)) > 1e-12 for v in pressure_vector.values())
             and list(context_events or [])
         ):
@@ -1806,7 +1811,8 @@ class Agent:
         affect_modifier: float,
         chain_bias: dict,
         prediction_pressure: dict,
-    ) -> dict:
+    ) -> Optional[dict]:
+        """``None`` when the pressures are lost to an error."""
         selector = self.selector
         if hasattr(selector, "compute_pressures"):
             try:
@@ -1822,7 +1828,7 @@ class Agent:
                     return dict(pressures_out or {})
             except Exception:
                 report_error("Choice selector pressures", "the cortical pressure of every action in this choice")
-                return {str(action): 0.0 for action in getattr(selector, "actions", None) or []}
+                return None
 
         # Backward compatibility: if selector lacks compute_pressures, use choose()
         # only as proposer and still pass through mandatory BG+Thalamic pipeline.
@@ -2702,14 +2708,13 @@ class Agent:
             for exp in action_experiences:
                 try:
                     exp_confidence = float(getattr(exp, "expectation_confidence_score", 0.0))
-                except Exception:
-                    exp_confidence = 0.0
-                if exp_confidence <= 1e-12:
-                    try:
+                    if exp_confidence <= 1e-12:
                         exp_var = max(0.0, float(getattr(exp, "expected_reward_var", 0.0)))
-                    except Exception:
-                        exp_var = 0.0
-                    exp_confidence = max(0.0, min(1.0, 1.0 - exp_var))
+                        exp_confidence = max(0.0, min(1.0, 1.0 - exp_var))
+                except Exception:
+                    report_error("Planning episode certainty", "the certainty of an episode in planning")
+                    confidence_values.append(0.0)
+                    continue
                 if exp_confidence > 1e-12:
                     confidence_values.append(max(0.0, min(1.0, exp_confidence)))
             if confidence_values:
@@ -2722,14 +2727,12 @@ class Agent:
             else:
                 try:
                     confidence = float(getattr(value_layer, "last_confidence_score", 0.0))
-                except Exception:
-                    confidence = 0.0
-                if confidence <= 1e-12:
-                    try:
+                    if confidence <= 1e-12:
                         reward_var = max(0.0, float(getattr(value_layer, "last_expected_reward_var", 0.0)))
-                    except Exception:
-                        reward_var = 0.0
-                    confidence = max(0.0, min(1.0, 1.0 - reward_var))
+                        confidence = max(0.0, min(1.0, 1.0 - reward_var))
+                except Exception:
+                    report_error("Planning certainty", "the certainty of the learned value in planning")
+                    confidence = 0.0
             confidence = max(0.0, min(1.0, confidence))
             if confidence < confidence_floor:
                 continue
@@ -5180,7 +5183,7 @@ class Agent:
             self._project_legacy_affect_from_affective_space(blend=0.3)
             return dict(tick or {})
         except Exception:
-            report_error("Autonomy tick", "this tick of the autonomous life")
+            report_error("Autonomy tick", "the rest of this tick of the autonomous life")
             return {}
 
     def get_autonomous_state(self) -> dict:

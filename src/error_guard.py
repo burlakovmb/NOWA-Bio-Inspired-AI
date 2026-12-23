@@ -1,4 +1,4 @@
-"""Report a learning step that an internal error took away, instead of hiding it (issue #15).
+"""Report the part of a step that an internal error took away, instead of hiding it (issue #15).
 
 A broad handler keeps a live agent running when one part of a step fails. It must not hide that the part is lost.
 
