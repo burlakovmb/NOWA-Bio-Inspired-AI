@@ -11,6 +11,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from error_guard import report_error
 from value_layer import ValueLayer, state_similarity
 
 
@@ -305,7 +306,7 @@ class HippocampalImagineEngine:
                 try:
                     last_state_value = float(value_layer.get_value(last_state))
                 except Exception:
-                    last_state_value = 0.0
+                    report_error("Imagined state value", "the learned value of the last state of an imagined path")
             value_estimate = float(
                 reward_total
                 + (self.goal_bias * last_state_value)
@@ -503,6 +504,7 @@ class HippocampalImagineEngine:
                 )
             )
         except Exception:
+            report_error("Imagined state similarity", "an episode in imagination: its state was not compared")
             return 0.0
 
     def _select_candidates(
@@ -626,7 +628,7 @@ class HippocampalImagineEngine:
                 if token.startswith("action:"):
                     return token.split(":", 1)[1]
         except Exception:
-            return ""
+            report_error("Imagined episode action", "an episode in imagination: its action was not read")
         return ""
 
     def _state_signature(self, state: Optional[Mapping[str, Any]], value_layer: Optional[ValueLayer]) -> str:
@@ -637,7 +639,7 @@ class HippocampalImagineEngine:
             try:
                 return str(layer.encoder.encode(state))
             except Exception:
-                pass
+                report_error("Imagined state key", "the learned key of an imagined state")
         context_signature = str(state.get("context_signature", "")).strip()
         action = str(state.get("action", "")).strip()
         consequence = str(state.get("consequence", "")).strip()

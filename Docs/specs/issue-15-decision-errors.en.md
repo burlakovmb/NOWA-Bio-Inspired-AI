@@ -1,0 +1,82 @@
+# Issue #15, part 3: an error in a decision is visible, and the lost input is not replaced with a made-up signal
+
+Русская версия: [issue-15-decision-errors.ru.md](issue-15-decision-errors.ru.md)
+
+Part of #15. Baseline: [part 2](issue-15-learning-errors.en.md), which brought `src/error_guard.py` and `NOWA_STRICT_ERRORS`.
+
+Code: `src/agent.py`, `src/autonomous_organism.py`, `src/hippocampal_imagine_engine.py`, `src/prediction_layer.py`. Tests: `tests/test_issue_15_decision_errors.py`. Results: [QA report](../qa/issue-15-decision-errors.en.md).
+
+---
+
+## 1. The problem
+
+The choice in `Agent.step`, planning, imagination and the autonomous life have the same broad handlers as the learning path had. The agent went on without an input of the decision and said nothing. In some places it went on with a signal that nobody had sent:
+
+| What failed | What the code went on with |
+| --- | --- |
+| The affective weights of a choice | Caution `0`: a fearless agent. At rest the caution is `0.65` |
+| The same for organs that write or cannot be undone | The full pressure, nothing holds the action back |
+| Conflict monitoring, before it read the stress | Stress `0` in the choice between habit and deliberation |
+| The arbitration between habit and deliberation | Uncertainty `0`, reliability `1`: sure of a choice it had not weighed |
+| The selector, when it also has a working `choose` | The answer of `choose` with the full pressure `1` |
+| The basal ganglia in an imagined choice | The strongest pressure, past the gate |
+| The expected effect of an imagined action | Relief of the active drive by `0.10` |
+| A tick of the autonomous life, a broken invariant included | An empty tick |
+
+## 2. The rule
+
+The rule of part 2, for a decision: **a lost input has no influence on the choice, and the agent does not act as if a signal had come.** If a value is needed, it is the resting state, the last known state, or "no action".
+
+The errors are reported by `report_error`, as in part 2: `NOWA_STRICT_ERRORS=1` raises them, otherwise there is one warning in `nowa.errors` per place and exception type. Part 3 adds 52 places. Their names start with `Choice`, `Planning`, `Imagined`, `Prediction`, `Autonomy` and `Organism`.
+
+## 3. What changes
+
+- **Affect.** If the affective weights cannot be read, the caution (`0.65`) and the novelty seeking (`0.5`) of an affect at rest are used, in a choice and for organs.
+- **Stress** is read before the conflict monitoring, so an error there does not hide it.
+- **Arbitration.** After an error the habits decide, as before. The uncertainty and the reliability in the state of the agent keep their last values.
+- **Selector.** If `compute_pressures` fails, no action gets a cortical pressure. Habits, learned values and the gate decide. `choose` is asked only when a selector has no `compute_pressures`. With `ActionSelector` such an error used to end the step.
+- **Planning.** An episode whose state cannot be compared takes no part. Before, it had the similarity `0` and passed a threshold of `0`.
+- **Recalled affect.** After an error the impulses of an earlier step do not reach the commit of this one.
+- **Temporal levels** get the affect of a step as a whole or not at all.
+- **Imagined choice.** If the gate fails, the answer is `NO_ACTION`. If the effect of an action is unknown because of an error, no relief is expected.
+- **Short signatures.** `recall` of the memory and `evaluate_internal` are read before the call, as in part 1, and are called once. A `TypeError` inside `evaluate_internal` is now in the failure log with its text, not as `signature_mismatch`.
+- **Fewer handlers.** Two handlers around the affect axes in `Agent.step` are gone. They could not run: an axis that is not a number ends the step earlier.
+
+Without errors nothing changes.
+
+## 4. The values that stay, and what they stand for
+
+| Place | Value after an error | Counterpart |
+| --- | --- | --- |
+| Affective weights in a choice | Caution `0.65`, novelty seeking `0.5`, speed `0` | Affect at rest |
+| Affect in the pressure of the actions | The last projection to the older affect state, then `1.0` | A state stays when nothing changes it; no modulation |
+| Affect in an internal cycle and in a tick | Every axis `0` | Affect at rest |
+| Stress | The last projected threat, then `0` | No aversive signal |
+| Emotional regulation | Neutral factors | No modulation |
+| Novelty sensitivity | The current one | A state stays when nothing changes it |
+| Sequences, prediction, pattern completion, reward predictions | None | Nothing recalled |
+| Neuromodulators in the prediction | `0` | No modulatory signal |
+| Pressures of the selector | `0` for every action | No cortical input, the striatal habit is left |
+| Stability of the actions, causality of the last sleep | None | Unknown: no part in the arbitration |
+| Conflict monitoring | No control, the regulation alone | No conflict signal |
+| Mode of the choice | Habitual | Without the prefrontal arbitration the habit controls |
+| Uncertainty and reliability | The last ones | An estimate stays when nothing updates it |
+| Exploration change | `0` | No signal, exploration at its baseline |
+| Planning | The pressures as they were | The choice without deliberation |
+| Cost in planning | None for all actions | The same for every action, so their order does not change |
+| Value of the last imagined state | `0` | A state without a learned value |
+| Key of an imagined state | Context, action and consequence as text | The state itself, without the learned generalization |
+| Habits in an imagined choice | None | No habit |
+| Imagined action after a failed gate | `NO_ACTION` | The gate stays closed |
+| Expected effect | No change of affect and drives | No prediction, no expected relief |
+| Hypotheses, memories of a cycle | None | Nothing recalled |
+
+An affect step, a memory decay or a sleep pressure that fails is lost for that tick: the state stays as it was. Without its evaluator a speech gets the relevance of the internal cycle, and without its words a placeholder text. If the autonomous life cannot start, the agent lives by its steps alone.
+
+## 5. Not in this part
+
+- `internal_affect_apply_failed`, `internal_decision_eval_failed` and `affect_regulation_failed`. These three errors are already in the failure log of the organism, and an existing test expects the tick to go on. They stay so in the strict mode too.
+- Handlers that turn a number of an episode, a save or the caller into `float`, and those of optional parts, of snapshots for the windows, of `storage.py` and of the asynchronous environment.
+- Statistics: the history for the fitness, the counts of imagined paths.
+- The life cycle of the swarm (births, deaths, signals, context): `src/swarm.py`, near #24.
+- Inputs that are not finite numbers. They raise no exception.

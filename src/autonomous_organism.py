@@ -9,6 +9,8 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 
 from simulation_utility import compute_drive_utility_components
 from basal_ganglia import NO_ACTION
+from call_compat import accepts_call
+from error_guard import report_error
 
 
 # GUI and diagnostics read the latest organism tick. Older ticks repeat
@@ -420,16 +422,17 @@ class InternalSimulationLoop:
             if hasattr(m, "recall_by_drive"):
                 result = m.recall_by_drive(active_drive, limit=self.max_active_memory_recalls)
             elif hasattr(m, "recall"):
-                try:
-                    result = m.recall(active_drive=active_drive, limit=self.max_active_memory_recalls)
-                except TypeError:
+                by_drive = {"active_drive": active_drive, "limit": self.max_active_memory_recalls}
+                if accepts_call(m.recall, **by_drive):
+                    result = m.recall(**by_drive)
+                else:
                     result = m.recall(self.max_active_memory_recalls)
             elif hasattr(m, "activate"):
                 result = m.activate([active_drive])
             elif hasattr(m, "experiences"):
                 result = list(getattr(m, "experiences", []))[-self.max_active_memory_recalls :]
         except Exception:
-            result = None
+            report_error("Organism recall", "the memories of this internal cycle")
         return self._as_list(result)[: self.max_active_memory_recalls]
 
     def _extract_vector(self, item: Any) -> Dict[str, float]:
@@ -538,6 +541,7 @@ class InternalSimulationLoop:
         try:
             snap = self.affective_core.snapshot()
         except Exception:
+            report_error("Organism imagined affect", "the current affect in this internal cycle")
             snap = {}
         if not isinstance(snap, Mapping):
             snap = {}
@@ -563,7 +567,7 @@ class InternalSimulationLoop:
                     self.cognitive_core.generate_hypotheses(active_drive=active_drive, recalls=list(recalls))
                 )
         except Exception:
-            hypotheses = []
+            report_error("Organism hypotheses", "the hypotheses of this internal cycle")
         return list(hypotheses or [])
 
     def _extract_action_name(self, hypothesis: Any, active_drive: str) -> str:
@@ -603,6 +607,7 @@ class InternalSimulationLoop:
         try:
             out = self.habit_strength_provider(list(action_ids or []))
         except Exception:
+            report_error("Organism habits", "the habits in an imagined choice")
             return {}
         if not isinstance(out, Mapping):
             return {}
@@ -645,7 +650,8 @@ class InternalSimulationLoop:
                 )
             )
         except Exception:
-            return ""
+            report_error("Organism gate", "the basal ganglia in an imagined choice")
+            return NO_ACTION
 
     def _propose_action(self, hypothetical_state: Mapping[str, Any], hypothesis: Optional[Any] = None) -> str:
         core = self.cognitive_core
@@ -678,7 +684,7 @@ class InternalSimulationLoop:
                     if selected:
                         return selected
         except Exception:
-            pass
+            report_error("Organism imagined pressures", "the pressures of the actions in an imagined choice")
 
         # Strictly hypothetical proposal path; never call selector on live state.
         try:
@@ -693,7 +699,7 @@ class InternalSimulationLoop:
                 if isinstance(out, Mapping):
                     return self._extract_action_name(out, str(hypothetical_state.get("active_drive", "state")))
         except Exception:
-            pass
+            report_error("Organism proposal", "the proposed action of an imagined choice")
 
         try:
             if hasattr(core, "choose"):
@@ -717,7 +723,7 @@ class InternalSimulationLoop:
                 if isinstance(out, Mapping):
                     return self._extract_action_name(out, str(hypothetical_state.get("active_drive", "state")))
         except Exception:
-            pass
+            report_error("Organism imagined choice", "the chosen action of an imagined choice")
         if inferred:
             return inferred
         return ""
@@ -742,7 +748,8 @@ class InternalSimulationLoop:
                         if isinstance(incoming, Mapping):
                             effect.update(dict(incoming))
             except Exception:
-                pass
+                report_error("Organism expected effect", "the expected effect of an imagined action")
+                effect["active_drive_delta"] = 0.0
 
         axes = {}
         for axis, delta in dict(effect.get("axes", {}) or {}).items():
@@ -837,9 +844,9 @@ class InternalSimulationLoop:
             if hasattr(engine, "evaluate"):
                 out = engine.evaluate(dict(hypothetical_state))
             elif hasattr(engine, "evaluate_internal"):
-                try:
+                if accepts_call(engine.evaluate_internal, hypothetical_state=hypothetical_state):
                     out = engine.evaluate_internal(hypothetical_state=dict(hypothetical_state))
-                except TypeError:
+                else:
                     out = engine.evaluate_internal(
                         active_drive=hypothetical_state.get("active_drive"),
                         hypotheses=[hypothesis] if hypothesis is not None else [],
@@ -883,12 +890,6 @@ class InternalSimulationLoop:
                 decision["utility"] = heuristic_score
                 decision["relevance_score"] = heuristic_score
                 return heuristic_score, decision
-        except TypeError:
-            if callable(self.failure_logger):
-                self.failure_logger(
-                    "internal_decision_eval_failed",
-                    {"reason": "signature_mismatch"},
-                )
         except Exception as err:
             if callable(self.failure_logger):
                 self.failure_logger(
@@ -1228,6 +1229,7 @@ class AutonomousOrganismAgent:
         try:
             snap = self.affective_core.snapshot()
         except Exception:
+            report_error("Organism affect", "the current affect of this tick")
             snap = {}
         if not isinstance(snap, Mapping):
             snap = {}
@@ -1405,7 +1407,7 @@ class AutonomousOrganismAgent:
                 time_elapsed=dt_v,
             )
         except Exception:
-            pass
+            report_error("Organism affect step", "the affect change of this tick")
 
     def update_memory_decay(self, dt: float) -> None:
         if not self.memory_system:
@@ -1416,6 +1418,7 @@ class AutonomousOrganismAgent:
                     getattr(self.memory_system, method)(max(0.0, _f(dt)))
                     return
                 except Exception:
+                    report_error("Organism memory decay", "the memory decay of this tick")
                     return
 
     def update_baseline(self, dt: float) -> None:
@@ -1427,6 +1430,7 @@ class AutonomousOrganismAgent:
                     getattr(self.cognitive_core, method)(max(0.0, _f(dt)))
                     return
                 except Exception:
+                    report_error("Organism baseline", "the baseline update of this tick")
                     return
 
     def evaluate_drive_thresholds(self) -> Tuple[Optional[str], float]:
@@ -1448,7 +1452,7 @@ class AutonomousOrganismAgent:
                     1.0,
                 )
             except Exception:
-                pass
+                report_error("Organism speech relevance", "the relevance the evaluator gives to this speech")
         if isinstance(internal_result, Mapping):
             top_level_relevance = internal_result.get("relevance_score", internal_result.get("confidence"))
             if top_level_relevance is not None:
@@ -1476,6 +1480,7 @@ class AutonomousOrganismAgent:
                         if isinstance(out, str):
                             return out
                     except Exception:
+                        report_error("Organism speech", "the words of this speech")
                         continue
         return f"[speech:{active_drive or 'none'}]"
 
