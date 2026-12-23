@@ -12,9 +12,10 @@ change only in sleep. The ACTION label is always ``action:<tool_id>``.
 from __future__ import annotations
 
 import inspect
+import logging
 from typing import Any, List, Optional
 
-from ._compat import ensure_core_src_on_path
+from ._compat import accepted_kwargs, ensure_core_src_on_path
 
 ensure_core_src_on_path()
 
@@ -22,6 +23,8 @@ from mcp_body._compat import apply_impulses, load_experience_types, outcome_impu
 from mcp_body.approval_gate import ApprovalStatus  # noqa: E402
 from mcp_body.feedback import _resolve_action_label  # noqa: E402
 from mcp_body.feedback import approval_to_reward as platform_approval_to_reward  # noqa: E402
+
+_LOG = logging.getLogger(__name__)
 
 WAIT_AND_MONITOR = "wait_and_monitor"
 SYSTEM_DECIDER_PREFIX = "system:"
@@ -233,23 +236,10 @@ def _store_episode(
     consequence_event = event_cls(str(consequence), event_type.CONSEQUENCE)
 
     try:
-        stored = store_fn(
-            path,
-            consequence=consequence_event,
-            intensity=intensity,
-            reward=reward,
-        )
-    except TypeError:
-        try:
-            stored = store_fn(path, consequence=consequence_event, intensity=intensity)
-        except TypeError:
-            try:
-                stored = store_fn(path, consequence=consequence_event)
-            except Exception:
-                return None
-        except Exception:
-            return None
+        kwargs = {"consequence": consequence_event, "intensity": intensity, "reward": reward}
+        stored = store_fn(path, **accepted_kwargs(store_fn, kwargs))
     except Exception:
+        _LOG.warning("lesson for %s was not stored", action, exc_info=True)
         return None
 
     try:

@@ -24,6 +24,7 @@ def ensure_core_src_on_path() -> None:
 
 ensure_core_src_on_path()
 
+from call_compat import accepted_kwargs  # noqa: E402,F401
 from mcp_body._compat import (  # noqa: E402,F401
     FALLBACK_OUTCOME_VECTORS,
     apply_impulses,
@@ -39,6 +40,7 @@ from mcp_body._compat import (  # noqa: E402,F401
 
 __all__ = [
     "FALLBACK_OUTCOME_VECTORS",
+    "accepted_kwargs",
     "apply_impulses",
     "clamp",
     "ensure_core_src_on_path",

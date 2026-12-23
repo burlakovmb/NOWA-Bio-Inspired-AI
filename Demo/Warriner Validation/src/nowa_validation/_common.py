@@ -28,6 +28,16 @@ def ensure_core_src_on_path() -> None:
             return
 
 
+ensure_core_src_on_path()
+
+try:
+    from call_compat import accepted_kwargs
+except ImportError:  # without the core the demo runs on its own stand-ins, which take every argument
+
+    def accepted_kwargs(func: Any, kwargs: Mapping[str, Any]) -> Dict[str, Any]:
+        return dict(kwargs)
+
+
 def safe_float(value: Any, default: float = 0.0) -> float:
     try:
         result = float(value)

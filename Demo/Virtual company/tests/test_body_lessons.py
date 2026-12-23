@@ -25,6 +25,7 @@ from mcp_body import (
 from mcp_body.approval_gate import ApprovalRecord, ApprovalStatus
 from nowa_body.business_event_encoder import BusinessEventEncoder
 from nowa_body.feedback_loop import UNJUDGED_INTENSITY, apply_feedback_to_agent, store_lesson
+from nowa_body.lab_session import GuidedAgent
 from nowa_body.runtime import STRICT_MISS_LESSON_REWARD, BusinessAgentRuntime, ContextualProposedAction
 from nowa_body.strict_binder import StrictSchemaBinder
 
@@ -255,3 +256,36 @@ class TestGenericTokens:
         tokens = self._tokens(generic_tokens=False)
         assert "event:queue_full" in tokens
         assert not any(token.startswith(("tool:", "status:", "field:", "entity:")) for token in tokens)
+
+
+def test_an_error_inside_store_does_not_leave_a_lesson_without_its_reward(caplog):
+    calls = []
+
+    def store(path, **kwargs):
+        calls.append(kwargs["reward"])
+        raise TypeError("inside")
+
+    agent = SimpleNamespace(hippocampus=SimpleNamespace(store=store))
+    assert store_lesson(agent, ["ctx"], "tool", -1.0) is None
+    assert calls == [-1.0]
+    assert "lesson for tool was not stored" in caplog.text
+
+
+def test_an_error_inside_the_agent_does_not_repeat_the_step_of_the_lab():
+    calls = []
+
+    def step(context_events, decision_only=False, dt=None):
+        calls.append((decision_only, dt))
+        raise TypeError("inside")
+
+    with pytest.raises(TypeError, match="inside"):
+        GuidedAgent(SimpleNamespace(step=step)).step(["ctx"], dt=2.0)
+    assert calls == [(True, 2.0)]
+
+
+def test_a_shorter_store_and_a_shorter_agent_get_what_they_take():
+    seen = []
+    agent = SimpleNamespace(hippocampus=SimpleNamespace(store=lambda path, reward: seen.append(reward)))
+    store_lesson(agent, ["ctx"], "tool", -1.0)
+    GuidedAgent(SimpleNamespace(step=lambda context_events, dt: seen.append(dt))).step(["ctx"], dt=2.0)
+    assert seen == [-1.0, 2.0]

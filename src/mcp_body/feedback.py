@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, TYPE_CHECKING
+
+from call_compat import accepted_kwargs
 
 from ._compat import apply_impulses, load_experience_types, outcome_impulse
 from .approval_gate import ApprovalStatus
@@ -11,6 +14,8 @@ if TYPE_CHECKING:
     from .approval_gate import ApprovalRecord
     from .generic_encoder import GenericEncoder
     from .proposed_action import ProposedAction
+
+_LOG = logging.getLogger(__name__)
 
 
 def approval_to_reward(record: "ApprovalRecord") -> float:
@@ -76,23 +81,10 @@ def apply_feedback_to_agent(
         event_type.CONSEQUENCE,
     )
     try:
-        stored = store_fn(
-            path,
-            consequence=consequence,
-            intensity=abs(reward),
-            reward=reward,
-        )
-    except TypeError:
-        try:
-            stored = store_fn(path, consequence=consequence, intensity=abs(reward))
-        except TypeError:
-            try:
-                stored = store_fn(path, consequence=consequence)
-            except Exception:
-                return
-        except Exception:
-            return
+        kwargs = {"consequence": consequence, "intensity": abs(reward), "reward": reward}
+        stored = store_fn(path, **accepted_kwargs(store_fn, kwargs))
     except Exception:
+        _LOG.warning("feedback episode for %s was not stored", tool_id, exc_info=True)
         return
 
     try:

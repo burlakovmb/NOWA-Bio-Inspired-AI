@@ -14,6 +14,7 @@ import random
 import warnings
 from typing import Any, Callable, Dict, List, Mapping, MutableMapping, Optional, Sequence, Set, Tuple
 
+from call_compat import accepts_call
 from ecology import EcologyLayer
 from fitness import FitnessEvaluator, FitnessVector
 from mortality import BASE_LIFESPAN_STEPS
@@ -457,17 +458,12 @@ class SwarmEnvironment:
         sleep_fn = getattr(agent, "sleep", None)
         if not callable(sleep_fn):
             return
-        try:
+        if accepts_call(sleep_fn, cycles=cycles):
             sleep_fn(cycles=cycles)
-            return
-        except TypeError:
-            pass
-        try:
+        elif accepts_call(sleep_fn, cycles):
             sleep_fn(cycles)
-            return
-        except TypeError:
-            pass
-        sleep_fn()
+        else:
+            sleep_fn()
 
     def _invoke_agent_step(
         self,
@@ -478,17 +474,12 @@ class SwarmEnvironment:
         step_fn = getattr(agent, "step", None)
         if not callable(step_fn):
             return
-        try:
+        if accepts_call(step_fn, context_events, reward=reward):
             step_fn(context_events, reward=reward)
-            return
-        except TypeError:
-            pass
-        try:
+        elif accepts_call(step_fn, context_events):
             step_fn(context_events)
-            return
-        except TypeError:
-            pass
-        step_fn()
+        else:
+            step_fn()
 
     def add_agent(
         self,

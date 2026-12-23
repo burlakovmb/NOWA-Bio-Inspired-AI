@@ -14,7 +14,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
-from nowa_body._compat import ensure_core_src_on_path
+from nowa_body._compat import accepted_kwargs, ensure_core_src_on_path
 from nowa_body.approval_gate import ApprovalGate, ApprovalStatus
 from nowa_body.hard_constraints import HardConstraintViolation, assert_stage2_invariant
 from nowa_body.mcp_capability import CapabilityRisk, MCPCapability
@@ -247,10 +247,7 @@ class GuidedAgent:
         kwargs = {"decision_only": decision_only}
         if dt is not None:
             kwargs["dt"] = dt
-        try:
-            return step_fn(context_events, **kwargs)
-        except TypeError:
-            return step_fn(context_events)
+        return step_fn(context_events, **accepted_kwargs(step_fn, kwargs))
 
     def __getattr__(self, name: str) -> Any:
         return getattr(object.__getattribute__(self, "_inner"), name)
