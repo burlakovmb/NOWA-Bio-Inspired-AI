@@ -181,3 +181,139 @@ No blocker, critical, or major defect.
 ## Readiness
 
 Ready to merge as part 3, with the minor notes above. The action is live, the lock stays exclusive, Parts 1–2 tests passed, full pytest passed, and mortality is `0` versus `main` on the compared seeds.
+
+## Round 2
+
+HEAD under test: `584ac91` (`584ac91cf95a8929420d6c532e93f5735382e787`), developer fix on top of `9f0c1a7` and the round 1 QA commit `b47a9d6`. `origin/main` is `a4a6130`. Product code and tests were not changed in this pass. No merge. CI was not waited on.
+
+Machine: Linux, CPython 3.12.3, pytest 9.2.0.
+
+### Verdict
+
+**PASS**
+
+Round 2 closes the five round 1 notes. Official tests now keep a natural dataset bout in `[30, 90]` and pin mechanic tests at `40 s`. A busy tray records `dustbath_blocked`, drops `dust_bath`, and leaves no second owner. Random neighbour steps skip a busy `dustbath`. Need-sleep at `0.75` clears the `dust_bath` hold on the onset tick. Death, `urgent_feed`, and need-sleep are in the official lock-release test.
+
+Independent long runs on seeds `42`, `7`, and `11` (`4` founders, `1200 s`, `dt=0.25`) recorded visitor ticks `0`, lock mismatch `0`, and `dust_bath` without own lock while another animal held the tray `0`. Seed `42` dust-bath ticks are `1771`, matching the developer count. Full pytest is **2722 passed**, 12 skipped. Mortality is `0` versus `main` `a4a6130` on seed `42` and seeds `1–5`. `git diff origin/main...HEAD -- src/` is empty.
+
+One remaining minor hole: `mount_display` can still walk onto a tray another animal holds. Ordinary 1200 s colonies on the measured seeds did not hit that path.
+
+### Coverage
+
+Scenarios: 14 passed / 0 failed / 0 not run.
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | `src/` untouched versus `origin/main` `a4a6130` | Pass. Three-dot `src/` diff is empty. |
+| 2 | Round 1 defect 1: natural duration | Closed. `BOUT_S = 40.0`. `test_dust_bath_natural_duration_from_dataset_is_held_at_the_tray` samples without a monkeypatch. Isolated seed 3 sample `67.285 s`. |
+| 3 | Round 1 defect 2: busy tray fallback | Closed. Separate-colony waiter: `dustbath_blocked`, action `explore`, hold not `dust_bath`, lock stays with the owner. Seed 42 / 1200 s: `dust_bath` without own lock while the tray is busy = `0`. |
+| 4 | Round 1 defect 3: casual visits | Closed for random steps. 80 forced `_maybe_move_position` calls from `floor` never landed on a busy tray; with a free lock `dustbath` appeared. Long-run visitor ticks `0` on seeds 42/7/11. |
+| 5 | Round 1 defect 4: need-sleep hold | Closed. Onset tick: lock `None`, sleeping, hold `None`, end `interrupted`. Next tick action `sleep`. |
+| 6 | Round 1 recommendation 5 | Closed. Official test covers death, `urgent_feed`, and need-sleep `0.75`. Independent probes: death lock `None` / `dead`; hungry lock `None` and hold cleared. |
+| 7 | Exclusive lock, seeds 42/7/11, 1200 s | Pass. Visitor ticks `0`, lock mismatch `0`, occupied flag matches the lock, multi-on-tray while locked `0`. |
+| 8 | Guest eviction | Pass with a note. Shared `SimulationRunner`: groom guest on the free tray is moved to `floor` on acquire; `groom_self` hold stays. Later ticks can return after the lock frees. |
+| 9 | Natural bouts in `[30, 90]` | Pass. 200 samples min `30.047`, max `89.556`. Isolated seeds 3/7/11/21/42 sampled `31.247–79.678 s`. Colony completed resource times stayed inside one `0.25 s` tick of the sample. |
+| 10 | Save mid-bout and old save | Pass. Remaining hold `85.618 s`, loaded lock `bath-save`. Old save without `action_hold` loads and steps. |
+| 11 | dt-invariant calming | Pass. Stress drop `0.137022 / 0.137061 / 0.137061` and valence rise `0.012061 / 0.012155 / 0.012155` at `dt=0.25 / 1.25 / 2.5`. |
+| 12 | Part 1/2 and neighbour regressions | Pass. Targeted run **201 passed** in 47.41 s, including sleep duration, rate relief, action hold, issue 80, dt invariance, k01, k02, qa_pr36, colony GUI, Tamagotchi, and `test_issue_56_dust_bath.py` (15 collected). |
+| 13 | Full pytest | Pass. `SDL_VIDEODRIVER=dummy python3 -m pytest -q`: **2722 passed**, 12 skipped, 26 warnings, 215.07 s. Matches the developer count. |
+| 14 | Mortality and births, same script | Pass for mortality. Deaths `0` vs `0`. Births seeds 1–5: main `6`, branch `17`. |
+
+### Round 1 defect status
+
+1. **Closed.** Official natural bout test; mechanic pin is `40 s` inside `[30, 90]`.
+2. **Closed.** Busy lock follows the wheel: frustration, fallback, hold dropped. Seed 42 no longer keeps a non-owning `dust_bath` for tens of seconds.
+3. **Closed** for `_maybe_move_position` and random neighbour steps. Long runs show no visitor on a locked tray.
+4. **Closed.** Hold is cleared on the need-sleep onset tick. The action label can stay `dust_bath` for that one tick; the next tick is `sleep`.
+5. **Closed.** Death, `urgent_feed`, and need-sleep `0.75` are covered.
+
+### Developer claims rechecked
+
+| Claim | Recheck |
+| --- | --- |
+| Busy tray → frustration + fallback, no second owner | Confirmed on the isolated pair and on seeds 42/7/11. |
+| Random steps skip a busy tray; guests leave on acquire | Confirmed. Eviction teleports a non-`dust_bath` guest to `floor` with `_set_position`. GUI smoothing still walks the sprite. Hold of `groom_self` / `play` / `rest` / `explore` stays. |
+| Need-sleep clears the `dust_bath` hold on the onset tick | Confirmed. Eat/drink/groom/rest onset behaviour matches `origin/main` on the same isolated setup. |
+| Natural duration test; mechanic pin `40 s` | Confirmed. |
+| Full pytest 2722 passed, 12 skipped; dust_bath 15 passed | Confirmed. Targeted neighbour run here is 201 passed because it also collected colony GUI, k01 need consumption, and Tamagotchi. |
+| Seed 42, 1200 s: visitor ticks `0`; dust ticks `1771` | Confirmed with ids `founder-42-*`. |
+| Frequency drop 3320 → 1771 | Confirmed. Round 1 counted non-owning `dust_bath` waiters (`257` ticks) and casual tray visits. Round 2 drops those holds, so the tick count falls. Completed bouts remain (`4` on seed 42, resource time `34.25–56.0 s`). The action is still used. |
+| Mortality `0` vs `0`; births seeds 1–5 main `10`, branch `17` | Mortality confirmed. Births on this script: main `6`, branch `17`. |
+
+Birth-count gap: round 1 QA measured main `6` / branch `11` on `9f0c1a7` with ids `founder-{seed}-{index}`, 16 mature founders, `1200 s`, `dt=0.25`. This round used that same script on `a4a6130` and `584ac91`. Main is still `6`. Branch is now `17`, which matches the developer branch total and is a trajectory change after the fallback/eviction fix. The developer main total `10` was not reproduced.
+
+### Isolated probes
+
+No duration monkeypatch unless noted. `physiology_as_policy=False`, `replaced_policy_action="dust_bath"`, metabolism frozen, `dt=0.25`.
+
+| Seed | Start | Sampled s | Arrive s | Lock on arrive | End | Bout wall s |
+| ---: | --- | ---: | ---: | --- | --- | ---: |
+| 3 | `dustbath` | 67.285 | 0.25 | `n-3` | `completed` | 67.50 |
+| 7 | `floor` | 31.247 | 1.25 | `n-7` | `completed` | 32.50 |
+| 11 | `bars` | 79.678 | 3.75 | `n-11` | `completed` | 83.50 |
+| 21 | `house` | 49.437 | 1.25 | `n-21` | `completed` | 50.75 |
+| 42 | `wheel` | 61.090 | 2.50 | `n-42` | `completed` | 63.75 |
+
+Travel timeout, seed 23, start `bars`, moves blocked: travel stays open through `15.0 s` and clears at `15.25 s` with hold `interrupted`.
+
+Need-sleep onset at `0.75` on groom/rest/eat/drink matched main: hold interrupted, `is_sleeping` true. Dust-bath onset now also clears the hold.
+
+`urgent_feed` releases the lock and clears the hold on the interrupt tick. The action label can stay `dust_bath` for that tick; the next tick is `eat`.
+
+### Colony invariant, bouts, eviction
+
+`SimulationRunner(seed=seed)`, 4 founders, ids `founder-{seed}-*`, `1200 s`, `dt=0.25`.
+
+| Seed | Deaths | Births | Dust ticks | Visitor ticks | Lock mismatch | Completed bouts | Completed resource s |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| 42 | 0 | 0 | 1771 | 0 | 0 | 4 | `34.25–56.0` |
+| 7 | 0 | 0 | 1267 | 0 | 0 | 2 | `33.75–37.25` |
+| 11 | 0 | 0 | 1695 | 0 | 0 | 4 | `34.5–67.0` |
+
+While the lock is free, several animals can still stand on `dustbath` (`max_on_tray` `3`). Spec allows casual visits to a free tray. GUI `EXCLUSIVE_VISUAL_ZONE_CAPACITY["dustbath"] = 1` already draws extras off the tray.
+
+Evictions on those runs: seed 42 `2` (`explore`, `play`), seed 7 `5`, seed 11 `3`. Holds of the evicted casual actions stayed. Returns to the tray happened after the lock was free.
+
+`panic_hide` on the owner releases the lock on the interrupt tick; the next tick the animal is `hide` in `house`.
+
+### Mount path onto a busy tray
+
+Isolated pair, seed 11, bather holds the lock on `dustbath`, mate starts in `house` with `replaced_policy_action="mount_display"`. Over 40 ticks the mate stood on the locked tray for `26` ticks. `_move_towards_any([mate.position])` is a directed walk, so `_random_move_zones` does not filter `dustbath`. Eviction runs when the owner acquires, then the mate can step on later in the same tick because contested-zone turn order steps the bather first.
+
+Ordinary 1200 s colonies on seeds 42/7/11 and 16-founder seeds 1–5 recorded visitor ticks `0`, so this path did not fire there.
+
+### Mortality and births
+
+Same script on both trees. Seed 42: 4 founders, default maturity. Seeds 1–5: 16 mature founders, age `900`. Ids `founder-{seed}-{index}`. `1200 s`, `dt=0.25`.
+
+| Tree | Seed | n | Deaths | Births | Min founder energy | Dust ticks | Visitor ticks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| main `a4a6130` | 42 | 4 | 0 | 0 | 0.774 | 0 | 0 |
+| branch `584ac91` | 42 | 4 | 0 | 0 | 0.810 | 1771 | 0 |
+| main | 1 | 16 | 0 | 0 | 0.737 | 0 | 0 |
+| branch | 1 | 16 | 0 | 4 | 0.675 | 3704 | 0 |
+| main | 2 | 16 | 0 | 2 | 0.675 | 0 | 0 |
+| branch | 2 | 16 | 0 | 0 | 0.693 | 3571 | 0 |
+| main | 3 | 16 | 0 | 4 | 0.606 | 0 | 0 |
+| branch | 3 | 16 | 0 | 5 | 0.665 | 3598 | 0 |
+| main | 4 | 16 | 0 | 0 | 0.715 | 0 | 0 |
+| branch | 4 | 16 | 0 | 3 | 0.675 | 3687 | 0 |
+| main | 5 | 16 | 0 | 0 | 0.778 | 0 | 0 |
+| branch | 5 | 16 | 0 | 5 | 0.690 | 3347 | 0 |
+
+Deaths stay `0`. Branch dust-bath ticks on 16-founder seeds are about half the round 1 branch counts, matching the seed 42 drop.
+
+### Defects
+
+No blocker, critical, or major defect.
+
+`[MINOR]` `mount_display` can stand on `dustbath` while another animal holds `dustbath_lock`. Repro: `SimulationRunner(seed=11)`; bather on `dustbath` with policy `dust_bath`; mate in `house` with policy `mount_display` and `_current_mate_id` set to the bather; 40 ticks at `dt=0.25`. Expected: no tick with a non-owner on a locked tray. Observed: `26` visitor ticks, lock still unique. Ordinary 1200 s colonies on seeds 42/7/11 did not hit this path. Where: `colony_agent.py` `mount_display` walk to `mate.position`.
+
+### Recommendations
+
+- Filter a busy `dustbath` on directed walks that are not the owner's `dust_bath` approach, including `mount_display` to a mate on the tray.
+- Keep the official seed 42 visitor-tick assert; add a mount-on-busy-tray case if zone exclusivity should cover courtship.
+
+### Readiness
+
+Ready to merge as part 3, with the minor mount-path note. Round 1 defects are closed, the lock stays exclusive on the measured long runs, Parts 1–2 tests passed, full pytest passed, and mortality is `0` versus `main`.
