@@ -97,7 +97,7 @@ Same resource-hold pattern as eat/drink after PR #140:
 
 If the lock is held by another agent, `_try_acquire_resource` applies the same frustration path as the wheel. The animal then drops `dust_bath`, interrupts or never starts the hold, and steps away to `floor`, `house`, or `corner`. No second owner. A waiter does not keep a non-owning `dust_bath` hold.
 
-`groom_self`, `play`, and `rest` may still wander into `dustbath` when the lock is free. While another agent holds the lock, those casual targets drop `dustbath`. `_maybe_move_position` and other random neighbour steps also exclude `dustbath` until the lock is free. On acquire, other animals already on the tray step away, so a later tick does not leave a visitor without the lock. Need-sleep at onset releases the lock and clears a `dust_bath` hold on that same tick.
+`groom_self`, `play`, and `rest` may still wander into `dustbath` when the lock is free. While another agent holds the lock, those casual targets drop `dustbath`. `_maybe_move_position` and other random neighbour steps also exclude `dustbath` until the lock is free. Directed walks through `_move_towards_any` use the same filter, including `mount_display` toward a partner on the tray: the courting animal stays off a busy `dustbath` and may step to another neighbour or wait. The adjacent snap onto `mate.position` is refused in that case. The `dust_bath` owner, and a claimant walking to a free tray, still enter. On acquire, other animals already on the tray step away, so a later tick does not leave a visitor without the lock. Need-sleep at onset releases the lock and clears a `dust_bath` hold on that same tick. `panic_hide` teleports to `house` and does not land on the tray.
 
 ### 4.4 Tamagotchi
 
@@ -109,7 +109,7 @@ Tamagotchi `DatasetLoader` reads its own `Datasets/chinchilla_realizations_{basi
 
 ### 4.5 Tests
 
-`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: loader range, natural dataset bout in `[30, 90]`, hold at the tray, travel clock, travel timeout, dt-invariant calming, exclusive lock and busy-tray fallback, random steps off a busy tray, interrupt/leave/sleep/death/`urgent_feed` release, save/load, old save, `env:dustbath_available`, `action_hold=False`, seed 42 / 1200 s survival and the visitor-tick invariant.
+`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: loader range, natural dataset bout in `[30, 90]`, hold at the tray, travel clock, travel timeout, dt-invariant calming, exclusive lock and busy-tray fallback, random steps off a busy tray, `mount_display` off a busy tray, `mount_display` still reaching a partner outside the tray, interrupt/leave/sleep/death/`urgent_feed` release, save/load, old save, `env:dustbath_available`, `action_hold=False`, seed 42 / 1200 s survival and the visitor-tick invariant.
 
 `tests/test_k01_colony_ablation.py` and `tests/test_qa_pr36_colony_core.py` lengthen the core courtship window from 160 s to 200 s. Seed 11 still births; dust-bath holds pushed the first mount to step 173.
 

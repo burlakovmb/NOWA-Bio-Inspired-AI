@@ -2769,13 +2769,23 @@ class ChinchillaAgent(Agent):
             self.is_sleeping = False
             mate = self._find_agent_by_id(self._current_mate_id)
             if mate is not None:
+                # A partner on a tray another animal holds is not a landing
+                # zone. Walk toward that zone, but the directed hop and the
+                # adjacent snap both refuse a busy dustbath.
+                mate_on_busy_tray = (
+                    str(mate.position) == "dustbath" and self._dustbath_lock_blocks_visit()
+                )
                 if self.position != mate.position:
                     moved = self._move_towards_any(
                         [mate.position],
                         force=True,
                         allow_random_neighbor=True,
                     )
-                    if (not moved) and (self.position in ADJACENT_ZONES.get(mate.position, set())):
+                    if (
+                        (not moved)
+                        and (not mate_on_busy_tray)
+                        and (self.position in ADJACENT_ZONES.get(mate.position, set()))
+                    ):
                         self._set_position(mate.position)
             else:
                 self._move_towards_any(
@@ -4318,6 +4328,10 @@ class ChinchillaAgent(Agent):
                 source=self.position,
                 target_zones=normalized_targets,
             )
+            # Directed hops skip a tray another animal holds. The dust_bath
+            # owner and a claimant walking to a free tray still pass, because
+            # `_dustbath_lock_blocks_visit` is false for them.
+            next_hops = self._random_move_zones(next_hops)
             if next_hops:
                 self._set_position(self._rng.choice(next_hops))
                 return True

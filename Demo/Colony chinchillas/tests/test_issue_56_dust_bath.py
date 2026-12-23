@@ -445,3 +445,100 @@ def test_seed42_1200s_founders_survive_with_dust_bath() -> None:
         owners = [agent for agent in runner.agents if agent.agent_id == runner.resources.dustbath_lock]
         assert owners
         assert owners[0].current_action == "dust_bath"
+
+
+def _pin_needs(agent: ChinchillaAgent) -> None:
+    agent.hunger = 0.1
+    agent.thirst = 0.1
+    agent.energy = 1.0
+    agent.wakefulness.wakefulness = 0.05
+    agent.is_sleeping = False
+    agent._resource_metabolism_step = lambda _dt: None  # type: ignore[method-assign]
+    agent._apply_unmet_need_cost = lambda _dt: None  # type: ignore[method-assign]
+
+
+def test_mount_display_does_not_enter_busy_dustbath(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """QA round 2 repro: courtship must not stand on a tray another animal holds."""
+    monkeypatch.setattr(colony_agent_module, "sample_action_duration", lambda _action, _rng: BOUT_S)
+    runner = SimulationRunner(death_journal_path="/tmp/colony-dust-mount-busy.jsonl", seed=11)
+    bather = ChinchillaAgent(
+        sex="F",
+        rng_seed=11,
+        physiology_as_policy=False,
+        action_hold=True,
+        position="dustbath",
+        agent_id="bath-11",
+        name="bath-11",
+    )
+    mate = ChinchillaAgent(
+        sex="M",
+        rng_seed=12,
+        physiology_as_policy=False,
+        action_hold=True,
+        position="house",
+        agent_id="mate-11",
+        name="mate-11",
+    )
+    _pin_needs(bather)
+    _pin_needs(mate)
+    bather.replaced_policy_action = "dust_bath"
+    mate.replaced_policy_action = "mount_display"
+    runner.add_agent(bather)
+    runner.add_agent(mate)
+    runner.tick(DT_1X)
+    mate._current_mate_id = bather.agent_id
+    visitor_ticks = 0
+    for _ in range(40):
+        mate._current_mate_id = bather.agent_id
+        runner.tick(DT_1X)
+        lock = None if runner.resources is None else runner.resources.dustbath_lock
+        assert lock == bather.agent_id
+        for agent in runner.agents:
+            if lock is not None and str(agent.position) == "dustbath" and agent.agent_id != lock:
+                visitor_ticks += 1
+    assert visitor_ticks == 0
+    assert mate.position != "dustbath"
+    owners = [
+        agent.agent_id
+        for agent in runner.agents
+        if runner.resources is not None and agent.agent_id == runner.resources.dustbath_lock
+    ]
+    assert owners == [bather.agent_id]
+
+
+def test_mount_display_still_reaches_partner_outside_dustbath() -> None:
+    runner = SimulationRunner(death_journal_path="/tmp/colony-dust-mount-free.jsonl", seed=11)
+    female = ChinchillaAgent(
+        sex="F",
+        rng_seed=21,
+        physiology_as_policy=False,
+        action_hold=True,
+        position="floor",
+        agent_id="female-11",
+        name="female-11",
+    )
+    male = ChinchillaAgent(
+        sex="M",
+        rng_seed=22,
+        physiology_as_policy=False,
+        action_hold=True,
+        position="house",
+        agent_id="male-11",
+        name="male-11",
+    )
+    _pin_needs(female)
+    _pin_needs(male)
+    female.replaced_policy_action = "rest"
+    male.replaced_policy_action = "mount_display"
+    runner.add_agent(female)
+    runner.add_agent(male)
+    reached = False
+    for _ in range(40):
+        male._current_mate_id = female.agent_id
+        runner.tick(DT_1X)
+        if male.position == female.position:
+            reached = True
+            break
+    assert reached
