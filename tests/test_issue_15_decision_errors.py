@@ -413,6 +413,14 @@ def test_a_failed_conflict_monitor_does_not_hide_the_stress(production, monkeypa
     assert agent._last_conflict_arbitration_output == {}
 
 
+def test_a_conflict_signal_that_was_read_in_part_is_not_used(production, monkeypatch):
+    agent = _lived()
+    answer = {"conflict_level": 0.9, "threshold_delta": Unreadable()}
+    monkeypatch.setattr(agent.conflict_arbitration, "arbitrate", lambda **kwargs: answer)
+    _decide(agent)
+    assert agent._last_conflict_arbitration_output == {}
+
+
 def test_a_failed_arbitration_leaves_the_habits_and_the_last_uncertainty(production, monkeypatch):
     """The uncertainty was 0 and the reliability 1: an agent sure of a choice it had not weighed."""
     agent = _lived()
@@ -450,6 +458,10 @@ def test_a_policy_of_unknown_reliability_is_not_fully_reliable(production, monke
         _break(monkeypatch, agent, breaks)
     call(agent)
     assert agent._last_decision_arbitration_output["policy_reliability"] == 0.1
+    assert agent._last_decision_arbitration_output["decision_mode"] == "DELIBERATIVE"
+    agent._last_decision_arbitration_output["policy_reliability"] = 0.9
+    call(agent)
+    assert agent._last_decision_arbitration_output["decision_mode"] == "HABITUAL"
 
 
 def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):
@@ -480,6 +492,8 @@ def test_a_bias_of_the_selector_is_added_for_every_action_or_for_none(production
     """The actions before the unreadable number got it, the ones after it did not."""
     selector = ActionSelector(actions=["a", "b"])
     plain = selector.compute_pressures([], [], intent_pressure={"a": 0.3})
+    healthy = selector.compute_pressures([], [], intent_pressure={"a": 0.3}, prediction_pressure={"a": 0.5, "b": 0.2})
+    assert healthy["a"] > plain["a"] and healthy["b"] > plain["b"]
     predictions = {"a": 0.5, "b": Unreadable()} if breaks == "predictions" else None
     if breaks == "strategies":
         selector.action_metadata["a"]["strategy_weight"] = 0.9
@@ -505,6 +519,14 @@ def test_failed_planning_leaves_the_pressures_of_the_habits(production, monkeypa
     _deliberate(habitual)
     assert seen[0]["pressure_vector"] == expected[0]["pressure_vector"]
     assert agent._last_decision_arbitration_output["planning_bias_applied"] is False
+
+
+def test_the_cost_in_planning_is_read_once_for_all_actions(monkeypatch):
+    """It was read for every action, so an error in the middle made one of them cheaper."""
+    agent = _lived()
+    reads = _spy(monkeypatch, agent.affective_space, "rank_weights")
+    assert _plan(agent)[1]["supported_actions"] == 2
+    assert len(reads) == 1
 
 
 def test_an_episode_that_cannot_be_compared_takes_no_part_in_planning(production, monkeypatch):
@@ -548,9 +570,18 @@ def test_an_episode_that_cannot_be_read_takes_no_part_in_imagination(production,
     assert candidates(known) == []
 
 
-def test_an_episode_lost_while_the_actions_are_ranked_does_not_lower_its_action(production, monkeypatch):
-    episodes = [SimpleNamespace(replay_action_id=name, value_state_snapshot={"action": name}) for name in "aab"]
-    answers = iter([1.0, 1.0, 1.0, None, 0.7, 0.7])  # two for "a" in the selection, two in its score, then "b"
+@pytest.mark.parametrize(
+    "scores_of_a, reward_of_b, order",
+    [([1.0, None], 0.0, ["a", "b"]), ([None, None], -6.0, ["b", "a"])],
+    ids=["one lost", "both lost"],
+)
+def test_an_episode_lost_while_the_actions_are_ranked(production, monkeypatch, scores_of_a, reward_of_b, order):
+    """One of two leaves the action where it was. With both lost it is an action without episodes."""
+    episodes = [
+        SimpleNamespace(replay_action_id=name, reward=reward, value_state_snapshot={"action": name})
+        for name, reward in (("a", 0.0), ("a", 0.0), ("b", reward_of_b))
+    ]
+    answers = iter([1.0, 1.0, *scores_of_a, 0.7, 0.7])  # two for "a" in the selection, two in its score, then "b"
 
     def similarity(*args, **kwargs):
         answer = next(answers)
@@ -560,7 +591,7 @@ def test_an_episode_lost_while_the_actions_are_ranked_does_not_lower_its_action(
     ranked = hippocampal_imagine_engine.HippocampalImagineEngine()._top_k_actions(
         start_state={}, candidate_actions=["a", "b"], experiences=episodes, k=2, temperature=0.0, value_layer=None
     )
-    assert ranked == ["a", "b"]
+    assert ranked == order
 
 
 @pytest.mark.parametrize("owner", ["affective_space", "affect_state"])

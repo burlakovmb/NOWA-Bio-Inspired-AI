@@ -11,9 +11,9 @@
 | Check | Result |
 | --- | --- |
 | Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run @@R@@](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/@@R@@), ubuntu-latest, CPython 3.12) | @@N@@ passed, 12 skipped |
-| `tests/test_issue_15_decision_errors.py` | 160 passed |
-| The same file on the code of part 2 | 134 failed, 26 passed: the run without errors, three places where the error came through in another way, and 22 that check a value part 3 only keeps |
-| Mutants of the new code: every new report removed, and 43 changes of the logic | 99 of 99 caught |
+| `tests/test_issue_15_decision_errors.py` | 163 passed |
+| The same file on the code of part 2 | 136 failed, 27 passed: the run without errors, three places where the error came through in another way, and 23 that check a value part 3 only keeps |
+| Mutants of the new code: every new report removed, and 49 changes of the logic | 105 of 105 caught |
 
 One existing test file changed: in `tests/test_affect_integration.py` the stand-in for the memory answered every method with a `Mock`, also `recall_signature`, which the test had not set up. The strict mode shows this error now. The stand-in has only the three methods it answers.
 
@@ -40,4 +40,4 @@ Production mode, one small agent.
 ## 4. Not covered
 
 - The windows of the demos were not opened.
-- Planning in a life without help. The uncertainty of an agent stays `0` on `main` (two seeded agents, 400 steps with outcomes, ratings and sleep), so the deliberative mode does not switch on by itself. This was so before part 3 and is not changed here.
+- Planning in a life without help. The uncertainty of an agent stays `0` on `main` (two seeded agents, 400 steps with outcomes, ratings and sleep), so the deliberative mode did not switch on in these runs. In two colony runs of 60 simulated minutes on `main` it did not either, in 9708 choices. The other way into this mode, a reliability below `0.35`, did not come up. This was so before part 3 and is not changed here.

@@ -35,9 +35,9 @@ The errors are reported by `report_error`, as in part 2: `NOWA_STRICT_ERRORS=1` 
 
 - **Affect.** If the affective weights cannot be read, the caution (`0.65`) and the novelty seeking (`0.5`) of an affect at rest are used, in a choice and for organs.
 - **Stress** is read before the conflict monitoring, so an error there does not hide it.
-- **Arbitration.** After an error the habits decide, as before. The uncertainty and the reliability in the state of the agent keep their last values (`0` and `1` if there are none yet). The reliability also keeps its last value if the stability of the learned actions or the causality of the last sleep is lost.
+- **Arbitration.** After an error the habits decide, as before. The uncertainty and the reliability in the state of the agent keep their last values (`0` and `1` if there are none yet). The reliability also keeps its last value if the stability of the learned actions or the causality of the last sleep is lost, and the mode of the choice follows it.
 - **Selector.** If `compute_pressures` fails, no action gets a cortical pressure, and no optimistic prior of a new context either. Habits, learned values and the gate decide, and the gate can stay closed. `choose` is asked only when a selector has no `compute_pressures` or its answer is not a mapping. The predictions and the strategy weights are added for all actions or for none. With `ActionSelector` such an error used to end the step.
-- **Planning.** An episode whose state cannot be compared takes no part. Before, it had the similarity `0` and passed a threshold of `0`. In imagination the same holds for an episode whose action cannot be read: it counted for every action. An episode or a learned value whose certainty cannot be read is uncertain.
+- **Planning.** An episode whose state cannot be compared takes no part. Before, it had the similarity `0` and passed a threshold of `0`. In imagination an episode whose action cannot be read no longer opens the path of an action: it counted for every one. Later in a path, where the action does not matter, it still takes part. An episode or a learned value whose certainty cannot be read is uncertain.
 - **Recalled affect.** After an error the impulses of an earlier step do not reach the commit of this one.
 - **Temporal levels** get the affect of a step as a whole or not at all.
 - **Imagined choice.** If the pressures, the proposal, the choice or the gate fail, the answer is `NO_ACTION`. If the effect of an action is unknown because of an error, no relief is expected.
@@ -56,7 +56,8 @@ Without errors nothing else changes.
 | Stress | The last projected threat, then `0` | A state stays when nothing changes it; no aversive signal |
 | Emotional regulation | Neutral factors | No modulation |
 | Novelty sensitivity | The current one | A state stays when nothing changes it |
-| Sequences, prediction, pattern completion, reward predictions | None | Nothing recalled |
+| Last prediction error in the conflict monitoring | `0` | No phasic dopamine |
+| Recalled emotions, sequences, prediction, pattern completion, reward predictions | None | Nothing recalled |
 | Neuromodulators in the prediction | `0`: its small default bias is left | No modulatory signal |
 | Predictions and strategy weights in the pressures | None for all actions | No such signal |
 | Pressures of the selector | `0` for every action | No cortical input, the striatal habit is left |
@@ -84,5 +85,5 @@ An affect step, a memory decay or a sleep pressure that fails is lost for that t
 - Statistics: the history for the fitness, the counts of imagined paths.
 - The life cycle of the swarm (births, deaths, signals, context): `src/swarm.py`, near #24.
 - Inputs that are not finite numbers. They raise no exception.
-- `NO_ACTION` in imagination. Its effect is asked for like that of any action, and a healthy agent expects a relief of the drive from it.
+- `NO_ACTION` in imagination. Its effect is asked for like that of any action, and a healthy agent expects a relief of the drive from it. If a selector raises for an action it does not know, this is an error of the expected effect.
 - The names of the neuromodulators in the prediction layer. It reads `DA` and `5-HT`, the snapshot gives `dopamine` and `serotonin`, so a healthy prediction does not see them either.

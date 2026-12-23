@@ -599,7 +599,7 @@ class HippocampalImagineEngine:
                     if rewards
                     else 0.0
                 )
-                score = float(similarity_mean + (0.25 * reward_mean))
+                score = float(similarity_mean + (0.25 * reward_mean)) if similarities else -1e6
             noise = (self.rng.random() - 0.5) * noise_scale
             scored.append((float(score + noise), str(action_id)))
 
