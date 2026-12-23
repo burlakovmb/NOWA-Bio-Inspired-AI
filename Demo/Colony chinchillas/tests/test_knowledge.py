@@ -25,11 +25,10 @@ def test_tc02_first_meeting_of_strangers() -> None:
     runner.add_agent(a0)
     runner.add_agent(a1)
 
-    # The test checks the first meeting, not wandering. Held bouts and a
-    # drink while thirst is in the penalty band delay the greet past 60 s.
+    # The test checks the first meeting. A held drink walk has to be able
+    # to reach the waterer; pinning both animals on floor every tick cancels
+    # the second hop and the walk never finishes.
     for _ in range(150):
-        a0._set_position("floor")
-        a1._set_position("floor")
         runner.tick(1.0)
 
     assert a1.agent_id in a0.knowledge

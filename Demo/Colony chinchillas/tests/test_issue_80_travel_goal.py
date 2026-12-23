@@ -96,16 +96,21 @@ def test_drink_from_floor_holds_across_socialize_and_play(
 
     agent.sim_step(1.25)
     assert agent.position == "waterer"
-    assert agent.resources.water == pytest.approx(1.0 - BITE)
-    assert agent.thirst < 0.5
+    # Arrival used to take a full bite on that tick. Under ACTION_HOLD the
+    # bout spends one bite across its sampled duration, so the first sip
+    # is a dt slice. Issue #56 part 2.
+    assert agent.resources.water < 1.0
+    assert agent.resources.water > 1.0 - BITE
+    assert agent.thirst < 0.9
     assert agent._travel_action is None
     assert _last_source(agent) == "homeostatic:travel_drink"
 
+    water_after_arrival = float(agent.resources.water)
     agent.sim_step(1.25)
-    # Same drink bout: the brain is not asked again. Policy mode sips only
-    # while thirsty; the legacy body sips once per tick of the bout.
-    expected_bites = 1 if policy else 2
-    assert agent.resources.water == pytest.approx(1.0 - expected_bites * BITE)
+    # Same drink bout: the brain is not asked again. The hold keeps sipping
+    # a rate slice; it does not take another full bite.
+    assert agent.resources.water < water_after_arrival
+    assert agent.resources.water > 1.0 - BITE
     assert agent._travel_action is None
     assert agent._decision_script == ["socialize", "play"]
     assert _last_source(agent) == "homeostatic:travel_drink"
@@ -126,7 +131,9 @@ def test_eat_from_house_holds_until_the_bowl(monkeypatch: pytest.MonkeyPatch) ->
 
     agent.sim_step(1.25)
     assert agent.position == "bowl_pellets"
-    assert agent.resources.food_pellets == pytest.approx(1.0 - BITE)
+    # Held eat takes a dt slice of one bite, not a full portion on arrival.
+    assert agent.resources.food_pellets < 1.0
+    assert agent.resources.food_pellets > 1.0 - BITE
     assert agent.resources.hay == pytest.approx(1.0)
     assert agent._travel_action is None
     assert _last_source(agent) == "homeostatic:travel_eat"
@@ -352,7 +359,9 @@ def test_drink_arrives_at_the_same_simulated_time_for_both_steps(
         assert seen is not None
         arrivals.append(seen)
         assert agent.position == "waterer"
-        assert agent.resources.water == pytest.approx(1.0 - BITE)
+        # First sip is a rate slice of one bite, not a full portion.
+        assert agent.resources.water < 1.0
+        assert agent.resources.water > 1.0 - BITE
     assert abs(arrivals[0] - arrivals[1]) <= 1.25
 
 
@@ -430,7 +439,9 @@ def test_below_availability_closes_the_walk_on_the_same_tick() -> None:
     fed.sim_step(1.25)
     assert fed._travel_action is None
     assert fed.resources is not None
-    assert fed.resources.food_pellets == pytest.approx(1.0 - BITE)
+    # Held eat/drink consume a dt slice of one bite on this tick.
+    assert fed.resources.food_pellets < 1.0
+    assert fed.resources.food_pellets > 1.0 - BITE
 
     watered = _walker(position="waterer", hunger=0.1, thirst=0.6)
     watered._travel_action = "drink"
@@ -440,7 +451,8 @@ def test_below_availability_closes_the_walk_on_the_same_tick() -> None:
     watered.sim_step(1.25)
     assert watered._travel_action is None
     assert watered.resources is not None
-    assert watered.resources.water == pytest.approx(1.0 - BITE)
+    assert watered.resources.water < 1.0
+    assert watered.resources.water > 1.0 - BITE
 
 
 def test_empty_bowls_close_the_walk_on_the_same_tick() -> None:
