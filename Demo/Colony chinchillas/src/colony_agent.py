@@ -912,6 +912,43 @@ class ChinchillaAgent(Agent):
         filtered = [zone for zone in zones if zone != "dustbath"]
         return filtered or list(zones)
 
+    def _random_move_zones(self, zones: list[str]) -> list[str]:
+        """Drop a busy dustbath from a random step. Stay put if nothing else remains."""
+        if not self._dustbath_lock_blocks_visit():
+            return list(zones)
+        return [zone for zone in zones if zone != "dustbath"]
+
+    def _abandon_busy_dustbath(self) -> None:
+        """Leave a tray another animal holds, matching the wheel fallback."""
+        moved = self._move_towards_any(
+            ["floor", "house", "corner"],
+            force=True,
+            allow_random_neighbor=True,
+            relocate_within_targets=True,
+        )
+        if not moved:
+            self._maybe_move_position(force=True)
+        self.current_action = "explore"
+        self._clear_travel_goal()
+        if self._hold_bout_action == "dust_bath":
+            self._clear_hold_bout_rate()
+
+    def _evict_dustbath_visitors(self) -> None:
+        """Step other animals off the tray once this agent owns the lock."""
+        for other in list(self.colony or []):
+            if other is self or str(getattr(other, "agent_id", "")) == str(self.agent_id):
+                continue
+            if str(getattr(other, "position", "")) != "dustbath":
+                continue
+            if str(getattr(other, "current_action", "")) == "dust_bath":
+                leave = getattr(other, "_abandon_busy_dustbath", None)
+                if callable(leave):
+                    leave()
+                    continue
+            setter = getattr(other, "_set_position", None)
+            if callable(setter):
+                setter("floor")
+
     def _release_exclusive_locks(self) -> None:
         self._release_resource("wheel")
         self._release_resource("dustbath")
@@ -1537,6 +1574,12 @@ class ChinchillaAgent(Agent):
             intensity=intensity,
             commit_affect=commit_affect,
         )
+        if (
+            self.is_sleeping
+            and isinstance(self._hold_commit, dict)
+            and str(self._hold_commit.get("action") or "") == "dust_bath"
+        ):
+            self._finish_action_hold(interrupted=True)
         self._resource_metabolism_step(dt)
         self._apply_unmet_need_cost(dt)
 
@@ -2508,6 +2551,10 @@ class ChinchillaAgent(Agent):
 
         self.is_sleeping = True
         self._release_exclusive_locks()
+        # Need-sleep already owns the body. A dust_bath hold would otherwise
+        # stay committed for this onset tick after the lock is free.
+        if isinstance(self._hold_commit, dict) and str(self._hold_commit.get("action") or "") == "dust_bath":
+            self._finish_action_hold(interrupted=True)
         sleep_duration_s = self._sleep_recovery_duration_s(dt)
         try:
             self.wakefulness.update_sleeping(elapsed_seconds=sleep_duration_s)
@@ -2682,30 +2729,30 @@ class ChinchillaAgent(Agent):
         elif action == "dust_bath":
             # ACTION_HOLD=False keeps a one-shot impulse at the tray.
             # A held bout spreads DUST_BATH_CALMING_* across dt at the lock.
-            if self.action_hold and self._in_sim_step:
-                self._ensure_hold_bout_duration("dust_bath")
-            if self.position != "dustbath":
-                self._move_towards_any(["dustbath"])
-            acquired = False
-            if str(self.position) == "dustbath":
-                acquired = True if self.resources is None else self._try_acquire_resource("dustbath")
-            if acquired:
-                self._begin_hold_rate_tick("dust_bath")
-                self._apply_bout_calming(
-                    stress=DUST_BATH_CALMING_STRESS,
-                    valence=DUST_BATH_CALMING_VALENCE,
-                    intensity=DUST_BATH_CALMING_INTENSITY,
-                )
+            # A busy lock follows the wheel: frustration, step away, drop the bout.
+            if self._dustbath_lock_blocks_visit():
+                if self.resources is not None:
+                    self._try_acquire_resource("dustbath")
+                self._abandon_busy_dustbath()
             else:
-                self._begin_hold_rate_tick("dust_bath")
+                if self.action_hold and self._in_sim_step:
+                    self._ensure_hold_bout_duration("dust_bath")
+                if self.position != "dustbath":
+                    self._move_towards_any(["dustbath"])
+                acquired = False
                 if str(self.position) == "dustbath":
-                    moved = self._move_towards_any(
-                        ["floor", "house", "corner"],
-                        allow_random_neighbor=True,
-                        relocate_within_targets=True,
+                    acquired = True if self.resources is None else self._try_acquire_resource("dustbath")
+                if acquired:
+                    self._evict_dustbath_visitors()
+                    self._begin_hold_rate_tick("dust_bath")
+                    self._apply_bout_calming(
+                        stress=DUST_BATH_CALMING_STRESS,
+                        valence=DUST_BATH_CALMING_VALENCE,
+                        intensity=DUST_BATH_CALMING_INTENSITY,
                     )
-                    if not moved:
-                        self._maybe_move_position()
+                elif str(self.position) == "dustbath":
+                    # Arrived, but the lock was taken on this tick.
+                    self._abandon_busy_dustbath()
         elif action == "groom_self":
             # ACTION_HOLD=False keeps the historical one-shot impulse.
             # A held bout spreads stress=-0.05, valence=+0.05 across dt.
@@ -4256,13 +4303,14 @@ class ChinchillaAgent(Agent):
         if not normalized_targets:
             return False
         neighbors = list(NEIGHBOURS.get(self.position, ()))
+        random_neighbors = self._random_move_zones(neighbors)
         if self.position in normalized_targets:
             if not relocate_within_targets:
                 return False
             normalized_targets = [zone for zone in normalized_targets if zone != self.position]
             if not normalized_targets:
-                if allow_random_neighbor and neighbors:
-                    self._set_position(self._rng.choice(neighbors))
+                if allow_random_neighbor and random_neighbors:
+                    self._set_position(self._rng.choice(random_neighbors))
                     return True
                 return False
         if neighbors:
@@ -4273,8 +4321,8 @@ class ChinchillaAgent(Agent):
             if next_hops:
                 self._set_position(self._rng.choice(next_hops))
                 return True
-        if allow_random_neighbor and neighbors:
-            self._set_position(self._rng.choice(neighbors))
+        if allow_random_neighbor and random_neighbors:
+            self._set_position(self._rng.choice(random_neighbors))
             return True
         return False
 
@@ -4338,9 +4386,10 @@ class ChinchillaAgent(Agent):
     def _maybe_move_position(self, *, force: bool = False) -> None:
         if (not force) and (self.sim_time - self._last_position_change_time) < MIN_ACTION_MOVE_INTERVAL_S:
             return
-        neighbors = list(NEIGHBOURS.get(self.position, ()))
+        neighbors = self._random_move_zones(list(NEIGHBOURS.get(self.position, ())))
         if neighbors:
             self._set_position(self._rng.choice(neighbors))
             return
-        if ZONES:
-            self._set_position(self._rng.choice(ZONES))
+        zones = self._random_move_zones(list(ZONES))
+        if zones:
+            self._set_position(self._rng.choice(zones))

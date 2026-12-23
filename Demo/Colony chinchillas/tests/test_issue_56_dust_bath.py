@@ -21,7 +21,9 @@ from simulation_runner import SimulationRunner
 DT_1X = 0.25
 DT_5X = 1.25
 DT_10X = 2.5
-BOUT_S = 12.0
+# Mechanic tests pin a length inside the dataset range [30, 90].
+# Natural sampling is covered separately, without a monkeypatch.
+BOUT_S = 40.0
 
 
 def _bather(
@@ -71,6 +73,26 @@ def test_dust_bath_is_a_colony_action_and_loader_range_is_30_90() -> None:
     assert realizations_for("dust_bath") == ("dust_bath",)
     table = load_action_durations()
     assert table.range_for("dust_bath") == (30.0, 90.0)
+
+
+def test_dust_bath_natural_duration_from_dataset_is_held_at_the_tray() -> None:
+    agent = _bather(seed=3, position="dustbath")
+    agent.sim_step(DT_1X)
+    sampled = float(agent._hold_bout_duration_s or 0.0)
+    assert 30.0 <= sampled <= 90.0
+    assert agent.current_action == "dust_bath"
+    assert agent.resources is not None
+    assert agent.resources.dustbath_lock == agent.agent_id
+    elapsed = DT_1X
+    while agent._hold_commit is not None and elapsed < sampled + 2.0:
+        agent.sim_step(DT_1X)
+        elapsed += DT_1X
+        if agent._hold_commit is not None:
+            assert agent.position == "dustbath"
+            assert agent.resources.dustbath_lock == agent.agent_id
+    assert agent._hold_commit is None
+    assert elapsed == pytest.approx(sampled, abs=DT_1X + 1e-9)
+    assert agent.resources.dustbath_lock is None
 
 
 def test_dust_bath_hold_runs_sampled_duration_at_the_resource(
@@ -181,7 +203,55 @@ def test_second_agent_cannot_take_occupied_dustbath(
     second.sim_step(DT_1X)
     assert resources.dustbath_lock == first.agent_id
     assert second.agent_id != resources.dustbath_lock
-    assert second.frustration_events or second.position != "dustbath"
+    assert "dustbath_blocked" in second.frustration_events
+    assert second.current_action != "dust_bath"
+    assert second.position != "dustbath"
+    held = None if second._hold_commit is None else second._hold_commit.get("action")
+    assert held != "dust_bath"
+
+
+def test_busy_dustbath_falls_back_like_the_wheel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(colony_agent_module, "sample_action_duration", lambda _action, _rng: BOUT_S)
+    owner = _bather(seed=31, agent_id="bath-a")
+    waiter = _bather(seed=32, agent_id="bath-b", position="floor")
+    resources = SharedResources()
+    owner.resources = resources
+    waiter.resources = resources
+    owner.colony = [owner]
+    waiter.colony = [waiter]
+    owner.sim_step(DT_1X)
+    assert resources.dustbath_lock == owner.agent_id
+    waiter.sim_step(DT_1X)
+    waiter.sim_step(DT_1X)
+    assert resources.dustbath_lock == owner.agent_id
+    assert waiter.current_action != "dust_bath"
+    held = None if waiter._hold_commit is None else waiter._hold_commit.get("action")
+    assert held != "dust_bath"
+    owners = [agent_id for agent_id in (owner.agent_id, waiter.agent_id) if resources.dustbath_lock == agent_id]
+    assert owners == [owner.agent_id]
+
+
+def test_random_step_skips_busy_dustbath() -> None:
+    agent = _bather(seed=17, position="floor")
+    agent.replaced_policy_action = "explore"
+    assert agent.resources is not None
+    agent.resources.dustbath_lock = "other"
+    agent.sim_time = 20.0
+    for _ in range(80):
+        agent.position = "floor"
+        agent._last_position_change_time = 0.0
+        agent._maybe_move_position(force=True)
+        assert agent.position != "dustbath"
+    agent.resources.dustbath_lock = None
+    landed = set()
+    for _ in range(80):
+        agent.position = "floor"
+        agent._last_position_change_time = 0.0
+        agent._maybe_move_position(force=True)
+        landed.add(agent.position)
+    assert "dustbath" in landed
 
 
 def test_dustbath_lock_releases_on_end_interrupt_leave_and_sleep(
@@ -226,6 +296,35 @@ def test_dustbath_lock_releases_on_end_interrupt_leave_and_sleep(
     sleeper.wakefulness.wakefulness = 0.95
     sleeper.sim_step(DT_1X)
     assert sleeper.resources.dustbath_lock is None
+
+    hungry = _bather(seed=57)
+    hungry.sim_step(DT_1X)
+    assert hungry.resources is not None
+    assert hungry.resources.dustbath_lock == hungry.agent_id
+    hungry.hunger = 0.95
+    hungry.sim_step(DT_1X)
+    assert hungry.resources.dustbath_lock is None
+    assert hungry._hold_commit is None or hungry._hold_commit.get("action") != "dust_bath"
+
+    need_sleeper = _bather(seed=58)
+    need_sleeper.sim_step(DT_1X)
+    assert need_sleeper.resources is not None
+    assert need_sleeper.resources.dustbath_lock == need_sleeper.agent_id
+    need_sleeper.wakefulness.wakefulness = 0.75
+    need_sleeper.sim_step(DT_1X)
+    assert need_sleeper.resources.dustbath_lock is None
+    assert need_sleeper.is_sleeping
+    held = None if need_sleeper._hold_commit is None else need_sleeper._hold_commit.get("action")
+    assert held != "dust_bath"
+
+    dying = _bather(seed=56)
+    dying.sim_step(DT_1X)
+    assert dying.resources is not None
+    assert dying.resources.dustbath_lock == dying.agent_id
+    dying.energy = 0.0
+    dying.sim_step(DT_1X)
+    assert dying.resources.dustbath_lock is None
+    assert dying.current_action == "dead"
 
 
 def test_dust_bath_save_load_keeps_bout_and_lock(
@@ -324,10 +423,24 @@ def test_seed42_1200s_founders_survive_with_dust_bath() -> None:
             )
         )
     founder_ids = {agent.agent_id for agent in runner.agents}
-    runner.run_for(1200.0, dt=0.25)
+    visitor_ticks = 0
+    dust_ticks = 0
+    remaining = 1200.0
+    while remaining > 0.0:
+        runner.tick(DT_1X)
+        remaining -= DT_1X
+        lock = None if runner.resources is None else runner.resources.dustbath_lock
+        for agent in runner.agents:
+            if agent.current_action == "dust_bath":
+                dust_ticks += 1
+            if lock is not None and str(agent.position) == "dustbath" and agent.agent_id != lock:
+                visitor_ticks += 1
     living = [agent for agent in runner.agents if agent.agent_id in founder_ids]
     assert len(founder_ids) - len(living) == 0
     assert min(float(agent.energy) for agent in living) > 0.05
+    assert dust_ticks > 0
+    # No path, including panic_hide, may stand on a tray another animal holds.
+    assert visitor_ticks == 0
     if runner.resources.dustbath_lock is not None:
         owners = [agent for agent in runner.agents if agent.agent_id == runner.resources.dustbath_lock]
         assert owners

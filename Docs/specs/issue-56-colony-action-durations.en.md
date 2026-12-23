@@ -95,9 +95,9 @@ Same resource-hold pattern as eat/drink after PR #140:
 - the animal dies;
 - save/load restores `dustbath_lock` with the rest of `SharedResources`. An old save without a `dust_bath` hold still loads (`restore_action_hold(None)`).
 
-If the lock is held by another agent, `_try_acquire_resource` applies the same frustration path as the wheel, then the animal steps away. No second owner.
+If the lock is held by another agent, `_try_acquire_resource` applies the same frustration path as the wheel. The animal then drops `dust_bath`, interrupts or never starts the hold, and steps away to `floor`, `house`, or `corner`. No second owner. A waiter does not keep a non-owning `dust_bath` hold.
 
-`groom_self`, `play`, and `rest` may still wander into `dustbath` when the lock is free. While another agent holds the lock, those casual targets drop `dustbath` so a visitor does not stand in the tray without the lock.
+`groom_self`, `play`, and `rest` may still wander into `dustbath` when the lock is free. While another agent holds the lock, those casual targets drop `dustbath`. `_maybe_move_position` and other random neighbour steps also exclude `dustbath` until the lock is free. On acquire, other animals already on the tray step away, so a later tick does not leave a visitor without the lock. Need-sleep at onset releases the lock and clears a `dust_bath` hold on that same tick.
 
 ### 4.4 Tamagotchi
 
@@ -109,7 +109,7 @@ Tamagotchi `DatasetLoader` reads its own `Datasets/chinchilla_realizations_{basi
 
 ### 4.5 Tests
 
-`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: loader range, hold at the tray, travel clock, travel timeout, dt-invariant calming, exclusive lock, interrupt/leave/sleep release, save/load, old save, `env:dustbath_available`, `action_hold=False`, seed 42 / 1200 s survival.
+`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: loader range, natural dataset bout in `[30, 90]`, hold at the tray, travel clock, travel timeout, dt-invariant calming, exclusive lock and busy-tray fallback, random steps off a busy tray, interrupt/leave/sleep/death/`urgent_feed` release, save/load, old save, `env:dustbath_available`, `action_hold=False`, seed 42 / 1200 s survival and the visitor-tick invariant.
 
 `tests/test_k01_colony_ablation.py` and `tests/test_qa_pr36_colony_core.py` lengthen the core courtship window from 160 s to 200 s. Seed 11 still births; dust-bath holds pushed the first mount to step 173.
 

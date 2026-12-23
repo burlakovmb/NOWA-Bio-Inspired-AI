@@ -95,9 +95,9 @@ GUI: `ACTION_ANIMATIONS["dust_bath"] = "dustbath_loop"`, `ACTION_SFX["dust_bath"
 - агент умирает;
 - save/load восстанавливает `dustbath_lock` вместе с остальным `SharedResources`. Старый сейв без hold `dust_bath` по-прежнему грузится (`restore_action_hold(None)`).
 
-Если lock держит другой агент, `_try_acquire_resource` даёт ту же frustration, что у колеса, и животное отходит. Второго владельца нет.
+Если lock держит другой агент, `_try_acquire_resource` даёт ту же frustration, что у колеса. Животное снимает `dust_bath`, прерывает hold или не стартует его и отходит на `floor`, `house` или `corner`. Второго владельца нет. Ожидающий не держит hold `dust_bath` без владения lock.
 
-`groom_self`, `play` и `rest` по-прежнему могут зайти в `dustbath`, пока lock свободен. Пока lock держит другой агент, эти случайные цели убирают `dustbath`, чтобы гость не стоял в купалке без lock.
+`groom_self`, `play` и `rest` по-прежнему могут зайти в `dustbath`, пока lock свободен. Пока lock держит другой агент, эти случайные цели убирают `dustbath`. `_maybe_move_position` и другие случайные шаги к соседям тоже исключают `dustbath`, пока lock не свободен. При захвате lock другие животные, уже стоящие в купалке, отходят, чтобы на тике не оставался гость без lock. Сон по потребности на onset снимает lock и сбрасывает hold `dust_bath` на том же тике.
 
 ### 4.4 Тамагочи
 
@@ -109,7 +109,7 @@ GUI: `ACTION_ANIMATIONS["dust_bath"] = "dustbath_loop"`, `ACTION_SFX["dust_bath"
 
 ### 4.5 Тесты
 
-`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: диапазон загрузчика, hold у купалки, часы похода, timeout похода, dt-инвариантное успокоение, эксклюзивный lock, снятие при прерывании/уходе/сне, save/load, старый сейв, `env:dustbath_available`, `action_hold=False`, выживание seed 42 / 1200 с.
+`Demo/Colony chinchillas/tests/test_issue_56_dust_bath.py`: диапазон загрузчика, естественный bout из датасета в `[30, 90]`, hold у купалки, часы похода, timeout похода, dt-инвариантное успокоение, эксклюзивный lock и отказ от занятой купалки, случайные шаги мимо занятой купалки, снятие при прерывании/уходе/сне/смерти/`urgent_feed`, save/load, старый сейв, `env:dustbath_available`, `action_hold=False`, выживание seed 42 / 1200 с и инвариант визитов без lock.
 
 `tests/test_k01_colony_ablation.py` и `tests/test_qa_pr36_colony_core.py` удлиняют окно ухаживания ядра с 160 с до 200 с. Сид 11 по-прежнему даёт роды; hold `dust_bath` сдвинул первый mount на шаг 173.
 
