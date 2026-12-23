@@ -317,3 +317,119 @@ No blocker, critical, or major defect.
 ### Readiness
 
 Ready to merge as part 3, with the minor mount-path note. Round 1 defects are closed, the lock stays exclusive on the measured long runs, Parts 1–2 tests passed, full pytest passed, and mortality is `0` versus `main`.
+
+## Round 3
+
+HEAD under test: `c34b5a6` (`c34b5a66a4c503b782a31f4904bb926e7d287854`), developer fix on top of round 2 QA commit `a7c0035`. `origin/main` is `a4a6130`. Product code and tests were not changed in this pass. No merge. CI was not waited on.
+
+Machine: Linux, CPython 3.12.3, pytest 9.2.0.
+
+### Verdict
+
+**PASS**
+
+Round 3 closes the round 2 minor defect. The QA seed 11 repro now records visitor ticks `0` instead of `26`. `_move_towards_any` filters a busy `dustbath` with the same `_random_move_zones` rule as random steps, and `mount_display` refuses the adjacent snap onto a partner who stands on a tray another animal holds. The courting animal does not hang: over 40 busy ticks it never stayed in one zone for two ticks in a row, and after the lock freed it reached the partner on the tray in `2` ticks. A partner on `floor` is reached on tick `1`.
+
+The `dust_bath` owner and a claimant walking to a free tray still arrive and take the lock from `dustbath` / `floor` / `bars` / `house` / `wheel`. Independent 1200 s colonies on seeds `42`, `7`, and `11` match round 2 tick-for-tick: dust ticks `1771` / `1267` / `1695`, visitor ticks `0`, completed resource times unchanged. Directed walks toward `dustbath` while another animal held the lock: `0` attempts on those seeds, which is why the trajectories stayed identical. Full pytest is **2724 passed**, 12 skipped. Mortality is `0` versus `main` `a4a6130`. Births on seeds 1–5: main `6`, branch `17`. `git diff origin/main...HEAD -- src/` is empty.
+
+### Coverage
+
+Scenarios: 14 passed / 0 failed / 0 not run.
+
+| # | Check | Result |
+| --- | --- | --- |
+| 1 | `src/` untouched versus `origin/main` `a4a6130` | Pass. Three-dot `src/` diff is empty. HEAD is `c34b5a6`. |
+| 2 | Round 2 defect: `mount_display` on a busy tray | Closed. Seed 11, bather on `dustbath` with lock, mate in `house` with `mount_display`, 40 ticks `dt=0.25`: visitor ticks `0` (round 2: `26`). Official test asserts the same. |
+| 3 | Courtship to a partner outside the tray | Pass. Male in `house`, female on `floor`: positions match on tick `1`. Official test covers the same path. |
+| 4 | Busy tray: no hang; mount after release | Pass. Mate unique zones over 40 busy ticks: `bowl_hay`, `bowl_pellets`, `corner`, `floor`, `house`, `litter`, `mineral`, `shelf_lower`, `toy`. Max consecutive stay in one zone: `1`. After lock release with the partner kept on `dustbath`, mate arrived in `2` ticks. Adjacent start on `floor`: visitor ticks `0`. |
+| 5 | Exclusive lock, seeds 42/7/11, 1200 s | Pass. Visitor ticks `0`, lock mismatch `0`, several animals on a locked tray `0`. `dustbath_occupied` is derived from `dustbath_lock`; owner stayed on the tray with action `dust_bath`. |
+| 6 | Round 2 closed behaviour | Pass. Busy waiter: `dustbath_blocked`, action `explore`, hold not `dust_bath`. Guest `groom_self` moved to `floor` on acquire, hold kept. Need-sleep `0.75`: lock `None`, hold `None`, sleeping; next tick `sleep`. Isolated natural bouts completed; elapsed `32.5–83.5 s`. 200 samples min `30.280`, max `89.911`. |
+| 7 | Owner and free-tray claimant still enter | Pass. Isolated claimant acquired the lock from every listed start. Forced hop `floor` → `dustbath` succeeded for a free tray and for the lock owner. Frequency on seeds 42/7/11 matches round 2 (`1771` / `1267` / `1695`). Seed 42 entries `12`. |
+| 8 | Directed walks to food/water/wheel/house while the tray is busy | Pass. Graph: `dustbath` neighbours are only `floor` and `house`; removing `dustbath` leaves the rest connected. Eat from `house` reached `bowl_pellets` on tick `19`. Drink with thirst `0.9` reached `waterer` on tick `14`. Wheel reached on tick `1`. Same ticks on round 2 HEAD `584ac91`. No busy-tray entry. |
+| 9 | Other directed motion | Pass. `_move_towards_any` call sites: eat, drink, wheel fallback, sleep, `dust_bath`, groom/play/rest, socialize, `mount_display`, abandon. `hide` / `panic_hide` set `house`. `allogroom` / `nurse` do not chase. `panic_hide` on the owner released the lock; next tick `hide` in `house`. |
+| 10 | Part 1/2 and neighbour regressions | Pass. Targeted run **203 passed** in 52.91 s, including sleep duration, rate relief, action hold, issue 80, dt invariance, k01, k02, qa_pr36, colony GUI, Tamagotchi, and `test_issue_56_dust_bath.py` (17 collected). |
+| 11 | Full pytest | Pass. `SDL_VIDEODRIVER=dummy python3 -m pytest -q`: **2724 passed**, 12 skipped, 26 warnings, 243.46 s. Matches the developer count. |
+| 12 | Mortality and births, same script as round 2 | Pass for mortality. Deaths `0` vs `0`. Births seeds 1–5: main `6`, branch `17`. Visitor ticks `0` on every branch seed. |
+| 13 | Developer tick identity with round 2 | Confirmed. Seeds 42/7/11 dust ticks, completed bouts, evictions, and min founder energy match `584ac91`. Directed `_move_towards_any(["dustbath"])` while another animal held the lock: `0` calls. |
+| 14 | 16-founder visitor invariant | Pass. Seeds 1–5 / 1200 s: visitor ticks `0`, lock mismatch `0`. Dust ticks `3704` / `3571` / `3598` / `3687` / `3347`, same as round 2. |
+
+### Round 2 defect status
+
+**Closed.** Repro: `SimulationRunner(seed=11)`; bather on `dustbath` with policy `dust_bath` and lock; mate in `house` with `mount_display` and `_current_mate_id` set to the bather; 40 ticks at `dt=0.25`. Expected: `0` visitor ticks. Observed: `0`. Round 2 observed `26`.
+
+### Developer claims rechecked
+
+| Claim | Recheck |
+| --- | --- |
+| Directed hops through `_move_towards_any` filter a busy `dustbath`; `mount_display` does not snap onto a partner on a tray with a foreign lock | Confirmed in code and on the seed 11 repro. Mate stayed off the tray and wandered to allowed neighbours. |
+| Owner and free-tray claimant still enter because `_dustbath_lock_blocks_visit` is false | Confirmed. Isolated starts reached the tray and took the lock. Seed 42 still records `1771` dust ticks and `12` entries. |
+| No other chase to another agent's zone; `allogroom` / `nurse` do not pursue; `panic_hide` teleports to `house` | Confirmed by listing `_move_towards_any` and `_set_position` sites. Food/water/wheel/house walks still complete while the tray is busy. |
+| QA seed 11: visitor ticks `0`; `mount_display` still reaches a partner on `floor` | Confirmed. |
+| Full pytest 2724 passed, 12 skipped; targeted 161 passed | Full suite confirmed. Dust-bath file collected `17`. Neighbour targeted run here is `203` because it also collected colony GUI, k01 need consumption, and Tamagotchi. |
+| Mortality `0` vs `0`; births seeds 1–5 main `6` / branch `17`; seed 42 `1771` ticks / `12` entries; visitor `0` on seeds 42/7/11 | Confirmed. Tick identity with round 2 is explained: those seeds never issued a directed walk onto a busy tray. |
+
+### Isolated probes
+
+QA seed 11, bout pinned at `40 s` and again with a natural sample: visitor ticks `0`, lock stayed with `bath-11`, mate never on `dustbath`.
+
+Mount after release: 40 busy ticks visitor `0`; lock freed; mate on `dustbath` after `2` ticks.
+
+Claimant lock acquire, `dt=0.25`:
+
+| Start | Arrive s | Lock |
+| --- | ---: | --- |
+| `dustbath` | 0.25 | owner |
+| `floor` | 1.25 | owner |
+| `house` | 1.25 | owner |
+| `wheel` | 2.50 | owner |
+| `bars` | 3.75 | owner |
+
+Need-sleep onset at `0.75`: lock `None`, hold `None`, `is_sleeping` true, action label still `dust_bath` for that tick; next tick `sleep`. Same as round 2.
+
+### Colony invariant and round 2 identity
+
+`SimulationRunner(seed=seed)`, 4 founders, ids `founder-{seed}-*`, `1200 s`, `dt=0.25`. Branch `c34b5a6` and round 2 `584ac91` produced the same table.
+
+| Seed | Deaths | Births | Dust ticks | Entries (seed 42) | Visitor ticks | Lock mismatch | Completed bouts | Completed resource s | Directed busy tray attempts |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | ---: |
+| 42 | 0 | 0 | 1771 | 12 | 0 | 0 | 4 | `34.25–56.0` | 0 |
+| 7 | 0 | 0 | 1267 | — | 0 | 0 | 2 | `33.75–37.25` | 0 |
+| 11 | 0 | 0 | 1695 | — | 0 | 0 | 4 | `34.5–67.0` | 0 |
+
+While the lock is free, several animals can still stand on `dustbath` (`max_on_tray` `3`). Spec allows casual visits to a free tray.
+
+### Mortality and births
+
+Same script on both trees. Seed 42: 4 founders, default maturity. Seeds 1–5: 16 mature founders, age `900`. Ids `founder-{seed}-{index}`. `1200 s`, `dt=0.25`.
+
+| Tree | Seed | n | Deaths | Births | Min founder energy | Dust ticks | Visitor ticks |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| main `a4a6130` | 42 | 4 | 0 | 0 | 0.774 | 0 | 0 |
+| branch `c34b5a6` | 42 | 4 | 0 | 0 | 0.810 | 1771 | 0 |
+| main | 1 | 16 | 0 | 0 | 0.737 | 0 | 0 |
+| branch | 1 | 16 | 0 | 4 | 0.675 | 3704 | 0 |
+| main | 2 | 16 | 0 | 2 | 0.675 | 0 | 0 |
+| branch | 2 | 16 | 0 | 0 | 0.693 | 3571 | 0 |
+| main | 3 | 16 | 0 | 4 | 0.619 | 0 | 0 |
+| branch | 3 | 16 | 0 | 5 | 0.665 | 3598 | 0 |
+| main | 4 | 16 | 0 | 0 | 0.715 | 0 | 0 |
+| branch | 4 | 16 | 0 | 3 | 0.675 | 3687 | 0 |
+| main | 5 | 16 | 0 | 0 | 0.748 | 0 | 0 |
+| branch | 5 | 16 | 0 | 5 | 0.690 | 3347 | 0 |
+
+Deaths stay `0`. Births and dust ticks on the branch match round 2.
+
+### Defects
+
+No blocker, critical, major, or minor defect in this round.
+
+The round 2 `[MINOR]` mount path is closed.
+
+### Recommendations
+
+- Keep the official seed 11 busy-tray mount test and the floor-partner reach test.
+- Optional: add an official case that frees the lock and asserts `mount_display` can then stand with the partner on `dustbath`.
+
+### Readiness
+
+Ready to merge as part 3. The round 2 mount defect is closed, the lock stays exclusive on the measured long runs, Parts 1–2 tests passed, full pytest passed, and mortality is `0` versus `main`.
