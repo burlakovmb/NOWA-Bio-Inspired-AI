@@ -10,7 +10,7 @@
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run @@R@@](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/@@R@@), ubuntu-latest, CPython 3.12) | @@N@@ passed, 12 skipped |
+| Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51414442397](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51414442397), ubuntu-latest, CPython 3.12) | 3031 passed, 12 skipped |
 | `tests/test_issue_15_decision_errors.py` | 163 passed |
 | The same file on the code of part 2 | 136 failed, 27 passed: the run without errors, three places where the error came through in another way, and 23 that check a value part 3 only keeps |
 | Mutants of the new code: every new report removed, and 49 changes of the logic | 105 of 105 caught |

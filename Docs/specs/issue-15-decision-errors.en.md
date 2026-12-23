@@ -56,7 +56,7 @@ Without errors nothing else changes.
 | Stress | The last projected threat, then `0` | A state stays when nothing changes it; no aversive signal |
 | Emotional regulation | Neutral factors | No modulation |
 | Novelty sensitivity | The current one | A state stays when nothing changes it |
-| Last prediction error in the conflict monitoring | `0` | No phasic dopamine |
+| Last prediction error in the conflict monitoring and the exploration change | `0` | No phasic dopamine |
 | Recalled emotions, sequences, prediction, pattern completion, reward predictions | None | Nothing recalled |
 | Neuromodulators in the prediction | `0`: its small default bias is left | No modulatory signal |
 | Predictions and strategy weights in the pressures | None for all actions | No such signal |

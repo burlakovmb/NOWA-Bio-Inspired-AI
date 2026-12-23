@@ -10,7 +10,7 @@ English: [issue-15-decision-errors.en.md](issue-15-decision-errors.en.md). Сп�
 
 | Проверка | Результат |
 | --- | --- |
-| Полный набор в форке, в тестах ядра `NOWA_STRICT_ERRORS=1`, пять заданий ([запуск @@R@@](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/@@R@@), ubuntu-latest, CPython 3.12) | @@N@@ passed, 12 skipped |
+| Полный набор в форке, в тестах ядра `NOWA_STRICT_ERRORS=1`, пять заданий ([запуск 51414442397](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51414442397), ubuntu-latest, CPython 3.12) | 3031 passed, 12 skipped |
 | `tests/test_issue_15_decision_errors.py` | 163 passed |
 | Тот же файл на коде части 2 | 136 failed, 27 passed: прогон без ошибок, три места, где ошибка выходила другим путём, и 23 теста на значение, которое часть 3 только сохраняет |
 | Мутанты нового кода: убран каждый новый отчёт об ошибке и 49 изменений логики | пойманы 105 из 105 |
