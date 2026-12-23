@@ -11,9 +11,9 @@
 | Check | Result |
 | --- | --- |
 | Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run @@R@@](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/@@R@@), ubuntu-latest, CPython 3.12) | @@N@@ passed, 12 skipped |
-| `tests/test_issue_15_decision_errors.py` | 155 passed |
-| The same file on the code of part 2 | 130 failed, 25 passed: the run without errors, three places where the error came through in another way, and 21 that check a value part 3 only keeps |
-| Mutants of the new code: every new report removed, and 35 changes of the logic | 91 of 91 caught |
+| `tests/test_issue_15_decision_errors.py` | 160 passed |
+| The same file on the code of part 2 | 134 failed, 26 passed: the run without errors, three places where the error came through in another way, and 22 that check a value part 3 only keeps |
+| Mutants of the new code: every new report removed, and 43 changes of the logic | 99 of 99 caught |
 
 One existing test file changed: in `tests/test_affect_integration.py` the stand-in for the memory answered every method with a `Mock`, also `recall_signature`, which the test had not set up. The strict mode shows this error now. The stand-in has only the three methods it answers.
 

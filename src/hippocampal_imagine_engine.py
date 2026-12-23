@@ -580,13 +580,14 @@ class HippocampalImagineEngine:
                 rewards = []
                 for exp in window:
                     exp_state = self._extract_state(exp)
-                    similarities.append(
-                        self._similarity(
-                            state_a=start_state,
-                            state_b=exp_state,
-                            value_layer=value_layer,
-                        )
+                    similarity = self._similarity(
+                        state_a=start_state,
+                        state_b=exp_state,
+                        value_layer=value_layer,
                     )
+                    if similarity < self.similarity_threshold:
+                        continue  # Compared a moment ago, lost to an error now.
+                    similarities.append(similarity)
                     rewards.append(_safe_float(getattr(exp, "reward", 0.0), 0.0))
                 similarity_mean = (
                     float(sum(similarities) / float(len(similarities)))

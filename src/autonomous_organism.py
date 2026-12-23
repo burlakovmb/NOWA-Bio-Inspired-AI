@@ -9,7 +9,7 @@ from typing import Any, Callable, Deque, Dict, List, Mapping, Optional, Tuple
 
 from simulation_utility import compute_drive_utility_components
 from basal_ganglia import NO_ACTION
-from call_compat import accepts_call
+from call_compat import accepted_kwargs, accepts_call
 from error_guard import report_error
 
 
@@ -668,13 +668,14 @@ class InternalSimulationLoop:
                 if not isinstance(pressure, Mapping):
                     drive = str(hypothetical_state.get("active_drive", "")).strip()
                     pressure = {drive: 1.0} if drive else None
+                biases = {
+                    "intent_pressure": pressure,
+                    "affect_modifier": _clamp(hypothetical_state.get("affect_modifier", 1.0), 0.1, 2.0),
+                    "temporal_chains_bias": hypothetical_state.get("temporal_chains_bias"),
+                    "prediction_pressure": hypothetical_state.get("prediction_pressure"),
+                }
                 pressure_vector = core.compute_pressures(
-                    recalls,
-                    patterns,
-                    intent_pressure=pressure,
-                    affect_modifier=_clamp(hypothetical_state.get("affect_modifier", 1.0), 0.1, 2.0),
-                    temporal_chains_bias=hypothetical_state.get("temporal_chains_bias"),
-                    prediction_pressure=hypothetical_state.get("prediction_pressure"),
+                    recalls, patterns, **accepted_kwargs(core.compute_pressures, biases)
                 )
                 if isinstance(pressure_vector, Mapping):
                     pressure_map = {str(aid): _f(v, 0.0) for aid, v in dict(pressure_vector).items()}
@@ -711,12 +712,11 @@ class InternalSimulationLoop:
                 if not isinstance(pressure, Mapping):
                     drive = str(hypothetical_state.get("active_drive", "")).strip()
                     pressure = {drive: 1.0} if drive else None
-                out = core.choose(
-                    recalls,
-                    patterns,
-                    intent_pressure=pressure,
-                    affect_modifier=_clamp(hypothetical_state.get("affect_modifier", 1.0), 0.1, 2.0),
-                )
+                biases = {
+                    "intent_pressure": pressure,
+                    "affect_modifier": _clamp(hypothetical_state.get("affect_modifier", 1.0), 0.1, 2.0),
+                }
+                out = core.choose(recalls, patterns, **accepted_kwargs(core.choose, biases))
                 if isinstance(out, str):
                     selected = self._select_via_bg_pipeline(hypothetical_state, {str(out): 1.0})
                     if selected:

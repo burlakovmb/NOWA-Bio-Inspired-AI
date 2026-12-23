@@ -74,7 +74,7 @@ _SLEEP_RNG_SALT = 0x534C5031
 _SELECTOR_RNG_SALT = 0x53454C31
 _REALIZER_RNG_SALT = 0x52454131
 
-# AffectiveSpace.rank_weights with every axis at rest, for a choice that cannot read the affect.
+# AffectiveSpace.rank_weights with every axis at 0, its rest, for a choice that cannot read the affect.
 # Without them the agent would choose with no caution at all.
 _RESTING_RANK_WEIGHTS = {"caution": 0.65, "novelty_seek": 0.5}
 
@@ -760,6 +760,7 @@ class Agent:
         except Exception:
             report_error("Choice expected reward", "the reward predictions in this choice")
 
+        reliability_lost = False
         action_stability_values = []
         try:
             for action_id in list((pressure_vector or {}).keys()):
@@ -778,6 +779,7 @@ class Agent:
         except Exception:
             report_error("Choice action stability", "the stability of the learned actions in this choice")
             action_stability_values = []
+            reliability_lost = True
 
         causality_mean = None
         try:
@@ -787,6 +789,7 @@ class Agent:
                     causality_mean = float(last_stats.get("replay_causality_mean", 0.0))
         except Exception:
             report_error("Choice replay causality", "the causality of the last sleep in this choice")
+            reliability_lost = True
 
         action_stability_mean = None
         if action_stability_values:
@@ -803,6 +806,10 @@ class Agent:
                 action_stability_mean=action_stability_mean,
                 causality_mean=causality_mean,
             )
+            if reliability_lost:
+                # Without these two the arbitration answers 1: a fully reliable policy.
+                last_reliability = self._last_decision_arbitration_output.get("policy_reliability", 1.0)
+                decision_output = {**decision_output, "policy_reliability": last_reliability}
         except Exception:
             report_error("Choice arbitration", "deliberation in this choice: the habits decide")
             # Nothing updated these estimates in this step.
@@ -1814,15 +1821,16 @@ class Agent:
     ) -> Optional[dict]:
         """``None`` when the pressures are lost to an error."""
         selector = self.selector
+        biases = {
+            "intent_pressure": intent_pressure,
+            "affect_modifier": affect_modifier,
+            "temporal_chains_bias": chain_bias,
+            "prediction_pressure": prediction_pressure,
+        }
         if hasattr(selector, "compute_pressures"):
             try:
                 pressures_out = selector.compute_pressures(
-                    hip_exps,
-                    ctx_patterns,
-                    intent_pressure=intent_pressure,
-                    affect_modifier=affect_modifier,
-                    temporal_chains_bias=chain_bias,
-                    prediction_pressure=prediction_pressure,
+                    hip_exps, ctx_patterns, **accepted_kwargs(selector.compute_pressures, biases)
                 )
                 if isinstance(pressures_out, Mapping):
                     return dict(pressures_out or {})
@@ -1832,15 +1840,7 @@ class Agent:
 
         # Backward compatibility: if selector lacks compute_pressures, use choose()
         # only as proposer and still pass through mandatory BG+Thalamic pipeline.
-        choose_kwargs = accepted_kwargs(
-            selector.choose,
-            {
-                "intent_pressure": intent_pressure,
-                "affect_modifier": affect_modifier,
-                "temporal_chains_bias": chain_bias,
-                "prediction_pressure": prediction_pressure,
-            },
-        )
+        choose_kwargs = accepted_kwargs(selector.choose, biases)
         action_hint = str(selector.choose(hip_exps, ctx_patterns, **choose_kwargs)).strip()
         actions_attr = getattr(selector, "actions", [])
         try:
@@ -1852,7 +1852,8 @@ class Agent:
             pressure[action_hint] = max(pressure.get(action_hint, 0.0), 1.0)
         return pressure
 
-    def _extract_action_id_from_experience(self, exp) -> str:
+    def _extract_action_id_from_experience(self, exp) -> Optional[str]:
+        """An empty string: the episode has no action. ``None``: it could not be read."""
         replay_action = str(getattr(exp, "replay_action_id", "")).strip()
         if replay_action:
             return replay_action
@@ -1864,6 +1865,7 @@ class Agent:
                     return token.split(":", 1)[1]
         except Exception:
             report_error("Planning episode action", "an episode in planning: its action was not read")
+            return None
         return ""
 
     def _estimate_action_reward_from_memory(
@@ -1988,8 +1990,8 @@ class Agent:
             )
 
         for exp in list(experiences)[:sample_limit]:
-            exp_action = str(self._extract_action_id_from_experience(exp))
-            if exp_action and exp_action != start_action_id:
+            exp_action = self._extract_action_id_from_experience(exp)
+            if exp_action is None or (exp_action and exp_action != start_action_id):
                 continue
 
             total = 0.0
@@ -2519,7 +2521,7 @@ class Agent:
 
         action_index = {str(action_id): [] for action_id in planning_action_ids}
         for exp in recent_experiences:
-            exp_action = str(self._extract_action_id_from_experience(exp))
+            exp_action = self._extract_action_id_from_experience(exp)
             if exp_action in action_index:
                 action_index[exp_action].append(exp)
 
@@ -2619,6 +2621,14 @@ class Agent:
                     imagined_novelty_all.append(float(getattr(trajectory, "novelty_score", 0.0)))
                 except Exception:
                     pass
+
+        # Read once: the cost is the same for every action, also when it is lost.
+        cost = 0.0
+        try:
+            cost_aversion = float((self.affective_space.rank_weights() or {}).get("cost_aversion", 0.5))
+            cost = float(getattr(self, "planning_rollout_risk_penalty", 0.15)) * max(0.0, cost_aversion)
+        except Exception:
+            report_error("Planning cost", "the aversion to cost in planning")
 
         for action_id in planning_action_ids:
             base_pressure = float(pressures.get(action_id, 0.0))
@@ -2743,12 +2753,7 @@ class Agent:
                 + edpc_bias
                 + exploration_bonus
             )
-            try:
-                cost_aversion = float((self.affective_space.rank_weights() or {}).get("cost_aversion", 0.5))
-                q_val -= float(getattr(self, "planning_rollout_risk_penalty", 0.15)) * max(0.0, cost_aversion)
-            except Exception:
-                report_error("Planning cost", "the aversion to cost in planning")
-            q_values[action_id] = q_val
+            q_values[action_id] = q_val - cost
             supports[action_id] = support_clamped
             exploration_bonuses.append(float(exploration_bonus))
             rollout_used += 1

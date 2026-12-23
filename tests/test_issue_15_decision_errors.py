@@ -342,6 +342,7 @@ GIVES = {
     "Choice threat": 0.0,
     "Choice pattern completion": 0.0,
     "Choice recalled emotion": [],
+    "Planning remembered reward": (0.0, 0.0),
     "Organism recall": [],
     "Organism hypotheses": [],
     "Organism habits": {},
@@ -395,6 +396,9 @@ def test_an_unreadable_affect_leaves_the_caution_of_an_affect_at_rest(production
     organ = agent._modulate_pressures_for_organs({"a": 1.0})["a"]
     assert organ == pytest.approx((1.0 - 0.5 * rest["caution"]) * (1.0 + 0.2 * rest["novelty_seek"] * 0.0))
     assert agent._organ_novelty("a") == 0.0
+    monkeypatch.setattr(agent, "_organ_novelty", lambda action: 1.0)
+    organ = agent._modulate_pressures_for_organs({"a": 1.0})["a"]
+    assert organ == pytest.approx((1.0 - 0.5 * rest["caution"]) * (1.0 + 0.2 * rest["novelty_seek"]))
     assert agent_module._RESTING_RANK_WEIGHTS == {name: rest[name] for name in ("caution", "novelty_seek")}
 
 
@@ -406,6 +410,7 @@ def test_a_failed_conflict_monitor_does_not_hide_the_stress(production, monkeypa
     calls = _spy(monkeypatch, agent.decision_arbitrator, "arbitrate")
     _decide(agent)
     assert calls[0]["stress_level"] == agent._compute_bg_aversive_signal() > 0.5
+    assert agent._last_conflict_arbitration_output == {}
 
 
 def test_a_failed_arbitration_leaves_the_habits_and_the_last_uncertainty(production, monkeypatch):
@@ -431,6 +436,20 @@ def test_action_stability_that_was_read_in_part_is_not_used(production, monkeypa
     calls = _spy(monkeypatch, agent.decision_arbitrator, "arbitrate")
     _decide(agent)
     assert calls[0]["action_stability_mean"] is None
+
+
+@pytest.mark.parametrize("lost", ["Choice action stability", "Choice replay causality"])
+def test_a_policy_of_unknown_reliability_is_not_fully_reliable(production, monkeypatch, lost):
+    """The arbitration took the lost number for "nothing learned yet" and answered 1."""
+    agent = _lived()
+    agent._last_decision_arbitration_output["policy_reliability"] = 0.1
+    breaks, call = PARTS[lost]
+    if callable(breaks):
+        breaks(monkeypatch, agent)
+    else:
+        _break(monkeypatch, agent, breaks)
+    call(agent)
+    assert agent._last_decision_arbitration_output["policy_reliability"] == 0.1
 
 
 def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):
@@ -519,11 +538,29 @@ def test_an_episode_that_cannot_be_read_takes_no_part_in_imagination(production,
         )
 
     unread = SimpleNamespace(path=UNREADABLE_EPISODE.path, value_state_snapshot=episode.value_state_snapshot)
-    known = SimpleNamespace(replay_action_id="a", value_state_snapshot=episode.value_state_snapshot)
+    known = SimpleNamespace(replay_action_id="a", reward=1.0, value_state_snapshot=episode.value_state_snapshot)
+    unread.reward = 5.0
+    for one, value in ((known, 1.0), (unread, 0.0)):
+        assert agent._estimate_rollout_value("a", [one], depth=1, gamma=0.9, trajectory_step_index={}) == value
     assert candidates(known) == [known]
     assert candidates(unread) == []
     monkeypatch.setattr(hippocampal_imagine_engine, "state_similarity", _broken)
     assert candidates(known) == []
+
+
+def test_an_episode_lost_while_the_actions_are_ranked_does_not_lower_its_action(production, monkeypatch):
+    episodes = [SimpleNamespace(replay_action_id=name, value_state_snapshot={"action": name}) for name in "aab"]
+    answers = iter([1.0, 1.0, 1.0, None, 0.7, 0.7])  # two for "a" in the selection, two in its score, then "b"
+
+    def similarity(*args, **kwargs):
+        answer = next(answers)
+        return _broken() if answer is None else answer
+
+    monkeypatch.setattr(hippocampal_imagine_engine, "state_similarity", similarity)
+    ranked = hippocampal_imagine_engine.HippocampalImagineEngine()._top_k_actions(
+        start_state={}, candidate_actions=["a", "b"], experiences=episodes, k=2, temperature=0.0, value_layer=None
+    )
+    assert ranked == ["a", "b"]
 
 
 @pytest.mark.parametrize("owner", ["affective_space", "affect_state"])
@@ -564,6 +601,34 @@ def test_a_failed_imagined_choice_is_no_action(production, breaks):
 
 
 # --- the call is made once, as in test_issue_15_no_typeerror_retry.py
+
+
+def test_a_selector_with_shorter_signatures_is_asked(caplog):
+    """The keywords it does not take ended in a TypeError, and its pressures were never used."""
+    asked = []
+
+    class Short:
+        actions = ["a", "b"]
+
+        def compute_pressures(self, experiences, patterns, intent_pressure=None):
+            asked.append("compute_pressures")
+            return {"a": 0.9, "b": 0.0}
+
+    class Oldest:
+        actions = ["a", "b"]
+
+        def choose(self, experiences, patterns):
+            asked.append("choose")
+            return "a"
+
+    for selector, question in ((Short(), "compute_pressures"), (Oldest(), "choose")):
+        agent = _lived()
+        agent.selector = _loop(agent).cognitive_core = selector
+        asked.clear()
+        _decide(agent)
+        _loop(agent)._propose_action(IMAGINED)
+        assert asked == [question, question]
+    assert _reported_places(caplog) == []
 
 
 def test_a_type_error_inside_the_recall_is_not_a_short_signature(production, caplog):
