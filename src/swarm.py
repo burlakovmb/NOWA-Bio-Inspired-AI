@@ -435,7 +435,7 @@ class SwarmEnvironment:
         context_events: Sequence[str],
         incoming_signals: Sequence[SocialSignal],
     ) -> Optional[float]:
-        """The reward of this tick. None when ``reward_fn`` failed: the outcome is unknown, not neutral."""
+        """The reward of this tick. None when ``reward_fn`` failed or gave None: unknown, not neutral."""
         fn = self.config.reward_fn
         if not callable(fn):
             return 0.0
@@ -450,7 +450,8 @@ class SwarmEnvironment:
         try:
             # The first form that fits. When none does, the call raises its own TypeError.
             args = next((form for form in attempts if accepts_call(fn, *form)), attempts[0])
-            return _clamp(_safe_float(fn(*args), 0.0), -1.0, 1.0)
+            reward = fn(*args)
+            return None if reward is None else _clamp(_safe_float(float(reward), 0.0), -1.0, 1.0)
         except Exception:
             report_error("Swarm reward", "the outcome of this tick for an agent")
             return None

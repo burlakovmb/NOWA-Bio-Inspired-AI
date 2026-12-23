@@ -2,7 +2,7 @@
 
 Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md)
 
-Part of #15. Does not close it. Baseline: `main` `7a8a79d` with [part 1](issue-15-type-error-retries.en.md) (#138).
+Part of #15. Does not close it. Baseline: `main` `96e9c89`, with [part 1](issue-15-type-error-retries.en.md) (#138) in it.
 
 Code: `src/error_guard.py` (new), `src/agent.py`, `src/sleep.py`, `src/swarm.py`, `tests/conftest.py`. Tests: `tests/test_issue_15_learning_errors.py`. Results: [QA report](../qa/issue-15-learning-errors.en.md).
 
@@ -20,7 +20,7 @@ The outcome record, the rating, the slow affect and the sleep sit inside broad `
 | Reading the emotion of a step | A step without emotion, replayed in sleep as such |
 | The state change of a replayed episode | "No change": full causal credit |
 | The certainty of a value | "Certain": the gate fully open |
-| `reward_fn` of the swarm | A known outcome of `0`, counted for the action |
+| `reward_fn` of the swarm, or its answer is not a number | A known outcome of `0`, counted for the action |
 
 ## 2. The rule
 
@@ -40,9 +40,9 @@ The outcome record, the rating, the slow affect and the sleep sit inside broad `
 - **Sleep.** An episode whose prediction error cannot be computed does not change the value table. Before, the sleep also broke off with the same error later in the replay.
 - **Dopamine in sleep.** The strength of a pattern is capped before it is written. A failed cap used to leave the pattern above the cap.
 - **External strategies.** One action with unreadable drives no longer takes the drives of all the others with it. Its own drives are not guessed.
-- **Swarm.** The signature of `reward_fn` is read before the call, as in part 1, and it is called once. If it fails, the agent gets no reward: the outcome is unknown.
+- **Swarm.** The signature of `reward_fn` is read before the call, as in part 1, and it is called once. If it fails or its answer is not a number, the agent gets no reward: the outcome is unknown. `None` from `reward_fn` means the same and is no error, as `reward=None` in `Agent.step`.
 
-Without errors nothing changes.
+Without errors nothing else changes. Only the `None` of a `reward_fn` is read in a new way; nothing in this repository sets a `reward_fn`.
 
 ## 4. The values that stay, and what they stand for
 

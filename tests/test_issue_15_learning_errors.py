@@ -441,6 +441,17 @@ def test_a_failed_reward_function_gives_an_unknown_outcome(production, caplog):
     assert _reported_places(caplog) == ["Swarm reward"]
 
 
+def test_a_reward_that_is_not_a_number_is_a_failed_one(production, caplog):
+    assert _tick(lambda: "much") == ["not given"]
+    assert _reported_places(caplog) == ["Swarm reward"]
+
+
+def test_a_reward_function_can_say_that_the_outcome_is_unknown(caplog):
+    """``None`` was turned into a known outcome of 0. It is no error."""
+    assert _tick(lambda: None) == ["not given"]
+    assert _reported_places(caplog) == []
+
+
 @pytest.mark.parametrize(
     "reward", [lambda: 0.5, lambda a: 0.5, lambda a, c: 0.5, lambda a, c, s: 0.5, lambda a, c, s, env: 0.5]
 )
