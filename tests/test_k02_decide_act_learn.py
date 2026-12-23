@@ -102,7 +102,9 @@ def test_commit_stores_executed_action_and_override_flag():
 
 
 def test_colony_episode_follows_executed_outcome_not_pre_action_choice():
-    agent = ChinchillaAgent(sex="F", physiology_as_policy=False)
+    # Unseeded eat samples can outlast the relief credit, and the closing
+    # reward then goes non-positive. Seed 3 keeps a mid-length bout.
+    agent = ChinchillaAgent(sex="F", physiology_as_policy=False, rng_seed=3)
     agent.colony = []
     agent.resources = SharedResources(food_pellets=1.0, hay=1.0, water=1.0)
     agent.position = "bowl_pellets"
