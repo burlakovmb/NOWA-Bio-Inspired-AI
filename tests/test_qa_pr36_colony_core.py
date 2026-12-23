@@ -500,8 +500,9 @@ def test_core_births_keep_generated_names_and_rest_does_not():
     core_f, core_m = pair(11, None)
     rest_f, rest_m = pair(11, "rest")
     births = []
-    # Held bouts delay the first mount. Rest is still judged on the old 40 s window.
-    for step in range(160):
+    # Held bouts delay the first mount. dust_bath holds of 30–90 s push that
+    # past the previous 160 s window. Rest is still judged on the old 40 s window.
+    for step in range(200):
         if not core_f.pending_offspring_list:
             core_m.sim_step(1.0)
             core_f.sim_step(1.0)

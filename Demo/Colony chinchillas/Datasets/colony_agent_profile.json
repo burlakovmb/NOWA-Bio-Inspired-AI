@@ -7,6 +7,7 @@
     { "id": "drink", "group": "survival" },
     { "id": "sleep", "group": "rest" },
     { "id": "groom_self", "group": "self_care" },
+    { "id": "dust_bath", "group": "self_care" },
     { "id": "run_wheel", "group": "activity" },
     { "id": "hide", "group": "defense" },
     { "id": "socialize", "group": "social" },

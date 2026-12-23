@@ -31,6 +31,7 @@ ACTION_REALIZATIONS: dict[str, tuple[str, ...]] = {
     "drink": ("drink_water",),
     "sleep": ("sleep_house",),
     "groom_self": ("groom_body", "groom_face", "groom_paws", "groom_tail"),
+    "dust_bath": ("dust_bath",),
     "run_wheel": ("run_wheel",),
     "hide": ("hide_house",),
     "explore": ("explore_corner", "patrol_floor"),
