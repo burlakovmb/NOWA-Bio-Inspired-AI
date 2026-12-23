@@ -27,7 +27,8 @@ _NAME = re.compile(r"^G[0-9]+A[0-9]+S[MFU]$")
 _SURVIVAL_STEPS = 30
 _REPRO_STEPS = 40
 # A held action occupies the first bouts, so courtship lands later than one offer per tick.
-_CORE_REPRO_STEPS = 160
+# dust_bath holds of 30–90 s delay the first mount past the previous 160 s window.
+_CORE_REPRO_STEPS = 200
 
 
 def _episode_after_bout(agent: ChinchillaAgent, *, dt: float = 0.1, limit_s: float = 180.0):

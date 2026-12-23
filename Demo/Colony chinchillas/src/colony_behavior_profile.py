@@ -14,6 +14,7 @@ DEFAULT_BASE_ABILITIES: tuple[str, ...] = (
     "drink",
     "sleep",
     "groom_self",
+    "dust_bath",
     "run_wheel",
     "hide",
     "socialize",

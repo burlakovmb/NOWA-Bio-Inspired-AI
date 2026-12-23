@@ -636,6 +636,7 @@ ACTION_VISUAL_ZONE_HINTS: dict[str, list[str]] = {
     "drink": ["waterer"],
     "sleep": ["house", "shelf_lower", "shelf_mid"],
     "groom_self": ["floor", "house"],
+    "dust_bath": ["dustbath"],
     "run_wheel": ["wheel"],
     "hide": ["house"],
     "socialize": ["floor", "toy", "corner"],
