@@ -1,6 +1,6 @@
 # QA — issue #15, part 2: errors in learning are visible, no made-up signal
 
-Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md). Spec: [issue-15-learning-errors.en.md](../specs/issue-15-learning-errors.en.md). Baseline: `main` `7a8a79d` with part 1 (#138).
+Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md). Spec: [issue-15-learning-errors.en.md](../specs/issue-15-learning-errors.en.md). Baseline: `main` `96e9c89`, with part 1 (#138) in it.
 
 ## Verdict
 
@@ -10,10 +10,10 @@ Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md). Spec:
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, merged with `main` `7a8a79d`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51151434426](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51151434426), ubuntu-latest, CPython 3.12) | 2810 passed, 12 skipped |
-| `tests/test_issue_15_learning_errors.py` | 86 passed |
-| The same file on the code of part 1 (with `error_guard.py` added, so it imports) | 77 failed, 9 passed: the helper, the shorter reward functions, the run without errors |
-| Mutants of the new code: every report removed, and 18 changes of the logic | 76 of 76 caught |
+| Full suite in the fork, on top of `main` `96e9c89`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51387980200](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51387980200), ubuntu-latest, CPython 3.12) | 2843 passed, 12 skipped |
+| `tests/test_issue_15_learning_errors.py` | 100 passed |
+| The same file on the code of `main` (with `error_guard.py` added, so it imports) | 90 failed, 10 passed: the helper, the shorter reward functions, the run without errors, and a rating whose metadata failed, which the sleep of `main` learns too |
+| Mutants of the new code: every report removed, and 32 changes of the logic | 91 of 91 caught |
 
 No existing test had to be changed: none of them met a hidden error on the learning path.
 
@@ -27,13 +27,15 @@ Production mode, one small agent.
 | `get_value` fails for one of two actions in sleep | One value changed (0.0056), then `Agent.sleep` ends with the error | No value changed; the sleep ends normally |
 | `get_value` fails for all actions in sleep | `Agent.sleep` ends with the error | No value changed; the sleep ends normally |
 | The affect traces cannot be read in the second of two steps | 2 steps queued, the second without emotion | 1 step queued |
+| `get_value` fails for one whole sleep, then comes a healthy one | The first sleep ends with the error, and the Go/NoGo step of the episodes is made twice | The episodes wait; the next sleep learns the same values and patterns as a healthy agent |
+| `get_value` fails while a rating is changed | The rating is learned against `Q = 0` | The episode keeps the earlier outcome and its waking tag; the rating can be given again |
 | Only the replay metadata of a rating fails | Prediction error `1.0`, the reward itself | `0.9996`, as without the error |
 | `reward_fn` of the swarm fails | Known outcome `0.0`, counted for the action | Unknown outcome, not counted |
 
 ## 3. The same behaviour without errors
 
 - Eight seeded agents, four plain and four from `AgentFactory`: 420 steps each, a sleep every 100 steps, a save and a load after step 300. The digest of the actions, dopamine, cortisol and stable memory is the same before and after for 8 of 8. None of the reported handlers fires.
-- The colony, 60 simulated minutes, seeds 1 and 2, against `main` `7a8a79d`: the same digests (`f6a0b8d402c6b8ca`, `b9012e828c12107e`), births and deaths.
+- The colony, 60 simulated minutes, seeds 1 and 2, against `main` `96e9c89`: the same digests (`a2ff6a4871627937`, `f6825e2445bc34d2`), births and deaths.
 - The guard runs only inside an `except` block, so a step without errors does not pay for it.
 
 ## 4. Not covered

@@ -86,12 +86,13 @@ def test_a_waking_write_error_is_never_swallowed(production):
         _fail(WakingLearningError)
 
 
-# --- every part of a step: strict raises, production goes on and names what is lost
+# --- every part of a step: strict stops at the first broken part, production goes on and names what is lost
 
 STEP_PARTS = {
     "Agent neuromodulator update": ("neuromodulators", "update_from_signals"),
     "Agent emotional trace": ("affective_space", "create_trace"),
     "Agent outcome record": ("labile", "apply_outcome"),
+    "Agent outcome undo": ("labile", "pop_contribution"),
     "Agent replay metadata": ("stability_monitor", "snapshot"),
     "Agent neuromodulator impulses": ("neuromodulators", "apply_impulses"),
     "Agent temporal levels": ("temporal", "log"),
@@ -131,9 +132,8 @@ SLEEP_PARTS = {
     "Sleep neuromodulators": ("sleep_manager", "_apply_neuromodulators_during_sleep"),
     "Sleep emotional recall": ("affective_space", "recall_trace"),
     "Sleep affective space": ("affective_space", "step"),
-    "Sleep prediction error": ("value_layer", "get_value"),
-    "Sleep consolidation order": ("sleep_manager", "spec_replay_priority"),
-    "Sleep replay priority": ("sleep_manager", "spec_replay_priority"),
+    "Sleep consolidation order": ("value_layer", "get_value"),
+    "Sleep stability index": ("stability_monitor", "snapshot"),
     "Sleep exploration coupling": ("value_layer", "compute_exploration_coupling"),
     "Sleep replay dopamine": ("neuromodulators", "apply_dopamine_delta"),
     "Sleep tag capture": ("labile", "remaining_channel"),
@@ -159,7 +159,7 @@ def test_a_lost_part_of_a_sleep(monkeypatch, caplog, place):
     monkeypatch.setattr(error_guard, "_REPORTED", set())
     agent = _lived()
     _break(monkeypatch, getattr(agent, owner), name)
-    assert "error" not in agent.sleep(cycles=1)
+    assert "two_tier_consolidated" in agent.sleep(cycles=1)  # the last count of a sleep that went to its end
     assert place in _reported_places(caplog)
 
 
@@ -183,8 +183,7 @@ def _evict(agent):
 
 def _shock(agent):
     agent._apply_feedback_value_update = lambda **kwargs: {"prediction_shock": True, "confidence_score": 1.0}
-    agent.step(["ctx"], dt=1.0)
-    agent.apply_feedback_to_last_experience(2)
+    agent.apply_feedback_to_last_experience(0.5)
 
 
 def _forget_keys(agent):
@@ -211,12 +210,20 @@ def _learn_strategy(agent):
 
 # place: what breaks (a path from the agent), and the call that meets it
 OTHER_PARTS = {
-    "Sleep dopamine": ("cortex.cap_strength", lambda agent: _sleep_modulators(agent, dopamine=1.0)),
+    "Sleep dopamine boost": ("cortex.cap_strength", lambda agent: _sleep_modulators(agent, dopamine=1.0)),
     "Sleep norepinephrine": (
         "sleep_manager._form_chains_from_recent",
         lambda agent: _sleep_modulators(agent, norepinephrine=1.0),
     ),
     "Sleep tag decay": ("labile.decay_to", lambda agent: agent.sleep_manager._consolidate_two_tier_once()),
+    "Sleep prediction error": (
+        "value_layer.get_value",
+        lambda agent: agent.sleep_manager._replay_signed_td(agent.hippocampus.experiences[-1]),
+    ),
+    "Sleep replay priority": (
+        "sleep_manager.spec_replay_priority",
+        lambda agent: agent.sleep_manager._compute_replay_priority(agent.hippocampus.experiences[-1]),
+    ),
     "Sleep replay key": (
         "value_layer.encoder.encode",
         lambda agent: agent.sleep_manager._replay_state_key(_forget_keys(agent)),
@@ -262,7 +269,7 @@ def test_the_other_lost_parts(monkeypatch, caplog, place, strict):
     assert place in _reported_places(caplog)
 
 
-@pytest.mark.parametrize("place, level", [("Sleep serotonin", "serotonin"), ("Sleep cortisol", "cortisol")])
+@pytest.mark.parametrize("place, level", [("Sleep serotonin effect", "serotonin"), ("Sleep cortisol", "cortisol")])
 def test_an_unreadable_episode_under_a_neuromodulator(production, caplog, place, level):
     agent = _lived()
     agent.hippocampus.experiences[0].stability = None
@@ -275,13 +282,18 @@ def test_an_unreadable_episode_under_a_neuromodulator(production, caplog, place,
 
 def test_an_outcome_without_a_prediction_leaves_no_trace(production, monkeypatch):
     """It was learned against a made-up value of 0, under an empty state key."""
-    agent = _agent()
-    _break(monkeypatch, agent.value_layer.encoder, "encode")
-    agent.step(["ctx"], reward=1.0, dt=1.0)
-    episode = agent.hippocampus.experiences[-1]
-    assert episode.reward == 1.0
-    assert episode.td_outcome_committed is False
-    assert agent.labile.snapshot(1.0) == _agent_after_unknown_outcome().labile.snapshot(1.0)
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, unknown = _agent(), _agent_after_unknown_outcome()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer.encoder, "encode")
+        agent.step(["ctx"], reward=1.0, dt=1.0)
+    assert agent.hippocampus.experiences[-1].td_outcome_committed is False
+    assert agent.labile.snapshot(1.0) == unknown.labile.snapshot(1.0)
+    for one in (agent, unknown):
+        for _ in range(3):
+            one.sleep(cycles=1)
+    assert agent.cortex.patterns == unknown.cortex.patterns == []
+    assert stable_fingerprint(agent) == stable_fingerprint(unknown)
 
 
 def _agent_after_unknown_outcome():
@@ -296,7 +308,7 @@ def test_a_rating_that_was_not_learned_can_be_given_again(production, monkeypatc
     with monkeypatch.context() as broken:
         _break(broken, agent.value_layer, "get_value")
         assert agent.apply_feedback_to_last_experience(2)["updated"] is False
-    assert _reported_places(caplog) == ["Agent rating record"]
+    assert _reported_places(caplog) == ["Agent outcome record"]
     assert (episode.reward, episode.td_outcome_committed) == (0.0, False)
     assert agent.apply_feedback_to_last_experience(2)["updated"] is True
     assert (episode.reward, episode.td_outcome_committed) == (1.0, True)
@@ -314,6 +326,16 @@ def test_a_rating_keeps_its_own_prediction_error_when_the_replay_metadata_fails(
     assert result["td_error"] == episode.td_error_snapshot != 1.0
 
 
+def test_sleep_learns_a_rating_whose_replay_metadata_failed(production, monkeypatch):
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _agent_after_unknown_outcome(), _agent_after_unknown_outcome()
+    _break(monkeypatch, agent, "_apply_feedback_value_update")
+    for one in (agent, healthy):
+        one.apply_feedback_to_last_experience(2)
+        one.sleep(cycles=1)
+    assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
+
+
 def test_a_step_that_could_not_be_read_is_not_replayed_as_a_step_without_emotion(production, monkeypatch):
     agent = _agent()
     agent.step(["ctx"], reward=1.0, dt=1.0)
@@ -323,13 +345,47 @@ def test_a_step_that_could_not_be_read_is_not_replayed_as_a_step_without_emotion
 
 
 @pytest.mark.parametrize("name", ["get_value", "_get_value"])
-def test_sleep_does_not_learn_a_value_without_a_prediction_error(production, monkeypatch, name):
+def test_an_episode_without_a_prediction_error_waits_for_a_later_sleep(production, monkeypatch, name):
     """The prediction error was the bare reward when the values could not be read."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer, name)
+        assert agent.sleep(cycles=2)["two_tier_consolidated"] == 0
+    assert (dict(agent.value_layer.values), agent.cortex.patterns) == ({}, [])
+    assert [channel.habit_strength for channel in agent.bg_action_channels.values()] == [0.0, 0.0]
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
+    assert [pattern.strength for pattern in agent.cortex.patterns] == [
+        pattern.strength for pattern in healthy.cortex.patterns
+    ]
+
+
+def test_an_episode_that_waits_is_left_out_of_the_whole_sleep(production, monkeypatch):
+    """Else its value would be learned twice: in the cycles of this sleep and in the next one."""
     agent = _lived()
-    before = dict(agent.value_layer.values)
-    _break(monkeypatch, agent.value_layer, name)
-    agent.sleep(cycles=1)
-    assert dict(agent.value_layer.values) == before
+    select, get_value = agent.sleep_manager._select_two_tier_batch, agent.value_layer.get_value
+
+    def select_without_values():
+        _break(monkeypatch, agent.value_layer, "get_value")
+        batch = select()
+        monkeypatch.setattr(agent.value_layer, "get_value", get_value)
+        return batch
+
+    monkeypatch.setattr(agent.sleep_manager, "_select_two_tier_batch", select_without_values)
+    agent.sleep(cycles=2)
+    assert dict(agent.value_layer.values) == {}
+    with learning_allowed():
+        agent.sleep_manager.sleep_cycle()
+    assert dict(agent.value_layer.values) != {}
+
+
+def test_an_agent_of_unknown_stability_learns_at_the_slowest_rate(production, monkeypatch):
+    """It counted as a fully stable one, with the fastest rate."""
+    agent = _lived()
+    _break(monkeypatch, agent.stability_monitor, "snapshot")
+    assert agent.sleep_manager._get_global_stability_index() == 0.0
 
 
 def test_one_unreadable_successor_does_not_count_as_a_worse_one(production, monkeypatch):
@@ -380,7 +436,7 @@ def test_a_failed_cap_leaves_the_pattern_as_it_was(production, monkeypatch):
     assert [pattern.strength for pattern in agent.cortex.patterns] == strengths
 
 
-def test_a_strategy_with_unreadable_drives_is_not_given_guessed_ones(production, monkeypatch, caplog):
+def test_an_action_with_unreadable_drives_does_not_take_those_of_the_others(production, monkeypatch, caplog):
     agent = _agent()
     agent.selector.set_action_metadata("a", {"predicted_effect": {"drives": {"hunger": "?"}}})
     agent.selector.set_action_metadata("b", {"predicted_effect": {"drives": {"hunger": -0.5}}})
@@ -390,18 +446,47 @@ def test_a_strategy_with_unreadable_drives_is_not_given_guessed_ones(production,
     )
     agent._apply_external_feedback_learning_now(Feedback(reward=1.0))
     assert _reported_places(caplog) == ["Sleep strategy coupling"]
-    assert seen["strategy_drive_coupling"] == {"a": {}, "b": {"hunger": 0.5}}
+    assert seen["strategy_drive_coupling"] == {"b": {"hunger": 0.5}}
 
 
-def test_an_outcome_that_was_stored_in_part_stays_open(production, monkeypatch):
-    """The episode counted as learned, so the same rating later was a no-op."""
-    agent = _agent_after_unknown_outcome()
-    episode = agent.hippocampus.experiences[-1]
+@pytest.mark.parametrize("reward", [None, 1.0])
+def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch, reward):
+    """The waking tag is written first, then the episode. The tag stayed when the rest failed."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _agent(), _agent()
+    for one in (agent, healthy):
+        one.step(["ctx"], reward=1.0, dt=1.0)
+        one.step(["ctx"], reward=reward, dt=1.0)
+    apply_outcome = agent.labile.apply_outcome
     with monkeypatch.context() as broken:
-        broken.setattr(agent.labile, "apply_outcome", lambda **kwargs: {"q_delta": "?"})
-        assert agent.apply_feedback_to_last_experience(2)["updated"] is False
-    assert episode.td_outcome_committed is False
-    assert agent.apply_feedback_to_last_experience(2)["td_error"] != 0.0
+        broken.setattr(agent.labile, "apply_outcome", lambda **kwargs: apply_outcome(**kwargs) and {"q_delta": "?"})
+        assert agent.apply_feedback_to_last_experience(-2)["updated"] is False
+    assert _numbers(agent.labile.snapshot(2.0)) == pytest.approx(_numbers(healthy.labile.snapshot(2.0)), abs=1e-15)
+    episodes = [one.hippocampus.experiences[-1] for one in (agent, healthy)]
+    for name in ("reward", "outcome_revision", "td_committed_reward", "td_outcome_committed", "labile_contribution"):
+        assert getattr(episodes[0], name, None) == getattr(episodes[1], name, None), name
+    for one in (agent, healthy):
+        assert one.apply_feedback_to_last_experience(-2)["updated"] is True
+        one.sleep(cycles=1)
+    assert _numbers(agent.value_layer.values) == pytest.approx(_numbers(healthy.value_layer.values))
+
+
+def _numbers(data):
+    if isinstance(data, dict):
+        data = [data[key] for key in sorted(data)]
+    if isinstance(data, (list, tuple)):
+        return [number for item in data for number in _numbers(item)]
+    return [data] if isinstance(data, float) else []
+
+
+def test_a_host_that_records_an_outcome_itself_is_not_stopped(production, monkeypatch, caplog):
+    """The demos store an episode and call ``_record_known_outcome`` for it."""
+    agent = _agent()
+    episode = agent.hippocampus.store(["ctx", "action:a"], reward=-1.0)
+    _break(monkeypatch, agent.value_layer, "get_value")
+    assert agent._record_known_outcome(["ctx"], "a", -1.0, episode=episode) is None
+    assert _reported_places(caplog) == ["Agent outcome record"]
+    assert episode.reward == 0.0
 
 
 # --- the reward of a swarm tick
@@ -446,10 +531,17 @@ def test_a_reward_that_is_not_a_number_is_a_failed_one(production, caplog):
     assert _reported_places(caplog) == ["Swarm reward"]
 
 
-def test_a_reward_function_can_say_that_the_outcome_is_unknown(caplog):
-    """``None`` was turned into a known outcome of 0. It is no error."""
-    assert _tick(lambda: None) == ["not given"]
+@pytest.mark.parametrize("answer, outcome", [(None, "not given"), (float("nan"), "not given"), (float("-inf"), -1.0)])
+def test_a_reward_function_is_read_like_the_reward_of_a_step(caplog, answer, outcome):
+    """All three were a known outcome of 0. None of them is an error."""
+    assert _tick(lambda: answer) == [outcome]
     assert _reported_places(caplog) == []
+
+
+def test_in_strict_mode_the_swarm_skips_the_agent_and_says_so():
+    """A tick isolates a failing agent in every mode. The agent makes no step, with no made-up outcome either."""
+    with pytest.warns(RuntimeWarning, match="skipped failing agent 'one': division by zero"):
+        assert _tick(lambda: 1 / 0) == []
 
 
 @pytest.mark.parametrize(

@@ -1323,6 +1323,28 @@ class Agent:
                 stored_experience,
                 terminal=bool(getattr(self, "_transition_terminal", False)),
             )
+
+        # Labile tags only. Stable Q is written later, by sleep replay.
+        value_update = None
+        if outcome_known:
+            transition_terminal = bool(getattr(self, "_transition_terminal", False))
+            value_update = self._record_known_outcome(
+                context_events=list(context_events or []),
+                action_id=str(action or ""),
+                outcome=float(reward),
+                episode=stored_experience,
+                state_snapshot=value_state_snapshot,
+                next_state_snapshot=value_next_state_snapshot,
+                next_context_events=list(next_context_events),
+                terminal=transition_terminal,
+                intensity=float(intensity),
+                novelty=float(novelty),
+                conflict=float(conflict),
+            )
+            if value_update is None:
+                # No prediction error, no plastic change: from here on this is a step with an unknown outcome.
+                reward, outcome_known = self._coerce_step_reward(None)
+
         try:
             if stored_experience is not None and hasattr(self, "affective_space") and self.affective_space is not None:
                 create_trace = getattr(self.affective_space, "create_trace", None)
@@ -1333,28 +1355,6 @@ class Agent:
         except Exception:
             report_error("Agent emotional trace", "the emotional trace of this episode")
 
-        # Labile tags only. Stable Q is written later, by sleep replay.
-        value_update = None
-        try:
-            if outcome_known:
-                transition_terminal = bool(getattr(self, "_transition_terminal", False))
-                value_update = self._record_known_outcome(
-                    context_events=list(context_events or []),
-                    action_id=str(action or ""),
-                    outcome=float(reward),
-                    episode=stored_experience,
-                    state_snapshot=value_state_snapshot,
-                    next_state_snapshot=value_next_state_snapshot,
-                    next_context_events=list(next_context_events),
-                    terminal=transition_terminal,
-                    intensity=float(intensity),
-                    novelty=float(novelty),
-                    conflict=float(conflict),
-                )
-        except Exception:
-            # No prediction error, no plastic change: the episode stays as one with an unknown outcome.
-            report_error("Agent outcome record", "waking learning from this outcome")
-            outcome_known = False
         if stored_experience is not None and not outcome_known:
             stored_experience.td_outcome_committed = False
             stored_experience.value_terminal = bool(getattr(self, "_transition_terminal", False))
@@ -3158,10 +3158,45 @@ class Agent:
         # ``bg_sleep_memories`` is no longer a learning source.
 
     def _record_known_outcome(
+        self, context_events, action_id: str, outcome: float, episode=None, **transition
+    ) -> Optional[dict]:
+        """Write one known outcome, or nothing: ``None`` when an error took it away.
+
+        The episode then keeps the outcome and the waking tag it had before. ``transition`` is passed on to
+        ``_write_known_outcome``.
+        """
+        now = float(getattr(self, "_host_clock_s", 0.0))
+        episode_id = str(getattr(episode, "episode_id", "") or "")
+        if not episode_id:
+            episode_id = str(getattr(self, "last_episode_id", "") or "")
+        tagged = bool(episode_id) and getattr(self, "labile", None) is not None
+        previous = {}
+        try:
+            if tagged:
+                previous = self.labile.pop_contribution(episode_id, now)
+            return self._write_known_outcome(
+                context_events, action_id, outcome, episode=episode, episode_id=episode_id, now=now, **transition
+            )
+        except Exception:
+            report_error("Agent outcome record", "waking learning from this outcome")
+            try:
+                if tagged:
+                    self.labile.restore_contribution(episode_id, previous, now)
+            except Exception:
+                report_error("Agent outcome undo", "the waking tag this episode had")
+            if episode is not None and not getattr(episode, "td_outcome_committed", False):
+                # Its outcome is unknown now. A reward left here would still reach the sleep.
+                episode.reward = 0.0
+            return None
+
+    def _write_known_outcome(
         self,
         context_events,
         action_id: str,
         outcome: float,
+        *,
+        episode_id: str,
+        now: float,
         episode=None,
         state_snapshot=None,
         next_state_snapshot=None,
@@ -3173,8 +3208,8 @@ class Agent:
     ) -> dict:
         """Write one known outcome into the labile tier.
 
-        Stable Q, Go/NoGo and habit strength are not touched. A second call
-        for the same episode replaces that episode's labile contribution.
+        Stable Q, Go/NoGo and habit strength are not touched. The caller has
+        removed the labile contribution of an earlier outcome of the episode.
         ``selection_count`` is bookkeeping: one evaluated outcome per episode
         and action. This path does not append ``bg_sleep_memories``.
         """
@@ -3190,12 +3225,6 @@ class Agent:
             )
         if not isinstance(next_context_events, list):
             next_context_events = list(context_events or [])
-        now = float(getattr(self, "_host_clock_s", 0.0))
-        episode_id = str(getattr(episode, "episode_id", "") or "")
-        if not episode_id:
-            episode_id = str(getattr(self, "last_episode_id", "") or "")
-        if episode_id and getattr(self, "labile", None) is not None:
-            self.labile.pop_contribution(episode_id, now)
         state_key = ""
         stable_q = 0.0
         if getattr(self, "value_layer", None) is not None:
@@ -3232,6 +3261,8 @@ class Agent:
                 now=now,
                 g_da=1.0,
             )
+        # Read before the episode is touched: an error up to here leaves it as it was.
+        q_delta = float(applied.get("q_delta", 0.0))
         if episode is not None:
             episode.labile_contribution = dict(applied)
             episode.encoded_at = float(now)
@@ -3246,8 +3277,10 @@ class Agent:
             )
             if changed:
                 episode.outcome_revision = int(getattr(episode, "outcome_revision", 0) or 0) + 1
+            episode.td_outcome_committed = True
+            episode.td_committed_reward = float(outcome)
             episode.td_prior_value = float(q_eff)
-            episode.td_applied_delta = float(applied.get("q_delta", 0.0))
+            episode.td_applied_delta = q_delta
             episode.value_terminal = bool(terminal)
             episode.value_next_context_events = list(next_context_events)
             episode.value_state_snapshot = dict(state_snapshot or {})
@@ -3255,9 +3288,6 @@ class Agent:
                 episode.value_next_state_snapshot = dict(next_state_snapshot)
             episode.value_state_key = state_key
             episode.td_error_snapshot = float(td_error)
-            # Last: an error above leaves the outcome open, and a later rating can still record it.
-            episode.td_committed_reward = float(outcome)
-            episode.td_outcome_committed = True
         # Diagnostics only. The Q table itself is not written while awake.
         # g_DA stays 1 (owner decision after PR A): the labile step is not
         # scaled by the current dopamine level.
@@ -3285,8 +3315,8 @@ class Agent:
             "prediction_shock_score": 0.0,
             "error_likelihood": 0.0,
             "shock_replay_boost": 1.0,
-            "value": float(q_eff) + float(applied.get("q_delta", 0.0)),
-            "q_delta": float(applied.get("q_delta", 0.0)),
+            "value": float(q_eff) + q_delta,
+            "q_delta": q_delta,
             "go_delta": float(applied.get("go_delta", 0.0)),
             "nogo_delta": float(applied.get("nogo_delta", 0.0)),
         }
@@ -3561,20 +3591,18 @@ class Agent:
         next_context = getattr(exp, "value_next_context_events", None)
         if not isinstance(next_context, list):
             next_context = list(context_events or [])
-        try:
-            recorded = self._record_known_outcome(
-                context_events=list(context_events or []),
-                action_id=resolved_action,
-                outcome=reward_signal,
-                episode=exp,
-                state_snapshot=getattr(exp, "value_state_snapshot", None),
-                next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
-                next_context_events=next_context,
-                terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
-                intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
-            )
-        except Exception:
-            report_error("Agent rating record", "waking learning from this rating")
+        recorded = self._record_known_outcome(
+            context_events=list(context_events or []),
+            action_id=resolved_action,
+            outcome=reward_signal,
+            episode=exp,
+            state_snapshot=getattr(exp, "value_state_snapshot", None),
+            next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
+            next_context_events=next_context,
+            terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
+            intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
+        )
+        if recorded is None:
             return result
         try:
             exp.reward = reward_signal
@@ -3628,9 +3656,9 @@ class Agent:
                     context_events=list(context_events or []),
                 )
         except Exception:
-            report_error("Agent rating value update", "the replay metadata of this rating")
-            result.update({"updated": True, "td_error": float(recorded["td_error"])})
-            return result
+            # The outcome is recorded, so the replay reads it from there, as after a step.
+            report_error("Agent rating value update", "the earlier replay metadata of this episode")
+            value_update = recorded
 
         td_snapshot = float(value_update.get("td_error", reward_signal)) if value_update is not None else reward_signal
         salience = max(0.0, min(1.0, abs(reward_signal)))
@@ -4942,7 +4970,6 @@ class Agent:
             for action_id, meta in action_metadata.items():
                 if not isinstance(meta, Mapping):
                     continue
-                coupling = {}
                 try:
                     predicted_effect = dict(meta.get("predicted_effect", {}) or {})
                     drive_delta = dict(predicted_effect.get("drives", {}) or {})
@@ -4951,9 +4978,8 @@ class Agent:
                         for drive_name, delta in drive_delta.items()
                     }
                 except Exception:
-                    # An empty coupling: the drives do not move this strategy. A missing one would be guessed.
-                    report_error("Sleep strategy coupling", "the drives in the learning of a strategy")
-                    strategy_drive_coupling[str(action_id)] = {}
+                    report_error("Sleep strategy coupling", "the drives this action names")
+                    continue
                 if coupling:
                     strategy_drive_coupling[str(action_id)] = coupling
 

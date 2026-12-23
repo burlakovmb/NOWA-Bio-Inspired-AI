@@ -293,6 +293,16 @@ class LabileLayer:
         self._subtract_channel(contrib, now)
         return dict(contrib)
 
+    def restore_contribution(self, episode_id: str, contrib: dict, now: float) -> None:
+        """Undo a write that failed: ``contrib`` is what ``pop_contribution`` returned before it."""
+        self.pop_contribution(episode_id, now)
+        if contrib:
+            deltas = ("q_delta", "go_delta", "nogo_delta")
+            negated = {**contrib, **{name: -_finite(contrib.get(name, 0.0)) for name in deltas}}
+            self._subtract_q(negated, now)
+            self._subtract_channel(negated, now)
+            self._contributions[str(episode_id or "")] = dict(contrib)
+
     def _channel_raw(self, reward: float) -> Tuple[float, float]:
         eta = max(0.0, _finite(self.config.eta_labile_channel, 0.0))
         if reward > 0.0:

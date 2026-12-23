@@ -683,7 +683,11 @@ class SleepManager:
         # An episode already consolidated (and not revised since) is not
         # replayed again. The sleep that consolidates it has not marked it
         # yet, so the cycles of that sleep still see it.
-        candidates = [exp for exp in list(candidates or []) if not self._consolidation_closed(exp)]
+        # One that could not be read before the first cycle waits for a later sleep as a whole.
+        unread = getattr(self, "_unread_tonight", ())
+        candidates = [
+            exp for exp in list(candidates or []) if not self._consolidation_closed(exp) and id(exp) not in unread
+        ]
         stats["candidates"] = len(candidates)
         stats["total_episodes_examined"] = len(candidates)
         stats["mean_ach_during_cycle"] = float(self._estimate_mean_ach(candidates))
@@ -982,7 +986,7 @@ class SleepManager:
                         boosted = p.strength * factor
                         p.strength = boosted if cap is None else cap(boosted)
                     except Exception:
-                        report_error("Sleep dopamine", "the dopamine boost of a pattern")
+                        report_error("Sleep dopamine boost", "the dopamine boost of a pattern")
         except Exception:
             report_error("Sleep dopamine", "the dopamine boost of the patterns")
 
@@ -994,7 +998,7 @@ class SleepManager:
                     try:
                         exp.stability = min(1.0, exp.stability + se * 0.01)
                     except Exception:
-                        report_error("Sleep serotonin", "the serotonin effect on an episode")
+                        report_error("Sleep serotonin effect", "the serotonin effect on an episode")
         except Exception:
             report_error("Sleep serotonin", "the serotonin effect on the episodes")
 
@@ -1062,7 +1066,9 @@ class SleepManager:
                 snapshot = monitor.snapshot()
                 return max(0.0, min(1.0, float(snapshot.get("stability_index", 1.0))))
         except Exception:
-            pass
+            # Unknown is not stable: the slowest value learning, and no episode counts as a stable one.
+            report_error("Sleep stability index", "the stability of the agent in this sleep")
+            return 0.0
         return 1.0
 
     def _episode_stability_flag(self, exp) -> bool:
@@ -1102,7 +1108,12 @@ class SleepManager:
     def _replay_signed_td(self, exp) -> float:
         """TD error against the current table. Stored snapshots are not the update."""
         if getattr(self, "value_layer", None) is not None:
-            return float(self._compute_offline_td_error(exp))
+            try:
+                return float(self._compute_offline_td_error(exp))
+            except Exception:
+                # No prediction error, no plastic change: the replay leaves this value as it is.
+                report_error("Sleep prediction error", "the value learning of an episode")
+                return 0.0
         return float(self._episode_td_mean(exp))
 
     def _state_estimate_variance(self, exp) -> float:
@@ -2102,15 +2113,10 @@ class SleepManager:
         value_layer = getattr(self, "value_layer", None)
         if value_layer is None:
             return 0.0
-        try:
-            reward = float(self._offline_reward(exp))
-            gamma = float(getattr(value_layer, "gamma_default", 0.95))
-            current_q = float(self._offline_current_value(exp))
-            successor = float(self._offline_successor_value(exp))
-        except Exception:
-            # No prediction error, no plastic change: the replay leaves this value as it is.
-            report_error("Sleep prediction error", "the value learning of an episode")
-            return 0.0
+        reward = float(self._offline_reward(exp))
+        gamma = float(getattr(value_layer, "gamma_default", 0.95))
+        current_q = float(self._offline_current_value(exp))
+        successor = float(self._offline_successor_value(exp))
         if not math.isfinite(gamma):
             gamma = 0.95
         gamma = max(0.0, min(0.999, gamma))
@@ -3114,10 +3120,14 @@ class SleepManager:
         """wδ·|δ_now| + wr·|r| + wn·novelty + we·emotional_salience.
 
         δ_now is recomputed on the current stable table. Equal scores are
-        broken by episode_id in ``consolidation_order``.
+        broken by episode_id in ``consolidation_order``. Raises when δ cannot
+        be computed.
         """
         w_delta, w_reward, w_novelty, w_emotion = self._spec_priority_weights()
-        delta = abs(float(self._replay_signed_td(exp)))
+        if getattr(self, "value_layer", None) is not None:
+            delta = abs(float(self._compute_offline_td_error(exp)))
+        else:
+            delta = abs(float(self._episode_td_mean(exp)))
         reward = abs(float(self._offline_reward(exp)))
         try:
             novelty = float(getattr(exp, "novelty", 0.0) or 0.0)
@@ -3139,17 +3149,19 @@ class SleepManager:
         return float(score)
 
     def consolidation_order(self, episodes: List) -> List:
-        """Highest spec priority first. Ties break by episode_id."""
+        """Highest spec priority first. Ties break by episode_id.
 
-        def _key(exp):
+        An episode that cannot be read is left out. This sleep does not touch it, a later one can.
+        """
+        ordered = []
+        for exp in list(episodes or []):
             try:
                 priority = float(self.spec_replay_priority(exp))
             except Exception:
-                report_error("Sleep consolidation order", "the priority of an episode, which goes last")
-                priority = 0.0
-            return (-priority, str(getattr(exp, "episode_id", "") or ""))
-
-        return sorted(list(episodes or []), key=_key)
+                report_error("Sleep consolidation order", "an episode in this sleep, which a later one can learn")
+                continue
+            ordered.append(((-priority, str(getattr(exp, "episode_id", "") or "")), exp))
+        return [exp for _key, exp in sorted(ordered, key=lambda row: row[0])]
 
     def _select_two_tier_batch(self) -> List:
         experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
@@ -3158,7 +3170,9 @@ class SleepManager:
             for exp in experiences
             if self._episode_reward_known(exp) and not self._consolidation_closed(exp)
         ]
-        return self.consolidation_order(pending)
+        ordered = self.consolidation_order(pending)
+        self._unread_tonight = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        return ordered
 
     def _episode_context_events(self, exp) -> List[str]:
         stored = getattr(exp, "context_events", None)
@@ -3382,6 +3396,7 @@ class SleepManager:
     def _mark_two_tier_batch(self) -> int:
         batch = list(getattr(self, "_two_tier_batch", []) or [])
         self._two_tier_batch = []
+        self._unread_tonight = set()
         marked = 0
         for exp in batch:
             try:

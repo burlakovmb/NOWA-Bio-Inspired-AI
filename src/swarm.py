@@ -451,7 +451,8 @@ class SwarmEnvironment:
             # The first form that fits. When none does, the call raises its own TypeError.
             args = next((form for form in attempts if accepts_call(fn, *form)), attempts[0])
             reward = fn(*args)
-            return None if reward is None else _clamp(_safe_float(float(reward), 0.0), -1.0, 1.0)
+            # As in Agent.step: None and NaN are unknown, an infinite reward is the largest one.
+            return None if reward is None or math.isnan(float(reward)) else _clamp(float(reward), -1.0, 1.0)
         except Exception:
             report_error("Swarm reward", "the outcome of this tick for an agent")
             return None
