@@ -19,6 +19,7 @@ The outcome record, the rating, the slow affect and the sleep sit inside broad `
 | The value of one successor action | The best of the others |
 | Reading the emotion of a step | A step without emotion, replayed in sleep as such |
 | The state change of a replayed episode | "No change": full causal credit |
+| The stability of the replayed action | "Stable": the full causal credit |
 | The certainty of a value | "Certain": the gate fully open |
 | The stability of the agent, in sleep | "Fully stable": the fastest value learning |
 | `reward_fn` of the swarm, or its answer is not a number | A known outcome of `0`, counted for the action |
@@ -35,15 +36,15 @@ The outcome record, the rating, the slow affect and the sleep sit inside broad `
 
 ## 3. What changes
 
-- **Outcome of a step.** It is recorded as a whole or not at all. If it cannot be recorded, the rest of the step goes on as a step with an unknown outcome: no labile Q, no Go/NoGo tag, and no reward on the episode, so the sleep does not carry it into the cortex. A rating can still record the outcome later.
+- **Outcome of a step.** The labile Q, the Go/NoGo tag and the outcome in the episode are written together or not at all. If they cannot be written, the rest of the step goes on as a step with an unknown outcome: no labile Q, no Go/NoGo tag, and no reward on the episode, so the sleep does not carry it into the cortex. A rating can still record the outcome later. The count of outcomes and the exploration change that follow are separate: if one of them fails, only that one is lost. What the step did before the record stays: the neuromodulators and the hippocampal signature have met the reward.
 - **Rating.** If it cannot be recorded, `apply_feedback_to_last_experience` returns `updated=False`, the episode keeps the outcome and the waking tag it had, and the same rating can be given again. If only the replay metadata fails, the rating is learned, and the metadata comes from the recorded outcome.
 - **A host that calls `Agent._record_known_outcome`,** as the demos do, gets `None` when the outcome was not recorded.
 - **Slow affect.** A step that cannot be read is not queued for the sleep. Before, it was queued without emotion, awake at `1.0` and at age `0`.
-- **Sleep.** An episode whose prediction error cannot be computed is left out of the whole sleep: no value, no Go/NoGo, no habit, no cortex. It stays open with its tag, and a later sleep learns it. Before, the sleep broke off with the error. If the error comes up only later in the same sleep, the value change of that replay is lost.
+- **Sleep.** An episode whose prediction error cannot be computed is left out of the whole sleep: no value, no Go/NoGo, no habit, no cortex. This sleep does not forget it either. It stays open with its tag, and a later sleep learns it. Before, the sleep broke off with the error. All episodes wait in the same way while the stability of the agent cannot be read. If an error comes up only later in the same sleep, the episode is closed without the value and the pattern of the replays that failed: its Go/NoGo and habit are already learned, and a later sleep would learn them twice.
 - **Dopamine in sleep.** The strength of a pattern is capped before it is written. A failed cap used to leave the pattern above the cap.
 - **External strategies.** An action with unreadable drives counts as one that names none. Before, it took away the drives of all the others.
 - **`Agent.effective_action_value`** raises when the value cannot be read. Before, it returned the waking offset alone.
-- **Swarm.** The signature of `reward_fn` is read before the call, as in part 1, and it is called once. If it fails or its answer is not a number, the agent gets no reward: the outcome is unknown. The answer is read as in `Agent.step`: `None` and `NaN` are unknown and no error, an infinite reward is `1` or `-1`.
+- **Swarm.** The signature of `reward_fn` is read before the call, as in part 1, and it is called once. If it fails or its answer is not a number, the agent gets no reward: the outcome is unknown. `None`, `NaN` and infinity are read as in `Agent.step`: `None` and `NaN` are unknown and no error, an infinite reward is `1` or `-1`.
 
 Without errors nothing else changes. Only `None`, `NaN` and infinity from a `reward_fn` are read in a new way; all three were a known `0`. Nothing in this repository sets a `reward_fn`.
 
@@ -55,11 +56,11 @@ Without errors nothing else changes. Only `None`, `NaN` and infinity from a `rew
 | Tag at capture | `0, 0` | A tag that is not captured is lost. The sleep step still learns from the known outcome |
 | Affective gain at encoding | `1.0` | No modulatory signal: the unmodulated rate |
 | Acetylcholine of the step | The current level | A concentration stays when nothing changes it |
-| Causal credit in replay | None (distance `1.0`) | A transition that is not known links nothing |
+| Causal credit in replay | None (distance `1.0`, stability of the action `0.0`) | What is not known links nothing |
 | Gate of the value certainty | Closed (variance `inf`) | An estimate of unknown certainty is not consolidated |
-| Stability of the agent in sleep | `0.0`: the slowest value learning | An agent of unknown stability learns as an unstable one |
+| Stability of the agent, lost in the middle of a sleep | `0.0`: the slowest value learning | An agent of unknown stability learns as an unstable one |
 | State in the replay limit | None: the limit counts by the action alone | Traces that nothing tells apart share one limit |
-| Drives of a strategy | None | No drive, no motivational weight |
+| Drives of a strategy | None named | An action without a predicted effect on the drives |
 | Value of an action in a choice or a plan | `0.0` | An action without a learned value, as one never tried |
 | Exploration change after a replay | `0.0` | No signal, exploration at its baseline |
 | Chains formed in the cycle | `0` | A count for the statistics, not a parameter |

@@ -228,6 +228,10 @@ OTHER_PARTS = {
         "value_layer.encoder.encode",
         lambda agent: agent.sleep_manager._replay_state_key(_forget_keys(agent)),
     ),
+    "Sleep action stability": (
+        "selector.get_action_metadata",
+        lambda agent: agent.sleep_manager._compute_causality_score(agent.hippocampus.experiences[-1]),
+    ),
     "Sleep expectation sync": ("value_layer.encoder.encode", _sync),
     "Sleep energy recovery": ("autonomous_runtime.energy_system.recover", lambda agent: agent.sleep(cycles=1)),
     "Sleep strategy weights": (None, _learn_strategy),
@@ -280,7 +284,7 @@ def test_an_unreadable_episode_under_a_neuromodulator(production, caplog, place,
 # --- no signal, no plastic change
 
 
-def test_an_outcome_without_a_prediction_leaves_no_trace(production, monkeypatch):
+def test_an_outcome_without_a_prediction_is_not_learned(production, monkeypatch):
     """It was learned against a made-up value of 0, under an empty state key."""
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     agent, unknown = _agent(), _agent_after_unknown_outcome()
@@ -381,11 +385,49 @@ def test_an_episode_that_waits_is_left_out_of_the_whole_sleep(production, monkey
     assert dict(agent.value_layer.values) != {}
 
 
-def test_an_agent_of_unknown_stability_learns_at_the_slowest_rate(production, monkeypatch):
-    """It counted as a fully stable one, with the fastest rate."""
+@pytest.mark.parametrize("age, cortisol", [(3600.0, 0.0), (0.0, 0.6)], ids=["an hour later", "under cortisol"])
+def test_an_episode_that_waits_is_not_forgotten_first(production, monkeypatch, age, cortisol):
+    """Both kinds of forgetting take weak episodes. The sleep used to break off before it came to them."""
+    clock = [1_000_000.0]
+    monkeypatch.setattr("time.time", lambda: clock[0])
+    agent, healthy = _lived(), _lived()
+    clock[0] += age
+    agent.neuromodulators.cortisol = cortisol
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer, "get_value")
+        agent.sleep(cycles=2)
+    assert len(agent.hippocampus.experiences) == 4
+    agent.neuromodulators.cortisol = 0.0
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
+
+
+def test_an_episode_waits_for_a_night_that_broke_off_no_longer(monkeypatch):
+    """Else a direct ``sleep_cycle``, as in the demos, would pass it by."""
     agent = _lived()
-    _break(monkeypatch, agent.stability_monitor, "snapshot")
-    assert agent.sleep_manager._get_global_stability_index() == 0.0
+    with monkeypatch.context() as broken:
+        broken.delenv("NOWA_STRICT_ERRORS")
+        broken.setattr(agent.sleep_manager, "consolidation_order", lambda episodes: [])
+        _break(broken, agent.sleep_manager, "_reset_conflict_flags")
+        with pytest.raises(RuntimeError, match="inside"):
+            agent.sleep(cycles=1)
+    with learning_allowed():
+        assert agent.sleep_manager.sleep_cycle()["candidates"] == 4
+
+
+def test_the_episodes_wait_while_the_stability_of_the_agent_is_unknown(production, monkeypatch):
+    """The agent counted as a fully stable one, with the fastest rate."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.stability_monitor, "snapshot")
+        assert agent.sleep_manager._get_global_stability_index() == 0.0
+        assert agent.sleep(cycles=2)["two_tier_consolidated"] == 0
+    assert dict(agent.value_layer.values) == {}
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
 
 
 def test_one_unreadable_successor_does_not_count_as_a_worse_one(production, monkeypatch):
@@ -423,6 +465,15 @@ def test_an_episode_with_unknown_certainty_is_not_learned(production, monkeypatc
     assert _reported_places(caplog) == ["Sleep value variance", "Sleep state distance"]
 
 
+def test_an_action_of_unknown_stability_gives_a_replay_no_causal_credit(production, monkeypatch):
+    """It gave the full credit, as a stable action does."""
+    agent = _lived()
+    episode = agent.hippocampus.experiences[-1]
+    assert agent.sleep_manager._compute_causality_score(episode) > 0.0
+    _break(monkeypatch, agent.selector, "get_action_metadata")
+    assert agent.sleep_manager._compute_causality_score(episode) == 0.0
+
+
 def test_a_failed_cap_leaves_the_pattern_as_it_was(production, monkeypatch):
     agent = _lived()
     agent.sleep(cycles=1)
@@ -449,8 +500,9 @@ def test_an_action_with_unreadable_drives_does_not_take_those_of_the_others(prod
     assert seen["strategy_drive_coupling"] == {"b": {"hunger": 0.5}}
 
 
+@pytest.mark.parametrize("answer", [{"q_delta": "?"}, {"q_delta": 0.0, "go_delta": "?"}, {"nogo_delta": "?"}])
 @pytest.mark.parametrize("reward", [None, 1.0])
-def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch, reward):
+def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch, reward, answer):
     """The waking tag is written first, then the episode. The tag stayed when the rest failed."""
     monkeypatch.setattr("time.time", lambda: 1_000_000.0)
     agent, healthy = _agent(), _agent()
@@ -459,7 +511,7 @@ def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch
         one.step(["ctx"], reward=reward, dt=1.0)
     apply_outcome = agent.labile.apply_outcome
     with monkeypatch.context() as broken:
-        broken.setattr(agent.labile, "apply_outcome", lambda **kwargs: apply_outcome(**kwargs) and {"q_delta": "?"})
+        broken.setattr(agent.labile, "apply_outcome", lambda **kwargs: apply_outcome(**kwargs) and answer)
         assert agent.apply_feedback_to_last_experience(-2)["updated"] is False
     assert _numbers(agent.labile.snapshot(2.0)) == pytest.approx(_numbers(healthy.labile.snapshot(2.0)), abs=1e-15)
     episodes = [one.hippocampus.experiences[-1] for one in (agent, healthy)]
@@ -469,6 +521,32 @@ def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch
         assert one.apply_feedback_to_last_experience(-2)["updated"] is True
         one.sleep(cycles=1)
     assert _numbers(agent.value_layer.values) == pytest.approx(_numbers(healthy.value_layer.values))
+
+
+def test_an_error_inside_the_waking_write_leaves_no_value_without_a_tag(production, monkeypatch):
+    agent, unknown = _lived(), _lived()
+    unknown.step(["ctx"], reward=None, dt=1.0)
+    _break(monkeypatch, agent.labile, "_channel_raw")
+    agent.step(["ctx"], reward=1.0, dt=1.0)
+    assert agent.labile.snapshot(5.0) == unknown.labile.snapshot(5.0)
+
+
+def test_the_strict_mode_leaves_the_waking_tag_too(monkeypatch):
+    agent = _lived()
+    before = _numbers(agent.labile.snapshot(4.0))
+    _break(monkeypatch, agent.value_layer, "get_value")
+    with pytest.raises(RuntimeError, match="inside"):
+        agent.apply_feedback_to_last_experience(-2)
+    assert _numbers(agent.labile.snapshot(4.0)) == pytest.approx(before, abs=1e-15)
+    assert agent.hippocampus.experiences[-1].reward == 1.0
+
+
+def test_a_rating_that_was_not_learned_keeps_the_reward_of_the_host(production, monkeypatch):
+    agent = _agent()
+    episode = agent.hippocampus.store(["ctx", "action:a"], reward=-1.0)
+    _break(monkeypatch, agent.value_layer, "get_value")
+    assert agent.apply_feedback_to_last_experience(2, episode_id=episode.episode_id)["updated"] is False
+    assert episode.reward == -1.0
 
 
 def _numbers(data):
@@ -487,6 +565,10 @@ def test_a_host_that_records_an_outcome_itself_is_not_stopped(production, monkey
     assert agent._record_known_outcome(["ctx"], "a", -1.0, episode=episode) is None
     assert _reported_places(caplog) == ["Agent outcome record"]
     assert episode.reward == 0.0
+
+    recorded = _lived().hippocampus.experiences[0]
+    assert agent._record_known_outcome(["ctx"], "a", -1.0, episode=recorded) is None
+    assert recorded.reward == recorded.td_committed_reward == 1.0
 
 
 # --- the reward of a swarm tick

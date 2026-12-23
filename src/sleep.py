@@ -684,9 +684,10 @@ class SleepManager:
         # replayed again. The sleep that consolidates it has not marked it
         # yet, so the cycles of that sleep still see it.
         # One that could not be read before the first cycle waits for a later sleep as a whole.
-        unread = getattr(self, "_unread_tonight", ())
         candidates = [
-            exp for exp in list(candidates or []) if not self._consolidation_closed(exp) and id(exp) not in unread
+            exp
+            for exp in list(candidates or [])
+            if not self._consolidation_closed(exp) and not self._waits_for_later_sleep(exp)
         ]
         stats["candidates"] = len(candidates)
         stats["total_episodes_examined"] = len(candidates)
@@ -1008,7 +1009,10 @@ class SleepManager:
             if co > 0.4:
                 threshold = self.forget_stability_threshold + (co * 0.2)
                 before = len(self.hippocampus.experiences)
-                kept = [exp for exp in self.hippocampus.experiences if exp.stability >= threshold or exp.reinforcement_count >= 2]
+                kept = [
+                    exp for exp in self.hippocampus.experiences
+                    if exp.stability >= threshold or exp.reinforcement_count >= 2 or self._waits_for_later_sleep(exp)
+                ]
                 self.hippocampus.experiences = kept
         except Exception:
             report_error("Sleep cortisol", "the forgetting under cortisol")
@@ -1060,15 +1064,19 @@ class SleepManager:
             return 0.0
 
     def _get_global_stability_index(self) -> float:
+        """0.0 when it cannot be read: unknown is not stable, the slowest value learning."""
+        index = self._read_global_stability_index()
+        return 0.0 if index is None else index
+
+    def _read_global_stability_index(self) -> Optional[float]:
         try:
             monitor = getattr(self, "stability_monitor", None)
             if monitor is not None and hasattr(monitor, "snapshot"):
                 snapshot = monitor.snapshot()
                 return max(0.0, min(1.0, float(snapshot.get("stability_index", 1.0))))
         except Exception:
-            # Unknown is not stable: the slowest value learning, and no episode counts as a stable one.
             report_error("Sleep stability index", "the stability of the agent in this sleep")
-            return 0.0
+            return None
         return 1.0
 
     def _episode_stability_flag(self, exp) -> bool:
@@ -1300,7 +1308,8 @@ class SleepManager:
                         return 1.0
                     return max(0.0, min(1.0, stability))
             except Exception:
-                pass
+                report_error("Sleep action stability", "the causal credit of a replay")
+                return 0.0
         return 1.0
 
     def _compute_causality_score(self, exp) -> float:
@@ -3068,7 +3077,8 @@ class SleepManager:
             exp for exp in self.hippocampus.experiences
             if (exp.stability >= self.forget_stability_threshold or
                 exp.reinforcement_count >= 3 or
-                exp.activation_energy > 0.7)
+                exp.activation_energy > 0.7 or
+                self._waits_for_later_sleep(exp))
         ]
         
         self.hippocampus.experiences = kept
@@ -3151,7 +3161,7 @@ class SleepManager:
     def consolidation_order(self, episodes: List) -> List:
         """Highest spec priority first. Ties break by episode_id.
 
-        An episode that cannot be read is left out. This sleep does not touch it, a later one can.
+        An episode that cannot be read is left out. This sleep does not replay or learn it, a later one can.
         """
         ordered = []
         for exp in list(episodes or []):
@@ -3170,9 +3180,14 @@ class SleepManager:
             for exp in experiences
             if self._episode_reward_known(exp) and not self._consolidation_closed(exp)
         ]
-        ordered = self.consolidation_order(pending)
+        # The night closes its episodes. With an unknown stability they would be closed half-learned.
+        ordered = [] if self._read_global_stability_index() is None else self.consolidation_order(pending)
         self._unread_tonight = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
         return ordered
+
+    def _waits_for_later_sleep(self, exp) -> bool:
+        """This night could not read the episode: it is not replayed, and not forgotten before it is learned."""
+        return getattr(self, "_night_episodes", None) is not None and id(exp) in getattr(self, "_unread_tonight", ())
 
     def _episode_context_events(self, exp) -> List[str]:
         stored = getattr(exp, "context_events", None)
@@ -3396,7 +3411,6 @@ class SleepManager:
     def _mark_two_tier_batch(self) -> int:
         batch = list(getattr(self, "_two_tier_batch", []) or [])
         self._two_tier_batch = []
-        self._unread_tonight = set()
         marked = 0
         for exp in batch:
             try:

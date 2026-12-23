@@ -3178,7 +3178,7 @@ class Agent:
                 context_events, action_id, outcome, episode=episode, episode_id=episode_id, now=now, **transition
             )
         except Exception:
-            report_error("Agent outcome record", "waking learning from this outcome")
+            # Undo first: the strict mode leaves with the report.
             try:
                 if tagged:
                     self.labile.restore_contribution(episode_id, previous, now)
@@ -3187,6 +3187,7 @@ class Agent:
             if episode is not None and not getattr(episode, "td_outcome_committed", False):
                 # Its outcome is unknown now. A reward left here would still reach the sleep.
                 episode.reward = 0.0
+            report_error("Agent outcome record", "waking learning from this outcome")
             return None
 
     def _write_known_outcome(
@@ -3262,7 +3263,9 @@ class Agent:
                 g_da=1.0,
             )
         # Read before the episode is touched: an error up to here leaves it as it was.
-        q_delta = float(applied.get("q_delta", 0.0))
+        q_delta, go_delta, nogo_delta = (
+            float(applied.get(name, 0.0)) for name in ("q_delta", "go_delta", "nogo_delta")
+        )
         if episode is not None:
             episode.labile_contribution = dict(applied)
             episode.encoded_at = float(now)
@@ -3317,8 +3320,8 @@ class Agent:
             "shock_replay_boost": 1.0,
             "value": float(q_eff) + q_delta,
             "q_delta": q_delta,
-            "go_delta": float(applied.get("go_delta", 0.0)),
-            "nogo_delta": float(applied.get("nogo_delta", 0.0)),
+            "go_delta": go_delta,
+            "nogo_delta": nogo_delta,
         }
 
     def _count_evaluated_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
@@ -3591,6 +3594,7 @@ class Agent:
         next_context = getattr(exp, "value_next_context_events", None)
         if not isinstance(next_context, list):
             next_context = list(context_events or [])
+        earlier_reward = exp.reward
         recorded = self._record_known_outcome(
             context_events=list(context_events or []),
             action_id=resolved_action,
@@ -3603,6 +3607,7 @@ class Agent:
             intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
         )
         if recorded is None:
+            exp.reward = earlier_reward  # a host may have stored the episode with a reward of its own
             return result
         try:
             exp.reward = reward_signal
