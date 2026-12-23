@@ -151,6 +151,19 @@ def test_eat_from_floor_delivers_full_relief_after_travel() -> None:
         assert food_before - food_after == pytest.approx(BITE, abs=1e-9)
 
 
+def test_drink_from_bars_delivers_full_relief_after_a_long_walk() -> None:
+    """Seed 7 drink lasts 4.12 s. The walk from bars is longer than that."""
+    for dt in (DT_1X, DT_5X, DT_10X):
+        agent = _held_drinker(seed=7)
+        agent.position = "bars"
+        thirst_before = agent.thirst
+        water_before = float(agent.resources.water)
+        _run_until_hold_ends(agent, dt)
+        assert agent.position == "waterer"
+        assert thirst_before - agent.thirst == pytest.approx(DRINK_RELIEF, abs=1e-6)
+        assert water_before - float(agent.resources.water) == pytest.approx(BITE, abs=1e-9)
+
+
 def test_interrupted_eat_hold_delivers_partial_relief(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(colony_agent_module, "sample_action_duration", lambda _action, _rng: BOUT_S)
     agent = _held_eater(seed=31)

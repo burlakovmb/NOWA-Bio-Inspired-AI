@@ -1035,15 +1035,25 @@ class ChinchillaAgent(Agent):
         # the bout relief, and the animal walks back to the bowl.
         # An eat or drink hold finishes its sampled bout. Sleep cuts every
         # other hold so the night can open on the next tick.
-        sleep_breaks_hold = (
-            self._need_sleep_requires_bout()
-            and held_now not in {"sleep", "eat", "drink"}
+        traveling_meal = (
+            held_now in {"eat", "drink"}
+            and not self._at_meal_resource(held_now)
         )
+        walking_meal = traveling_meal and self._travel_action == held_now
+        # A meal already at the bowl finishes first. A walk that has not
+        # arrived still yields to sleep, and a walk past the travel timeout
+        # ends so the next decision can run.
+        sleep_breaks_hold = self._need_sleep_requires_bout() and (
+            held_now not in {"sleep", "eat", "drink"} or traveling_meal
+        )
+        travel_expired = walking_meal and self._travel_timed_out()
         interrupt_reason = self._hold_interrupt_reason(context_events)
-        interrupted = sleep_breaks_hold or self._sleep_hold_broken() or (
+        interrupted = sleep_breaks_hold or travel_expired or self._sleep_hold_broken() or (
             interrupt_reason is not None
         )
         if interrupted:
+            if traveling_meal and (sleep_breaks_hold or travel_expired):
+                self._clear_travel_goal()
             self._action_hold_s = 0.0
             self._exclusive_action_timer = 0.0
             # The interrupt tick does not replay the held motor action, so a
@@ -1060,18 +1070,29 @@ class ChinchillaAgent(Agent):
                 self._finish_action_hold(interrupted=True)
             else:
                 self._hold_end_reason = "interrupted"
+            # A walk that yields to sleep still owes this tick the sleep
+            # decision. A timed-out walk ends here with the goal cleared,
+            # and the next tick chooses again.
+            if traveling_meal and sleep_breaks_hold:
+                return False
             return True
 
-        if brain and not was_social:
+        held_before = str((self._hold_commit or {}).get("action") or "")
+        meal_traveling = (
+            held_before in {"eat", "drink"}
+            and self._hold_bout_duration_s is not None
+            and self._travel_action == held_before
+            and not self._at_meal_resource(held_before)
+        )
+        if brain and not was_social and not meal_traveling:
             self._action_hold_s = max(0.0, float(self._action_hold_s) - float(dt))
         self._run_open_hold_body(dt, host_dt, motor=True)
         if self._hold_commit is None:
             return True
 
         held = str(self._hold_commit.get("action") or "")
-        # Travel still spends the hold timer, so a stuck walk can end and the
-        # 15 s travel timeout can run. The first tick at the bowl or waterer
-        # puts the remaining hold back to the uneaten part of the sampled meal.
+        # The walk does not spend the sampled meal. The first tick on the
+        # bowl or waterer sets the hold to the uneaten remainder.
         if (
             held in {"eat", "drink"}
             and self._hold_bout_duration_s is not None
@@ -1177,9 +1198,10 @@ class ChinchillaAgent(Agent):
             self._hold_bout_duration_s = float(sampled)
             self._hold_bout_action = visible
             self._hold_bout_elapsed_s = min(float(dt), float(sampled))
-        if visible in {"eat", "drink"} and float(self._hold_bout_elapsed_s) > 0.0:
-            # An eating tick has already credited its slice. A walk leaves
-            # elapsed at 0, so the hold still spends this dt.
+        if visible in {"eat", "drink"} and float(self._hold_bout_elapsed_s) <= 0.0:
+            # Still walking. The sampled meal starts when the animal arrives.
+            remaining = float(sampled)
+        elif visible in {"eat", "drink"}:
             remaining = float(sampled) - float(self._hold_bout_elapsed_s)
         else:
             remaining = float(sampled) - float(dt)
