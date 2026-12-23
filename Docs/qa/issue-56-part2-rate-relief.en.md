@@ -2,7 +2,7 @@
 
 Russian: [issue-56-part2-rate-relief.ru.md](issue-56-part2-rate-relief.ru.md)
 
-Branch: `team/issue-56-part2-rate-relief`. HEAD under test: `1fec64d` (`1fec64daae7bca6f74dba13bfae80fec9fd05d1c`). PR: https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/140. Issue: https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/56. Product code and tests were not changed in this pass. No merge. CI was not waited on.
+Branch: `team/issue-56-part2-rate-relief`. Round 2 HEAD under test: `bd2f3d0` (`bd2f3d0fc7f456df5bd74743e38561bf20b596c2`). Round 1 HEAD was `1fec64d` (`1fec64daae7bca6f74dba13bfae80fec9fd05d1c`). PR: https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/140. Issue: https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/56. Product code and tests were not changed in this pass. No merge. CI was not waited on.
 
 Machine: Linux, CPython 3.12.3, pytest 9.2.0.
 
@@ -12,144 +12,154 @@ Part 2 DoD used here: held `eat` / `drink` deliver `EAT_RELIEF` / `DRINK_RELIEF`
 
 **FAIL**
 
-Pinned 10 s bouts at the bowl integrate to one relief and one bite. `ACTION_HOLD=False` still applies the historical one-shot. Groom/rest calming on a 10 s fixture is dt-invariant and does not stack on tick 1. Interrupted holds clear `_hold_bout_duration_s`, `_hold_bout_action`, `_hold_bout_elapsed_s`, and `_hold_rate_fraction`. `_wake_for_meal` clears at availability or at Process S `>= 0.9`. Starvation stress crosses `0.3` at `5.0 s` for `dt=0.25` and `dt=1.25`. The k02 reward floor `> 0.0` matches a real bout reward of `0.0199`, while `ACTION_HOLD=False` still scores `0.379`. pytest is **440 passed**. The surviving-colony table in the PR reproduces on this HEAD, deaths `0`.
+Round 2 closes both Round 1 HIGH repros. Seed `101` already on `bowl_pellets`, eat duration `56.8166 s`, stays on the bowl and delivers hunger relief `0.48` and food `0.006` at `dt=0.25`, `1.25`, and `2.5`. Seed `77` from `floor`, eat duration `18.9845 s`, walks to `bowl_pellets` and delivers the same full meal at all three dt values. A held eat or a forced `14 s` drink stays on the resource past `STUCK_MOVE_TIMEOUT_S=10.0`. A blocked explore still unsticks at `10.0 s`, and a blocked eat walk still takes a forced `_maybe_move_position` at `10.0 s`.
 
-A full dataset eat bout is not dt-invariant. `_begin_hold_rate_tick` advances the bout clock on every eat/drink tick, including travel and `_unstick_position` walks, while `_try_acquire_resource` pays relief only on a bowl or the waterer. Seed `101`, animal already on `bowl_pellets`, metabolism frozen, sampled eat duration `56.8166 s`: `dt=0.25` delivers hunger relief `0.446207` and food `0.005578`; `dt=1.25` and `dt=2.5` deliver `0.48` and `0.006`. The official tests pin `sample_action_duration` to `10.0 s`, which ends before `STUCK_MOVE_TIMEOUT_S=10.0` walks the eater off the bowl.
+The hold timer still spends travel time. `_maintain_action_hold` restores the uneaten remainder only after the animal is already on the bowl or the waterer. If the walk lasts longer than the sampled bout, the hold ends as `completed` with relief `0` and bite `0`. Drink samples are `4–10 s`, and `MIN_ACTION_MOVE_INTERVAL_S=1.25` spaces the hops, so this already happens at colony `dt=0.25`.
+
+Surviving-colony deaths stay `0`, and the post-fix PR table reproduces. `git diff origin/main...HEAD -- src/` is empty. The full pytest run is green. One colony-plus-k02 run failed the unseeded reward floor in `tests/test_k02_decide_act_learn.py`; a rerun of that command passed.
 
 ## Coverage
 
-- scenarios: 5 passed / 1 failed / 0 not run
+Round 2 scenarios: 5 passed / 1 failed / 0 not run. The failed scenario is rate relief on a natural travel bout.
 
 | # | Check | Result |
 | --- | --- | --- |
-| 1 | `src/` untouched versus the PR base | Pass for the PR three-dot scope. `git diff origin/main...HEAD -- src/` is empty. Two-dot `git diff origin/main..HEAD -- src/` is 5677 bytes because this branch starts at `d157022` and `origin/main` is `7a8a79d` (issue-116). The PR itself does not edit `src/`. |
-| 2 | Rate `eat`/`drink` relief and consumption, `ACTION_HOLD` True and False; interrupted holds | **Fail** on a real eat duration at `dt=0.25`. The 10 s pinned fixture, drink at the waterer under `10 s`, `ACTION_HOLD=False`, and interrupt cleanup pass. |
-| 3 | Rate `groom_self` / `rest` calming | Pass on the 10 s fixture. Tick 1 is a `dt/duration` slice. `ACTION_HOLD=False` applies the one-shot impulse once. |
-| 4 | Wake-for-meal, critical sleep, 300 s starvation, k02 reward floor | Pass. Empty bowl keeps `_wake_for_meal` until Process S `0.9` (`1292 s` in the probe), then the flag clears. |
-| 5 | Surviving colony, seeds 1–4 at `dt=0.25` and seed 1 at `dt=2.5` | Pass on mortality and on reproducing the PR table. Sleep share is lower than `main`. |
-| 6 | pytest: colony tests plus `test_k01_*`, `test_k02_*`, `test_qa_pr36_*`, `test_chinchilla_integration.py` | Pass. **440 passed**, 0 failed, 0 skipped, 1 pygame warning, 151.27 s. |
+| 1 | `src/` untouched versus the PR base | Pass for the PR three-dot scope. `git diff origin/main...HEAD -- src/` is empty. Two-dot `git diff origin/main..HEAD -- src/` is 5677 bytes because this branch starts at `d157022` and `origin/main` is `7a8a79d`. The PR itself does not edit `src/`. |
+| 2 | Round 1 HIGH #1 and HIGH #2, plus travel remainder edges | **Fail**. The two named repros pass. A natural drink whose walk outlasts the sampled bout delivers `0` relief. |
+| 3 | Unstick still moves a stuck animal and leaves a stationary meal alone | Pass. |
+| 4 | Surviving colony, seeds 1–4 at `dt=0.25` and seed 1 at `dt=2.5` | Pass. Deaths `0`. Rows match the post-fix PR table. |
+| 5 | pytest | Full suite: **2672 passed**, 12 skipped, 0 failed, 721.90 s. Colony subset plus `test_k01_*`, `test_k02_*`, `test_qa_pr36_*`, `test_chinchilla_integration.py`: first run **441 passed, 1 failed**; rerun **442 passed**. The failed test is the unseeded k02 reward floor. |
 
 ## Diff and scope
 
-HEAD `1fec64daae7bca6f74dba13bfae80fec9fd05d1c`. Merge-base with `origin/main` is `d1570226ac687c0835bdd7afaa5a52b4aa2cfc31`. Three-dot scope:
+HEAD `bd2f3d0fc7f456df5bd74743e38561bf20b596c2`. Merge-base with `origin/main` is `d1570226ac687c0835bdd7afaa5a52b4aa2cfc31`. Round 2 commit `bd2f3d0` changes only:
 
 - `Demo/Colony chinchillas/src/colony_agent.py`
 - `Demo/Colony chinchillas/tests/test_issue_56_rate_relief.py`
-- `Demo/Colony chinchillas/tests/test_issue_80_food_economy.py`
-- `Demo/Colony chinchillas/tests/test_issue_80_travel_goal.py`
-- `tests/test_k02_decide_act_learn.py`
 
-## Rate relief — pinned 10 s bout
+Three-dot scope versus `origin/main` also still contains the Round 1 product files, the k02 reward assert, and the Round 1 QA reports.
 
-Independent probe, animal already at the resource, metabolism and unmet-need cost frozen, `sample_action_duration` forced to `10.0`. `EAT_RELIEF=0.48`, `DRINK_RELIEF=0.62`, bite `0.003 * RESOURCE_CONSUMPTION_MULTIPLIER = 0.006`.
+The fix samples the meal before the walk, starts the rate clock only at the bowl or the waterer, skips `_unstick_position` while a held meal is on that resource, and on the first resource tick sets `_action_hold_s` to at least the uneaten remainder.
 
-| Action | dt | Tick-1 relief | Full-bout relief | Food or water taken |
-| --- | ---: | ---: | ---: | ---: |
-| eat | 0.25 | 0.012 | 0.480000 | 0.006000 |
-| eat | 1.25 | 0.060 | 0.480000 | 0.006000 |
-| eat | 2.5 | 0.120 | 0.480000 | 0.006000 |
-| drink | 0.25 | 0.0155 | 0.620000 | 0.006000 |
-| drink | 1.25 | 0.0775 | 0.620000 | 0.006000 |
-| drink | 2.5 | 0.155 | 0.620000 | 0.006000 |
+## Round 1 HIGH repros
 
-Tick 1 is the `dt/10` slice, not a stacked full relief. After the bout the hold-rate fields are clear. `ACTION_HOLD=False` on one `dt=0.25` tick: eat relief `0.48`, drink relief `0.62`, bite `0.006`. Direct `_interpret_action("eat")` outside `sim_step` still applies the one-shot bite, which is what `tests/test_k01_need_consumption.py` calls.
+Independent probe, metabolism and unmet-need cost frozen, real sampled duration, hold run until it ends. `EAT_RELIEF=0.48`, bite `0.006`.
 
-Natural drink samples in this tree are `4.64–9.79 s`, under the 10 s unstick timeout. A drinker that stays on the waterer integrates to `DRINK_RELIEF` at all three dt values.
+Seed `101`, start `bowl_pellets`, duration `56.8166 s`:
 
-## Defect — eat bout clock runs while the animal is off the bowl
+| dt | Hunger relief | Food taken | End position |
+| ---: | ---: | ---: | --- |
+| 0.25 | 0.480000 | 0.006000 | `bowl_pellets` |
+| 1.25 | 0.480000 | 0.006000 | `bowl_pellets` |
+| 2.5 | 0.480000 | 0.006000 | `bowl_pellets` |
 
-`_interpret_action("eat")` calls `_begin_hold_rate_tick("eat")` at `colony_agent.py:2500` before the animal is required to be on a bowl. `_try_acquire_resource` then pays `EAT_RELIEF * dt/duration` only when `_food_source_here()` is a stocked bowl. `_unstick_position` at `colony_agent.py:4161–4170` force-moves any non-sleep action after `STUCK_MOVE_TIMEOUT_S=10.0`. Eat is not in the unstick exemption list. The same clock runs on drink travel (`colony_agent.py:2507–2509`).
+The eater stays on `bowl_pellets` through the bout, including past `10 s`.
 
-Repro, branch HEAD, no monkeypatch of duration:
+Seed `77`, start `floor`, duration `18.9845 s`:
+
+| dt | Hunger relief | Food taken | Path |
+| ---: | ---: | ---: | --- |
+| 0.25 | 0.480000 | 0.006000 | `floor` → `bowl_pellets` |
+| 1.25 | 0.480000 | 0.006000 | `floor` → `bowl_pellets` |
+| 2.5 | 0.480000 | 0.006000 | `floor` → `bowl_pellets` |
+
+Drink from `floor`, seeds `3`, `11`, `21`, `42`, `77`, and `101`, delivers `DRINK_RELIEF=0.62` and water `0.006` at all three dt values. Seed `77` drink duration is `5.2674 s`. At `dt=2.5` the second tick lands on `waterer` and the remainder restore keeps the hold open.
+
+A forced `14 s` drink that starts on `waterer` stays there and delivers `0.62` and `0.006` at all three dt values.
+
+## Remainder restore and travel edges
+
+Seed `77`, `dt=0.25`, start `floor`. Travel ticks leave `_hold_bout_elapsed_s=0` and spend `_action_hold_s`. The first bowl tick at `t=1.25` sets elapsed to `0.25` and restores `_action_hold_s` to `18.7345`, which is duration minus the first meal slice. After arrival, `_action_hold_s` stays at least the uneaten remainder.
+
+| Edge | Result |
+| --- | --- |
+| Interrupt during travel | Seed `77` from `floor`, `alarm_call` on the next tick while still on `floor`. Hold ends `interrupted`. Duration, bout action, elapsed, and fraction clear. Hunger stays `0.95`. |
+| Empty bowl on arrival | Both bowls `0`, seed `77` from `floor`. Animal reaches `bowl_pellets`, hunger relief `0`, food `0`, rate fields clear when the bout ends. `_at_meal_resource` is true from the zone alone, so the meal clock still runs on an empty bowl. |
+| Empty pellets, hay stocked | Seed `77` from `floor` walks to `bowl_hay` and delivers `0.48` and `0.006` at all three dt values. |
+| `dt > bout_duration` on the bowl | Forced eat `2.0 s`, `dt=2.5`, start `bowl_pellets`: one tick delivers `0.48` and `0.006`, hold ends `completed`. |
+| `dt > bout_duration` with travel | Forced eat `2.0 s` from `floor` still arrives in one hop and delivers the full meal. From `house`, `shelf_top`, or `wheel` the hold ends on the first `2.5 s` tick before the bowl, relief `0`. Forced drink `2.0 s` from `floor` ends on `bowl_hay` with thirst relief `0`. Dataset eat starts at `8 s` and drink at `4 s`, so the forced `2 s` bout is shorter than a natural sample. The natural far-zone drinks below are the same hold-timer hole. |
+
+## Defect — travel can finish the hold before the first sip
+
+`_record_executed_action` and `_maintain_action_hold` still subtract `dt` from `_action_hold_s` while the animal walks. `_begin_hold_rate_tick` correctly leaves `_hold_bout_elapsed_s` at `0` off the resource. The restore in `_maintain_action_hold` runs only when `_at_meal_resource` is already true. A walk longer than the sampled duration therefore closes the bout with no bite.
+
+Repro, HEAD `bd2f3d0`, no duration monkeypatch:
 
 ```text
-ChinchillaAgent(sex="F", rng_seed=101, physiology_as_policy=False,
-                action_hold=True, position="bowl_pellets")
-hunger=0.95, thirst=0.1, replaced_policy_action="eat"
+ChinchillaAgent(sex="F", rng_seed=7, physiology_as_policy=False,
+                action_hold=True, position="bars")
+thirst=0.95, hunger=0.1, replaced_policy_action="drink"
 resources food_pellets=hay=water=1.0
 freeze _resource_metabolism_step and _apply_unmet_need_cost
-sim_step(dt) until the eat hold ends
+sim_step(0.25) until the drink hold ends
 ```
 
-| dt | Duration s | Hunger relief | Food taken | Expected |
-| ---: | ---: | ---: | ---: | --- |
-| 0.25 | 56.8166 | **0.446207** | **0.005578** | 0.48 and 0.006 |
-| 1.25 | 56.8166 | 0.480000 | 0.006000 | 0.48 and 0.006 |
-| 2.5 | 56.8166 | 0.480000 | 0.006000 | 0.48 and 0.006 |
+| t | Position | `_action_hold_s` | Elapsed | Thirst |
+| ---: | --- | ---: | ---: | ---: |
+| 0.25 | `bars` | 3.875 | 0 | 0.95 |
+| 1.25 | `litter` | 2.875 | 0 | 0.95 |
+| 2.50 | `corner` | 1.625 | 0 | 0.95 |
+| 3.75 | `floor` | 0.375 | 0 | 0.95 |
+| 4.25 | `floor` | 0 | 0 | 0.95 |
 
-At `dt=0.25` the eater leaves `bowl_pellets` at sim time `10.0` (`floor`, later `bowl_hay` / `waterer`). Missed slices include `10.25–11.0`. Hunger ends at `0.5038`, still above availability `0.50`. The same seed at `dt=1.25` and `2.5` still wanders, but lands back on a bowl often enough for the integral to reach `0.48`. That is a 1x versus 5x/10x split.
+Sampled drink duration `4.1247 s`. Hold ends `completed` on `floor`. Thirst relief `0`, water taken `0`. The first hop waits for `MIN_ACTION_MOVE_INTERVAL_S=1.25`.
 
-Travel start, seed `77`, `position="floor"`, real sampled eat duration `18.9845 s`:
+Same seed from `house` at `dt=2.5`: path `house` → `floor` → `bowl_hay`, hold ends at `5.0 s`, thirst relief `0`, water `0`.
 
-| dt | Hunger relief | Food taken |
-| ---: | ---: | ---: |
-| 0.25 | **0.429433** | **0.005368** |
-| 1.25 | 0.480000 | 0.006000 |
-| 2.5 | 0.480000 | 0.006000 |
+Natural matrix, seeds `1–12`, every zone in `ZONES`, eat and drink, `dt=0.25`, `1.25`, and `2.5`: **1073 / 1152** full meals. **79** bouts deliver neither full relief nor a bite. **78** of those are drinks. **12** fail at `dt=0.25`, including drink from `bars`, `door`, `litter`, `shelf_mid`, and `shelf_upper`. One eat fails: seed `7`, start `door`, `dt=2.5`, duration `9.081 s`, path `door` → `bars` → `litter` → `corner` → `floor`, relief `0`.
 
-A forced 14 s drink from the waterer also walks off at `10.25 s` and finishes at relief `0.5757` instead of `0.62`. Natural drinks in this dataset stay under 10 s, so the drink hole shows up mainly on the walk to the waterer.
+The new official tests cover seed `101` on the bowl and seed `77` from the floor. Those starts are short walks, so the tests pass and miss the far-zone drink.
 
-The official file `test_issue_56_rate_relief.py` forces every bout to `10.0 s` and starts the eater on `bowl_pellets`. Those 7 tests pass and do not see the unstick walk.
+## Unstick
 
-## Interrupted holds
+Explore with ordinary moves blocked: position stays `floor` until `t=10.0`, then `_maybe_move_position(force=True)` moves the animal to `corner`.
 
-Eat hold, duration forced to `10.0`, `dt=0.25`:
+Eat travel with `_move_towards_any` blocked: the animal stays on `floor` with meal elapsed `0` until `t=10.0`, then one forced `_maybe_move_position` changes the zone. The stuck-walk timer still runs off the resource.
 
-- After 4 ticks, relief is `0.048` (`4 * 0.25/10 * 0.48`). `alarm_call` then ends the hold as `interrupted` and clears the four rate fields. The next tick executes `hide` via `reflex:panic_hide`. A later eat bout starts at elapsed `0.25` of a new `20.0 s` sample, first-slice relief `0.012`. No stale duration leaks into the next bout.
-- Empty bowl mid-bout: hunger stops falling, hold stays until the sampled end, then rate fields clear.
-- Thirst raised to `0.90` during eat: hold ends `interrupted`, rate fields clear. Next eat bout again starts at a fresh `0.25/10` slice.
-
-`_wake_for_meal` stays true across those interrupts while hunger or thirst is still above availability. That is the meal latch, not leftover bout-rate state.
-
-## Calming impulses
-
-10 s fixture, affect advance frozen, start stress `0.6`.
-
-| Action | dt | Tick-1 stress drop | Bout stress drop |
-| --- | ---: | ---: | ---: |
-| groom_self hold | 0.25 | 0.000375 | 0.189738 |
-| groom_self hold | 1.25 | 0.001875 | 0.189816 |
-| groom_self hold | 2.5 | 0.003750 | 0.189914 |
-| groom_self `ACTION_HOLD=False` | 0.25 | 0.190500 | 0.190500 |
-| rest hold | 0.25 | 0.000150 | 0.183438 |
-| rest `ACTION_HOLD=False` | 0.25 | 0.184200 | 0.184200 |
-
-Tick-1 held groom is `0.05 * 0.3 * 0.025`, not the one-shot `0.1905`. Bout totals match across dt within `2e-3` and sit next to the one-shot impulse. `allogroom` is still an event impulse in the social offer path.
-
-## Wake-for-meal, critical sleep, starvation, reward
-
-`_must_wake_to_drink_or_eat` wakes at thirst `0.58` or hunger `0.60` while Process S `< 0.9`, and stays true at hunger `0.59` until availability. Hunger `0.2` / thirst `0.1` clears `_wake_for_meal`. Process S `0.95` with thirst `0.9` returns false, clears the flag, and `sim_step(0.25)` leaves `is_sleeping=True`.
-
-Empty bowl, hunger `0.70`, start Process S `0.75`: the animal stays awake on `eat`/`drink` with `_wake_for_meal=True` until sim time `1292.0`, Process S `0.900000`, then the flag clears. The latch is long on an empty bowl, and it does end at critical sleep.
-
-300 s starvation, empty bowls, energy pinned at `1.0`: stress `> 0.3` at `5.0 s` for `dt=0.25`, `1.25`, and `2.5`. Empty-bowl stress at 30 s is `0.208`, fed stress is about `0`.
-
-`tests/test_k02_decide_act_learn.py` now asserts `reward > 0.0` and `hunger < 0.9`. Independent replay of that fixture: `ACTION_HOLD=True` commits one eat episode after `43.3 s`, hunger `0.9 → 0.604`, reward `0.019878`. `ACTION_HOLD=False` still scores `0.379` and hunger `0.42`. The old `> 0.35` floor fails because the bout is long, thirst rises during the meal, and the close reward is the net opening-to-close outcome. The remaining reward is small and positive. The relaxed assert matches that outcome.
+Held eat seed `101` stays on `bowl_pellets` through `12 s`. Forced `14 s` drink stays on `waterer` through `12 s`.
 
 ## Surviving colony
 
-Harness: `SimulationRunner(seed=seed)`, refill on, `ACTION_HOLD=True`, 16 mature founders (`is_mature=True`, `age=MATURITY_AGE_S+20`), alternating F/M, `agent_id=s{seed}-a{index:02d}`, `rng_seed=seed*1000+index`, `genome=GenomeVector.random(Random(seed))` drawn in order, `time.time` advanced by `dt` from `1700000000`. Duration `5400 s`. Sleep share is living founder samples with `is_sleeping`. `dt=2.5` is `tick(2.5)`, split by `MAX_TICK_DT=0.25`.
+Harness unchanged from Round 1: `SimulationRunner(seed=seed)`, refill on, `ACTION_HOLD=True`, 16 mature founders, `5400 s`, `time.time` advanced by `dt` from `1700000000`. `dt=2.5` is `tick(2.5)`, split by `MAX_TICK_DT=0.25`.
 
 | Tree | Seed | dt | Deaths | Sleep share | Median bout s | Max bout s | Min energy | Eat tick share | `_wake_for_meal` share |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | main `d157022` | 1 | 0.25 | 0 | 0.501 | 17.875 | 127.5 | 0.316 | 0.103 | 0 |
-| branch | 1 | 0.25 | 0 | 0.364 | 22.625 | 128.5 | 0.359 | 0.207 | 0.313 |
-| branch | 2 | 0.25 | 0 | 0.197 | 13.0 | 117.5 | 0.323 | 0.182 | 0.455 |
-| branch | 3 | 0.25 | 0 | 0.289 | 24.75 | 128.5 | 0.446 | 0.194 | 0.380 |
-| branch | 4 | 0.25 | 0 | 0.430 | 35.25 | 119.25 | 0.250 | 0.236 | 0.215 |
+| Round 2 branch | 1 | 0.25 | 0 | 0.457 | 38.25 | 128.75 | 0.614 | 0.241 | 0.180 |
+| Round 2 branch | 2 | 0.25 | 0 | 0.225 | 15.5 | 128.75 | 0.512 | 0.194 | 0.392 |
+| Round 2 branch | 3 | 0.25 | 0 | 0.282 | 24.5 | 125.0 | 0.464 | 0.188 | 0.381 |
+| Round 2 branch | 4 | 0.25 | 0 | 0.492 | 48.125 | 128.75 | 0.710 | 0.255 | 0.119 |
 | main `d157022` | 1 | 2.5 | 0 | 0.473 | 32.5 | 302.5 | 0.267 | 0.085 | 0 |
-| branch | 1 | 2.5 | 0 | 0.430 | 30.0 | 112.5 | 0.489 | 0.229 | 0.224 |
+| Round 2 branch | 1 | 2.5 | 0 | 0.415 | 37.5 | 130.0 | 0.586 | 0.221 | 0.229 |
 
-These branch rows match the PR table after rounding. Deaths stay `0`. Founder eat time roughly doubles because a meal now occupies the sampled bout. `_wake_for_meal` is set on 21–45% of founder samples, which keeps sleep closed until availability. That is why sleep share falls (`0.501 → 0.364` on seed 1) even though median sleep bout is similar or longer. The `dt=2.5` max bout `302.5 → 112.5` is the same pressure: a long night is cut by meal wake and by eat/drink holds that now outlast sleep onset. Min energy does not collapse, and nobody dies. The sleep-share drop is the expected direction of rate meals plus the new meal latch. The incomplete `dt=0.25` eat integral is a separate correctness bug.
+Deaths stay `0`. Founder deaths stay `0`. The branch rows match the post-fix PR table after rounding. Sleep share stays at or below the Round 1 `main` rows. Min energy is higher than the Round 1 branch rows, which matches meals that now finish on the bowl. No mortality regression.
+
+The colony tick is `0.25`, so the `dt=2.5` colony row does not exercise a single `2.5 s` agent step. The far-zone drink hole is already visible at `dt=0.25` in the isolated probe. The colony still survives.
+
+## pytest
+
+Full suite, `SDL_VIDEODRIVER=dummy python3 -m pytest -q`: **2672 passed**, 12 skipped, 0 failed, 26 warnings, 721.90 s.
+
+Round 1 command, colony tests plus `tests/test_k01_colony_ablation.py`, `tests/test_k01_need_consumption.py`, `tests/test_k02_decide_act_learn.py`, `tests/test_qa_pr36_colony_core.py`, `tests/test_chinchilla_integration.py`: first run **441 passed**, **1 failed**, 238.07 s. Failure:
+
+`tests/test_k02_decide_act_learn.py::test_colony_episode_follows_executed_outcome_not_pre_action_choice` — `assert float(exp.reward) > 0.0`, reward `-0.043709`.
+
+A rerun of the same command: **442 passed**, 0 failed, 174.31 s. Round 1 on this command was 440 passed; Round 2 adds two tests.
+
+That fixture builds `ChinchillaAgent` with no `rng_seed`. An isolated rerun of the same test passed. The same fixture on Round 1 commit `1fec64d` also produces non-positive rewards: 14 of 60 seeded runs, minimum `-0.111701`. On `bd2f3d0`, 13 of 60 seeded runs are non-positive, minimum `-0.071197`. The full-suite run and the subset rerun happened to draw a positive reward. The `> 0.0` floor is not stable on either commit. Round 1 recorded one green suite and one positive replay `0.019878`.
+
+## Round 1 record
+
+Round 1 on `1fec64d` was **FAIL**. Pinned `10 s` meals integrated, but seed `101` at `dt=0.25` delivered relief `0.446207` after `_unstick_position` left the bowl at `10.0 s`, and seed `77` from `floor` delivered `0.429433` because travel spent the rate clock. Those two repros now deliver `0.48` and `0.006`.
 
 ## Defects
 
-`[HIGH]` A held eat longer than `10 s` does not deliver `EAT_RELIEF` at `dt=0.25`. Repro: seed `101`, start on `bowl_pellets`, hunger `0.95`, metabolism frozen, run until the hold ends. Relief `0.446207`, food `0.005578`. Same animal at `dt=1.25` gets `0.48` and `0.006`. Cause: `_begin_hold_rate_tick` at `colony_agent.py:2500` plus `_unstick_position` at `colony_agent.py:4161` / `STUCK_MOVE_TIMEOUT_S=10.0`.
+`[HIGH]` A held drink or eat can end before the animal reaches the resource, with relief `0` and bite `0`. Repro: seed `7`, start `bars`, `replaced_policy_action="drink"`, `dt=0.25`, sampled duration `4.1247 s`. Path `bars` → `litter` → `corner` → `floor`. Thirst stays `0.95`. Cause: travel still spends `_action_hold_s` in `_maintain_action_hold` (`colony_agent.py` remainder restore only after `_at_meal_resource`), while drink samples start at `4 s` and hops are spaced by `MIN_ACTION_MOVE_INTERVAL_S=1.25`.
 
-`[HIGH]` Eat/drink travel consumes bout time before the first bite. Repro: seed `77`, start on `floor`, `dt=0.25`, real eat duration `18.9845 s`. Relief `0.429433`, food `0.005368`. `dt=1.25` on the same start reaches `0.48`.
+`[MEDIUM]` `test_colony_episode_follows_executed_outcome_not_pre_action_choice` asserts `reward > 0.0` on an unseeded agent. One Round 2 suite run failed with reward `-0.043709`; a rerun passed. The same fixture is non-positive on a minority of seeds on both `1fec64d` and `bd2f3d0`.
 
-`[MEDIUM]` Official part 2 tests hide both holes by forcing bout length `10.0 s` and starting on the resource.
+`[MEDIUM]` The Round 2 tests pin the two Round 1 repros and do not start a short natural drink from a far zone.
 
 ## Readiness
 
-Not ready to merge as part 2. Mortality on the surviving colony matches `main` (`0` vs `0`) and the published table reproduces. Rate relief is correct only while the animal remains on the bowl or waterer for the whole sampled bout. At colony 1x (`dt=0.25`) a normal eat duration walks off the bowl and finishes short of one meal.
+Not ready to merge as part 2. The Round 1 bowl-unstick and floor-travel clock bugs are fixed, colony mortality stays `0`, and the full pytest suite passed on this run. A natural held drink can still finish on the way to the waterer with no relief, including at colony `dt=0.25`.
