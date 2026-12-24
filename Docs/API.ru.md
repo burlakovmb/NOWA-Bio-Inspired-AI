@@ -47,6 +47,8 @@ English version: [API.en.md](API.en.md)
 
 `PlasticityConfig` в `src/labile_layer.py`. Guard: `NOWA_STRICT_LEARNING`, `WakingLearningError`, `stable_fingerprint`, `labile_snapshot`. Текст: [two-tier-plasticity.ru.md](../Docs/architecture/two-tier-plasticity.ru.md), [SLEEP.ru.md](SLEEP.ru.md).
 
+Ошибки обучения (`src/error_guard.py`): `NOWA_STRICT_ERRORS=1` (тесты ядра) поднимает ошибку, из-за которой пропал шаг обучения; без флага журнал `nowa.errors` называет потерянное один раз на место и тип исключения, и шаг продолжается. См. [issue-15-learning-errors.ru.md](specs/issue-15-learning-errors.ru.md).
+
 ### Host contract and plasticity
 
 English table and parameter defaults: [API.en.md](API.en.md#host-contract-and-plasticity).

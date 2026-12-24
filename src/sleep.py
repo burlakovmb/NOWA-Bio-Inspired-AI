@@ -13,6 +13,7 @@ import math
 import random
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
+from error_guard import report_error
 from experience import Path, Event, EventType
 from temporal_chains import ChainMemory
 from value_layer import (
@@ -682,7 +683,12 @@ class SleepManager:
         # An episode already consolidated (and not revised since) is not
         # replayed again. The sleep that consolidates it has not marked it
         # yet, so the cycles of that sleep still see it.
-        candidates = [exp for exp in list(candidates or []) if not self._consolidation_closed(exp)]
+        # One that a night could not read waits for the next night as a whole, also in a direct sleep_cycle.
+        candidates = [
+            exp
+            for exp in list(candidates or [])
+            if not self._consolidation_closed(exp) and not self._waits_for_later_sleep(exp)
+        ]
         stats["candidates"] = len(candidates)
         stats["total_episodes_examined"] = len(candidates)
         stats["mean_ach_during_cycle"] = float(self._estimate_mean_ach(candidates))
@@ -795,6 +801,7 @@ class SleepManager:
             formed = self._form_chains_from_recent()
             stats["chains_formed"] = formed
         except Exception:
+            report_error("Sleep chains", "the temporal chains of this cycle")
             stats["chains_formed"] = 0
         
         # 5. Clean up - forget unstable experiences
@@ -813,7 +820,7 @@ class SleepManager:
             if hasattr(self, 'neuromodulators') and self.neuromodulators is not None:
                 self._apply_neuromodulators_during_sleep()
         except Exception:
-            pass
+            report_error("Sleep neuromodulators", "the neuromodulator effects of this cycle")
 
         self.last_sleep_replay_stats = {
             "replay_blocked": bool(stats.get("replay_blocked", False)),
@@ -919,6 +926,7 @@ class SleepManager:
                         try:
                             replay_impulses.append(recall(trace, k=0.15))
                         except Exception:
+                            report_error("Sleep emotional recall", "the emotional trace of a replayed episode")
                             continue
                 bg = getattr(self, "affective_background", None)
                 background = {}
@@ -949,7 +957,7 @@ class SleepManager:
                     background=background,
                 )
         except Exception:
-            pass
+            report_error("Sleep affective space", "the affect change of this cycle")
 
         return stats
 
@@ -976,13 +984,12 @@ class SleepManager:
                     try:
                         if tonight is not None and not tonight(p):
                             continue
-                        p.strength = p.strength * factor
-                        if cap is not None:
-                            p.strength = cap(p.strength)
+                        boosted = p.strength * factor
+                        p.strength = boosted if cap is None else cap(boosted)
                     except Exception:
-                        pass
+                        report_error("Sleep dopamine boost", "the dopamine boost of a pattern")
         except Exception:
-            pass
+            report_error("Sleep dopamine", "the dopamine boost of the patterns")
 
         # Serotonin: slow stabilizing effect (increase stability of recent experiences)
         try:
@@ -992,9 +999,9 @@ class SleepManager:
                     try:
                         exp.stability = min(1.0, exp.stability + se * 0.01)
                     except Exception:
-                        pass
+                        report_error("Sleep serotonin effect", "the serotonin effect on an episode")
         except Exception:
-            pass
+            report_error("Sleep serotonin", "the serotonin effect on the episodes")
 
         # Cortisol: promote forgetting of low-stability traces
         try:
@@ -1002,22 +1009,22 @@ class SleepManager:
             if co > 0.4:
                 threshold = self.forget_stability_threshold + (co * 0.2)
                 before = len(self.hippocampus.experiences)
-                kept = [exp for exp in self.hippocampus.experiences if exp.stability >= threshold or exp.reinforcement_count >= 2]
+                kept = [
+                    exp for exp in self.hippocampus.experiences
+                    if exp.stability >= threshold or exp.reinforcement_count >= 2 or self._waits_for_later_sleep(exp)
+                ]
                 self.hippocampus.experiences = kept
         except Exception:
-            pass
+            report_error("Sleep cortisol", "the forgetting under cortisol")
 
         # Norepinephrine: increase chance of forming temporal chains
         try:
             ne = getattr(nm, 'norepinephrine', 0.0)
             if ne > 0.4 and hasattr(self, '_form_chains_from_recent'):
                 # run one additional pass with slightly larger max_len
-                try:
-                    self._form_chains_from_recent(max_len=9)
-                except Exception:
-                    pass
+                self._form_chains_from_recent(max_len=9)
         except Exception:
-            pass
+            report_error("Sleep norepinephrine", "the extra chains under norepinephrine")
     
     def _replay_experiences(self, experiences: List) -> int:
         """
@@ -1057,13 +1064,19 @@ class SleepManager:
             return 0.0
 
     def _get_global_stability_index(self) -> float:
+        """0.0 when it cannot be read: unknown is not stable, the slowest value learning."""
+        index = self._read_global_stability_index()
+        return 0.0 if index is None else index
+
+    def _read_global_stability_index(self) -> Optional[float]:
         try:
             monitor = getattr(self, "stability_monitor", None)
             if monitor is not None and hasattr(monitor, "snapshot"):
                 snapshot = monitor.snapshot()
                 return max(0.0, min(1.0, float(snapshot.get("stability_index", 1.0))))
         except Exception:
-            pass
+            report_error("Sleep stability index", "the stability of the agent in this sleep")
+            return None
         return 1.0
 
     def _episode_stability_flag(self, exp) -> bool:
@@ -1106,7 +1119,9 @@ class SleepManager:
             try:
                 return float(self._compute_offline_td_error(exp))
             except Exception:
-                pass
+                # No prediction error, no plastic change: the replay leaves this value as it is.
+                report_error("Sleep prediction error", "the value learning of an episode")
+                return 0.0
         return float(self._episode_td_mean(exp))
 
     def _state_estimate_variance(self, exp) -> float:
@@ -1126,7 +1141,9 @@ class SleepManager:
             try:
                 state_key = str(value_layer.encoder.encode(snapshot))
             except Exception:
-                state_key = ""
+                # An unknown variance is not certainty: the gate closes for this episode.
+                report_error("Sleep value variance", "the value learning of an episode")
+                return math.inf
         memory = getattr(value_layer, "expectation_memory", None)
         if state_key and isinstance(memory, dict):
             profile = memory.get(state_key)
@@ -1268,7 +1285,9 @@ class SleepManager:
                 similarity = state_similarity(state_snapshot, next_snapshot, encoder=value_layer.encoder)
                 return max(0.0, min(1.0, 1.0 - float(similarity)))
             except Exception:
-                return 0.0
+                # An unknown state change gives the episode no causal credit.
+                report_error("Sleep state distance", "the causal credit of an episode in replay")
+                return 1.0
         return 0.0
 
     def _episode_action_stability(self, exp) -> float:
@@ -1289,7 +1308,8 @@ class SleepManager:
                         return 1.0
                     return max(0.0, min(1.0, stability))
             except Exception:
-                pass
+                report_error("Sleep action stability", "the causal credit of a replay")
+                return 0.0
         return 1.0
 
     def _compute_causality_score(self, exp) -> float:
@@ -1394,7 +1414,7 @@ class SleepManager:
                 try:
                     state_key = value_layer.encoder.encode(state_snapshot)
                 except Exception:
-                    state_key = ""
+                    report_error("Sleep replay key", "the state of an episode in the replay limit per state")
         action_id = self._extract_action_id(exp)
         return f"{state_key}|{action_id}".strip("|")
 
@@ -1760,7 +1780,7 @@ class SleepManager:
         try:
             exp.two_tier_replay_priority = float(self.spec_replay_priority(exp))
         except Exception:
-            pass
+            report_error("Sleep replay priority", "the replay priority of an episode")
         return capped
 
     def _apply_replay_td_bg(self, replay_sample: List, value_variance: Optional[float] = None) -> Dict[str, float]:
@@ -1952,6 +1972,7 @@ class SleepManager:
                     )
                 )
             except Exception:
+                report_error("Sleep exploration coupling", "the exploration change after a replay")
                 value_layer.last_exploration_delta = 0.0
             value_layer.last_value = new_v
             value_layer.last_dopamine_delta = value_layer.compute_dopamine_delta(value_layer.last_td_error)
@@ -1973,7 +1994,7 @@ class SleepManager:
                     dopamine_delta_sleep = value_layer.compute_dopamine_delta(value_layer.last_td_error) * dopamine_sleep_scale
                     neuromodulators.apply_dopamine_delta(dopamine_delta_sleep)
             except Exception:
-                pass
+                report_error("Sleep replay dopamine", "the dopamine change after a replay")
 
             # Channel Go/NoGo and habit weights are not part of replay.
             # They move once per episode in the capture + compensated step.
@@ -2049,16 +2070,10 @@ class SleepManager:
             return 0.0
         snapshot = getattr(exp, "value_state_snapshot", None)
         if isinstance(snapshot, dict) and snapshot:
-            try:
-                return float(value_layer.get_value(snapshot))
-            except Exception:
-                pass
+            return float(value_layer.get_value(snapshot))
         state_key = str(getattr(exp, "value_state_key", "") or "").strip()
         if state_key:
-            try:
-                return float(value_layer._get_value(state_key))
-            except Exception:
-                return 0.0
+            return float(value_layer._get_value(state_key))
         return 0.0
 
     def _offline_successor_value(self, exp) -> float:
@@ -2090,18 +2105,12 @@ class SleepManager:
             for action in actions:
                 snap = dict(next_snapshot)
                 snap["action"] = action
-                try:
-                    value = float(value_layer.get_value(snap))
-                except Exception:
-                    continue
+                value = float(value_layer.get_value(snap))
                 if best is None or value > best:
                     best = value
         if best is not None:
             return float(best)
-        try:
-            return float(value_layer.get_value(next_snapshot))
-        except Exception:
-            return 0.0
+        return float(value_layer.get_value(next_snapshot))
 
     def _compute_offline_td_error(self, exp) -> float:
         """δ = r + γ V(s') − Q(s, a) on the current table.
@@ -2113,13 +2122,10 @@ class SleepManager:
         value_layer = getattr(self, "value_layer", None)
         if value_layer is None:
             return 0.0
-        try:
-            reward = float(self._offline_reward(exp))
-            gamma = float(getattr(value_layer, "gamma_default", 0.95))
-            current_q = float(self._offline_current_value(exp))
-            successor = float(self._offline_successor_value(exp))
-        except Exception:
-            return 0.0
+        reward = float(self._offline_reward(exp))
+        gamma = float(getattr(value_layer, "gamma_default", 0.95))
+        current_q = float(self._offline_current_value(exp))
+        successor = float(self._offline_successor_value(exp))
         if not math.isfinite(gamma):
             gamma = 0.95
         gamma = max(0.0, min(0.999, gamma))
@@ -2652,7 +2658,7 @@ class SleepManager:
                     try:
                         state_key = value_layer.encoder.encode(state_snapshot)
                     except Exception:
-                        state_key = ""
+                        report_error("Sleep expectation sync", "the expectation update of an episode")
             if not state_key:
                 stats["edpc_sac_sync_skipped"] += 1
                 continue
@@ -3071,7 +3077,8 @@ class SleepManager:
             exp for exp in self.hippocampus.experiences
             if (exp.stability >= self.forget_stability_threshold or
                 exp.reinforcement_count >= 3 or
-                exp.activation_energy > 0.7)
+                exp.activation_energy > 0.7 or
+                self._waits_for_later_sleep(exp))
         ]
         
         self.hippocampus.experiences = kept
@@ -3123,10 +3130,14 @@ class SleepManager:
         """wδ·|δ_now| + wr·|r| + wn·novelty + we·emotional_salience.
 
         δ_now is recomputed on the current stable table. Equal scores are
-        broken by episode_id in ``consolidation_order``.
+        broken by episode_id in ``consolidation_order``. Raises when δ cannot
+        be computed.
         """
         w_delta, w_reward, w_novelty, w_emotion = self._spec_priority_weights()
-        delta = abs(float(self._replay_signed_td(exp)))
+        if getattr(self, "value_layer", None) is not None:
+            delta = abs(float(self._compute_offline_td_error(exp)))
+        else:
+            delta = abs(float(self._episode_td_mean(exp)))
         reward = abs(float(self._offline_reward(exp)))
         try:
             novelty = float(getattr(exp, "novelty", 0.0) or 0.0)
@@ -3148,16 +3159,19 @@ class SleepManager:
         return float(score)
 
     def consolidation_order(self, episodes: List) -> List:
-        """Highest spec priority first. Ties break by episode_id."""
+        """Highest spec priority first. Ties break by episode_id.
 
-        def _key(exp):
+        An episode that cannot be read is left out. This sleep does not replay or learn it, a later one can.
+        """
+        ordered = []
+        for exp in list(episodes or []):
             try:
                 priority = float(self.spec_replay_priority(exp))
             except Exception:
-                priority = 0.0
-            return (-priority, str(getattr(exp, "episode_id", "") or ""))
-
-        return sorted(list(episodes or []), key=_key)
+                report_error("Sleep consolidation order", "an episode in this sleep, which a later one can learn")
+                continue
+            ordered.append(((-priority, str(getattr(exp, "episode_id", "") or "")), exp))
+        return [exp for _key, exp in sorted(ordered, key=lambda row: row[0])]
 
     def _select_two_tier_batch(self) -> List:
         experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
@@ -3166,7 +3180,23 @@ class SleepManager:
             for exp in experiences
             if self._episode_reward_known(exp) and not self._consolidation_closed(exp)
         ]
-        return self.consolidation_order(pending)
+        # The night closes its episodes. With an unknown stability they would be closed half-learned.
+        ordered = [] if self._read_global_stability_index() is None else self.consolidation_order(pending)
+        unread = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        for exp in experiences:
+            if id(exp) in unread:
+                exp.waits_for_deep_sleep = True
+            elif self._waits_for_later_sleep(exp):
+                del exp.waits_for_deep_sleep
+        return ordered
+
+    def _waits_for_later_sleep(self, exp) -> bool:
+        """The last night could not read the episode. Until the next one it is not replayed and not forgotten.
+
+        A direct ``sleep_cycle`` in between learns only a part and closes nothing: the night would learn that
+        part again.
+        """
+        return bool(getattr(exp, "waits_for_deep_sleep", False))
 
     def _episode_context_events(self, exp) -> List[str]:
         stored = getattr(exp, "context_events", None)
@@ -3241,11 +3271,12 @@ class SleepManager:
             try:
                 go_tag, nogo_tag = labile.remaining_channel(episode_id, now)
             except Exception:
-                go_tag, nogo_tag = 0.0, 0.0
+                # No tag, nothing to capture. The sleep step below still learns from the known outcome.
+                report_error("Sleep tag capture", "the waking tag of an episode")
             try:
                 labile.pop_contribution(episode_id, now)
             except Exception:
-                pass
+                report_error("Sleep tag removal", "the removal of the waking tag of an episode")
 
         channels = getattr(self, "bg_action_channels", None)
         channel = channels.get(str(action_id)) if isinstance(channels, dict) and action_id else None
@@ -3321,7 +3352,7 @@ class SleepManager:
             try:
                 labile.decay_to(self._host_now())
             except Exception:
-                pass
+                report_error("Sleep tag decay", "the decay of the waking tags before this sleep")
         batch = self._select_two_tier_batch()
         self._two_tier_batch = list(batch)
         for exp in batch:

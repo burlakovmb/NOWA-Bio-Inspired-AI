@@ -293,6 +293,16 @@ class LabileLayer:
         self._subtract_channel(contrib, now)
         return dict(contrib)
 
+    def restore_contribution(self, episode_id: str, contrib: dict, now: float) -> None:
+        """Undo a write that failed: ``contrib`` is what ``pop_contribution`` returned before it."""
+        self.pop_contribution(episode_id, now)
+        if contrib:
+            deltas = ("q_delta", "go_delta", "nogo_delta")
+            negated = {**contrib, **{name: -_finite(contrib.get(name, 0.0)) for name in deltas}}
+            self._subtract_q(negated, now)
+            self._subtract_channel(negated, now)
+            self._contributions[str(episode_id or "")] = dict(contrib)
+
     def _channel_raw(self, reward: float) -> Tuple[float, float]:
         eta = max(0.0, _finite(self.config.eta_labile_channel, 0.0))
         if reward > 0.0:
@@ -329,6 +339,8 @@ class LabileLayer:
         if episode and episode in self._contributions:
             self.pop_contribution(episode, now)
         action_name = str(action or "")
+        # Before the first write: an error here must not leave a Q that no contribution can undo.
+        raw_go, raw_nogo = self._channel_raw(float(reward)) if action_name else (0.0, 0.0)
         key = self._q_key(state_key, action_name)
         amp_q = abs(_finite(self.config.labile_amp_clamp_q, 0.2))
         q_before = self._materialize_q(key, now)
@@ -343,7 +355,6 @@ class LabileLayer:
 
         amp_c = abs(_finite(self.config.labile_amp_clamp_channel, 0.1))
         go_before, nogo_before = self._materialize_channel(action_name, now) if action_name else (0.0, 0.0)
-        raw_go, raw_nogo = self._channel_raw(float(reward)) if action_name else (0.0, 0.0)
         go_after = _clamp(go_before + raw_go, -amp_c, amp_c)
         nogo_after = _clamp(nogo_before + raw_nogo, -amp_c, amp_c)
         go_delta = go_after - go_before

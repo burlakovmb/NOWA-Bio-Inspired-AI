@@ -69,7 +69,7 @@ SHA-256 канонического JSON категории A: value layer, ви�
 3. `agent.sleep(...)` по расписанию хоста.
 4. `register_action_channel` для новых действий.
 5. После загрузки — посев стабильного слоя в `with initializing():`.
-6. В тестах: `NOWA_STRICT_LEARNING=1`.
+6. В тестах: `NOWA_STRICT_LEARNING=1` и `NOWA_STRICT_ERRORS=1` (ошибка, из-за которой пропал шаг обучения, роняет тест).
 
 `PlasticityConfig`, лабильный слой и часы сохраняются в save/load.
 
