@@ -10,7 +10,7 @@ English: [issue-15-learning-errors.en.md](issue-15-learning-errors.en.md). Сп�
 
 | Проверка | Результат |
 | --- | --- |
-| Полный набор в форке поверх `main` `78948d6`, в тестах ядра `NOWA_STRICT_ERRORS=1`, пять заданий ([запуск 51614623310](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51614623310), ubuntu-latest, CPython 3.12) | 2899 passed, 12 skipped |
+| Полный набор в форке поверх `main` `78948d6`, в тестах ядра `NOWA_STRICT_ERRORS=1`, пять заданий ([запуск 51617681950](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51617681950), ubuntu-latest, CPython 3.12) | 2899 passed, 12 skipped |
 | `tests/test_issue_15_learning_errors.py` | 122 passed |
 | Тот же файл на коде `main` (добавлен `error_guard.py`, чтобы файл импортировался) | 111 failed, 11 passed: помощник, функции награды с короткой сигнатурой, прогон без ошибок и два свойства, которые есть и на `main`: сон заучивает оценку со сбоем данных для проигрывания, а прямой `sleep_cycle` после оборванной ночи переносит в кору прочитанные ею эпизоды |
 | Мутанты нового кода: убран каждый отчёт об ошибке и 68 изменений логики | пойманы 128 из 128 |

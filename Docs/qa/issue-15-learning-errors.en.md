@@ -10,7 +10,7 @@ Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md). Spec:
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, on top of `main` `78948d6`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51614623310](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51614623310), ubuntu-latest, CPython 3.12) | 2899 passed, 12 skipped |
+| Full suite in the fork, on top of `main` `78948d6`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51617681950](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51617681950), ubuntu-latest, CPython 3.12) | 2899 passed, 12 skipped |
 | `tests/test_issue_15_learning_errors.py` | 122 passed |
 | The same file on the code of `main` (with `error_guard.py` added, so it imports) | 111 failed, 11 passed: the helper, the shorter reward functions, the run without errors, and two properties `main` has too: the sleep learns a rating whose metadata failed, and a direct `sleep_cycle` after a night that broke off takes the episodes it had read into the cortex |
 | Mutants of the new code: every report removed, and 68 changes of the logic | 128 of 128 caught |
