@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NOWA dependency map</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f6f6f4; --surface: #ffffff; --text: #191919; --muted: #666666; --line: #dededa; --wash: #efefec;
+  --out: #257de0; --in: #f47230; --field: #00b894; --bad: #c62f30; --good: #00700f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --page: #111111; --surface: #191919; --text: #efefef; --muted: #9c9c9c; --line: #333333; --wash: #242424;
+    --out: #338ced; --in: #e76624; --field: #00a888; --bad: #eb6263; --good: #0aac23;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--page); color: var(--text); font: 14px/1.45 system-ui, "Segoe UI", sans-serif; }
+header, main { max-width: 1400px; margin: 0 auto; padding: 0 20px; }
+header { padding-top: 20px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 16px; margin: 24px 0 8px; }
+p { margin: 6px 0; max-width: 80ch; }
+.top { display: flex; gap: 12px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+.muted { color: var(--muted); }
+.good { color: var(--good); } .bad { color: var(--bad); }
+code, .mono { font: 12.5px/1.45 ui-monospace, Consolas, monospace; }
+button, input, select { font: inherit; color: inherit; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 6px; padding: 5px 10px; }
+button { cursor: pointer; }
+button:hover { background: var(--wash); }
+:focus-visible { outline: 2px solid var(--out); outline-offset: 1px; }
+nav { display: flex; gap: 4px; flex-wrap: wrap; margin: 16px 0; border-bottom: 1px solid var(--line); }
+nav button { border: 0; border-radius: 0; background: none; padding: 8px 12px; border-bottom: 2px solid transparent; }
+nav button[aria-selected="true"] { border-bottom-color: var(--text); font-weight: 600; }
+main { padding-bottom: 60px; }
+.map { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 20px; align-items: start; }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.side { position: sticky; top: 12px; max-height: calc(100vh - 24px); overflow: auto; }
+.layer { display: grid; grid-template-columns: 74px minmax(0, 1fr); gap: 8px; padding: 10px 0;
+  border-top: 1px solid var(--line); }
+.layer:first-of-type { border-top: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { padding: 4px 8px; border-width: 1px; border-left-width: 4px; }
+.chip small { color: var(--muted); margin-left: 4px; }
+.map.picked .chip { opacity: .4; }
+.map.picked .chip.on { opacity: 1; }
+.chip.self { background: var(--text); color: var(--surface); }
+.chip.self small { color: inherit; }
+.chip.out { border-color: var(--out); } .chip.in { border-color: var(--in); }
+.chip.field { border-color: var(--field); border-style: dashed; border-left-style: solid; }
+.legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 0 0 10px; }
+.key { display: inline-block; width: 14px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.side ul { margin: 4px 0 12px; padding-left: 18px; }
+.side li { margin: 3px 0; overflow-wrap: anywhere; }
+.link { border: 0; background: none; padding: 0; color: var(--out); text-align: left; }
+.link:hover { background: none; text-decoration: underline; }
+a { color: var(--out); text-decoration: none; } a:hover { text-decoration: underline; }
+.filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 0 0 12px; align-items: center; }
+.filters input[type="search"] { min-width: 260px; }
+.scroll { overflow-x: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; vertical-align: top; padding: 7px 12px; border-top: 1px solid var(--line); }
+th { border-top: 0; color: var(--muted); font-weight: 600; white-space: nowrap; }
+td { overflow-wrap: anywhere; min-width: 110px; }
+td:first-child { min-width: 270px; }
+td.num { font-variant-numeric: tabular-nums; min-width: 60px; }
+td div + div { margin-top: 2px; }
+.tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; margin-left: 6px;
+  white-space: nowrap; color: var(--muted); }
+.tag.bad { color: var(--bad); border-color: currentColor; }
+@media (max-width: 900px) { .map { grid-template-columns: minmax(0, 1fr); } .side { position: static; max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <div class="top"><h1 id="title"></h1><button id="lang" type="button"></button></div>
+  <p id="facts" class="muted"></p>
+  <nav id="tabs" role="tablist"></nav>
+</header>
+<main id="view"></main>
+<script id="data" type="application/json">/*DATA*/null</script>
+<script>
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const TEXT = {
+  en: {
+    title: "NOWA dependency map", other: "Русский",
+    facts: (s, c) => `${s.core} core modules in ${s.layers} layers, ${s.cycles} import cycles; ${s.files} files scanned. ` +
+      `Owner of an attribute access: ${s.accesses.typed || 0} from the code, ${s.accesses.name || 0} by name, ` +
+      `${(s.accesses.ambiguous || 0) + (s.accesses.orphan || 0)} unknown. ${s.blind} names are computed at run time.` + (c ? ` Commit ${c}.` : ""),
+    tabs: { map: "Modules", fields: "Fields", hosts: "Hosts", findings: "Findings", saveload: "Save and load" },
+    layer: "Layer", pick: "Select a module to see what it depends on and what depends on it.",
+    mapNote: "A module imports only from layers below it. A dashed module is reached through its fields, without an import.",
+    out: "imports", in: "imported by", field: "coupled through fields, no import", lines: "lines",
+    reads: "reads", writes: "WRITES", none: "none", fieldsOut: "Touches without importing", fieldsIn: "Touched by, without an import",
+    fieldsOf: "Fields of its classes", search: "Class, field or file", all: "All fields", many: "Written in several files",
+    undeclared: "Set from outside, not declared by the class", core: "Core", hosts: "Hosts", scopeAll: "Core and hosts",
+    name: "Class and field", written: "Written in", read: "Read in", tests: "Test files", shown: (a, b) => `${a} of ${b}`, more: "Show more",
+    hostNote: "Members of core classes each demo relies on. A private member can change without notice.",
+    privateOnly: "Private and undeclared only", private: "private", added: "not in the core class", places: "Places",
+    overrides: "Private methods of the core replaced by a host", member: "Member",
+    contract: "Import contract", ok: "Kept: the core imports only the core and the standard library, hosts do not import each other, the core has no import cycles.",
+    unwritten: "Read, never written outside tests", unwrittenNote: "The code reads these fields, but outside tests nothing writes them, so the default is all a run ever sees.",
+    unread: "Written, never read by name", unreadNote: "Candidates for removal. A name that is also a string, or a class whose fields are enumerated, may have readers the scan cannot see.",
+    testsOnly: "only tests:", string: "also a string at", enumerated: "enumerated at", where: "Where",
+    noSave: "This page was built without a run. To include one:",
+    saveNote: r => `One agent lived ${r.decisions} decisions (seed ${r.seed}), was saved and loaded into a new agent. Fields are compared with that agent and with a new one that never lived. A lost field is a fact, not a verdict: some state is meant to die with the process.`,
+    before: "Before the save", after: "After the load", coreReaders: "Read in the core", readers: "Read anywhere",
+    lost: "lost", altered: "altered", restored: "restored", "not exercised": "not exercised", verdict: "Result",
+  },
+  ru: {
+    title: "Карта зависимостей NOWA", other: "English",
+    facts: (s, c) => `Модулей ядра: ${s.core}, слоёв: ${s.layers}, циклов импорта: ${s.cycles}; просмотрено файлов: ${s.files}. ` +
+      `Владелец поля: из кода ${s.accesses.typed || 0}, по имени ${s.accesses.name || 0}, ` +
+      `неизвестен ${(s.accesses.ambiguous || 0) + (s.accesses.orphan || 0)}. Имён, вычисляемых при работе: ${s.blind}.` + (c ? ` Коммит ${c}.` : ""),
+    tabs: { map: "Модули", fields: "Поля", hosts: "Хосты", findings: "Находки", saveload: "Сохранение и загрузка" },
+    layer: "Слой", pick: "Выберите модуль, чтобы увидеть, от чего он зависит и что зависит от него.",
+    mapNote: "Модуль импортирует только из слоёв ниже. Пунктиром отмечен модуль, связанный через поля, без импорта.",
+    out: "импортирует", in: "импортируется из", field: "связь через поля, без импорта", lines: "строк",
+    reads: "читает", writes: "ПИШЕТ", none: "нет", fieldsOut: "Обращается без импорта", fieldsIn: "К нему обращаются без импорта",
+    fieldsOf: "Поля его классов", search: "Класс, поле или файл", all: "Все поля", many: "Пишутся в нескольких файлах",
+    undeclared: "Заданы снаружи, класс их не объявляет", core: "Ядро", hosts: "Хосты", scopeAll: "Ядро и хосты",
+    name: "Класс и поле", written: "Где пишется", read: "Где читается", tests: "Файлов тестов", shown: (a, b) => `${a} из ${b}`, more: "Показать ещё",
+    hostNote: "Члены классов ядра, на которые опирается каждое демо. Приватный член может измениться без предупреждения.",
+    privateOnly: "Только приватные и необъявленные", private: "приватный", added: "нет в классе ядра", places: "Места",
+    overrides: "Приватные методы ядра, переопределённые хостом", member: "Член класса",
+    contract: "Контракт импортов", ok: "Соблюдён: ядро импортирует только ядро и стандартную библиотеку, хосты не импортируют друг друга, циклов импорта в ядре нет.",
+    unwritten: "Читаются, но вне тестов не пишутся", unwrittenNote: "Код читает эти поля, но вне тестов их никто не пишет, поэтому при работе всегда берётся значение по умолчанию.",
+    unread: "Пишутся, но по имени не читаются", unreadNote: "Кандидаты на удаление. Если имя встречается как строка или поля класса перечисляются целиком, у поля могут быть читатели, которых сканер не видит.",
+    testsOnly: "только тесты:", string: "есть как строка в", enumerated: "перечисляется в", where: "Где",
+    noSave: "Страница собрана без прогона. Чтобы добавить его:",
+    saveNote: r => `Агент прожил ${r.decisions} решений (зерно ${r.seed}), был сохранён и загружен в нового агента. Поля сравниваются с ним и с новым агентом, который не жил. Потерянное поле — это факт, а не приговор: часть состояния и должна исчезать вместе с процессом.`,
+    before: "До сохранения", after: "После загрузки", coreReaders: "Читается в ядре", readers: "Читается всего",
+    lost: "потеряно", altered: "изменено", restored: "восстановлено", "not exercised": "не проверено", verdict: "Итог",
+  },
+};
+const store = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch { /* private mode */ } } };
+let lang = store.get("depmap-lang") || ((navigator.language || "").startsWith("ru") ? "ru" : "en");
+let T = TEXT[lang];
+const state = { tab: "map", module: null, query: "", scope: "core", only: "all", limit: 200, privateOnly: true };
+
+function el(tag, props, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(props || {})) {
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key === "class") node.className = value;
+    else if (value !== null && value !== false) node.setAttribute(key, value);
+  }
+  node.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+  return node;
+}
+const base = rel => rel.replace(/^src\//, "").replace(/\.py$/, "");
+const short = id => id.slice(id.indexOf(":") + 1);
+const isCore = id => id.startsWith("src/");
+const host = rel => rel.replace(/^Demo\/([^/]+)\/src\//, "$1: ");
+
+function place(rel, line) {
+  const text = line ? `:${line}` : host(rel);
+  if (!D.repo) return document.createTextNode(text);
+  const path = rel.split("/").map(encodeURIComponent).join("/");
+  return el("a", { href: `${D.repo}/blob/${D.commit.replace("-dirty", "")}/${path}${line ? "#L" + line : ""}`, target: "_blank", rel: "noopener" }, text);
+}
+function places(at, limit = 6) {
+  const files = Object.entries(at);
+  const rows = files.slice(0, limit).map(([rel, lines]) => el("div", { class: "mono" }, host(rel),
+    lines.slice(0, 8).flatMap((line, i) => [i ? " " : "", place(rel, line)]), lines.length > 8 ? ` +${lines.length - 8}` : ""));
+  if (files.length > limit) rows.push(el("div", { class: "muted" }, `+${files.length - limit}`));
+  return rows.length ? rows : [el("span", { class: "muted" }, "–")];
+}
+function table(heads, rows) {
+  return el("div", { class: "scroll" }, el("table", {},
+    el("thead", {}, el("tr", {}, heads.map(h => el("th", { scope: "col" }, h)))),
+    el("tbody", {}, rows.map(cells => el("tr", {}, cells.map(c => c instanceof HTMLTableCellElement ? c : el("td", {}, c)))))));
+}
+
+function viewMap() {
+  const me = state.module, byName = new Map(D.modules.map(m => [m[0], m]));
+  const out = new Set(me ? byName.get(me)[3] : []);
+  const inn = new Set(me ? D.modules.filter(m => m[3].includes(me)).map(m => m[0]) : []);
+  const fields = new Set(me ? D.links.filter(l => l[0] === me || l[1] === me).map(l => l[0] === me ? l[1] : l[0]) : []);
+  const top = Math.max(...D.modules.map(m => m[1]));
+  const rows = [];
+  for (let layer = top; layer >= 1; layer--) {
+    rows.push(el("div", { class: "layer" }, el("div", { class: "muted" }, `${T.layer} ${layer}`),
+      el("div", { class: "chips" }, D.modules.filter(m => m[1] === layer).map(([rel, , lines]) => {
+        const kind = rel === me ? "self" : out.has(rel) ? "out" : inn.has(rel) ? "in" : fields.has(rel) ? "field" : "";
+        return el("button", {
+          type: "button", class: `chip mono ${kind ? "on " + kind : ""}`, "aria-pressed": String(rel === me),
+          title: `${rel}, ${lines} ${T.lines}${kind && kind !== "self" ? ", " + T[kind] : ""}`,
+          onclick: () => go({ module: rel === me ? null : rel }),
+        }, base(rel), el("small", {}, String(lines)));
+      }))));
+  }
+  const key = (name) => el("span", {}, el("span", { class: "key", style: `background: var(--${name})` }), T[name]);
+  return el("div", { class: "map" + (me ? " picked" : "") },
+    el("div", { class: "panel" }, el("p", { class: "muted" }, T.mapNote), el("div", { class: "legend" }, key("out"), key("in"), key("field")), rows),
+    el("aside", { class: "panel side", "aria-live": "polite" }, me ? detail(byName.get(me), out, inn) : el("p", { class: "muted" }, T.pick)));
+}
+function detail([rel, layer, lines], out, inn) {
+  const jump = name => el("button", { type: "button", class: "link mono", onclick: () => go({ module: name }) }, base(name));
+  const list = names => names.length ? el("ul", {}, names.map(n => el("li", {}, jump(n)))) : el("p", { class: "muted" }, T.none);
+  const coupled = (rows, other) => rows.length ? el("ul", {}, rows.map(l => el("li", {}, jump(l[other]),
+    l[2].length ? el("div", { class: "muted" }, `${T.reads}: ${l[2].join(", ")}`) : null,
+    l[3].length ? el("div", {}, el("strong", {}, T.writes), `: ${l[3].join(", ")}`) : null))) : el("p", { class: "muted" }, T.none);
+  return [
+    el("h2", { class: "mono", style: "margin-top:0" }, place(rel)),
+    el("p", { class: "muted" }, `${T.layer} ${layer}, ${lines} ${T.lines}`),
+    el("button", { type: "button", onclick: () => go({ tab: "fields", query: rel, scope: "core", only: "all" }) }, T.fieldsOf),
+    el("h2", {}, `${T.out} (${out.size})`), list([...out].sort()),
+    el("h2", {}, `${T.in} (${inn.size})`), list([...inn].sort()),
+    el("h2", {}, T.fieldsOut), coupled(D.links.filter(l => l[0] === rel), 1),
+    el("h2", {}, T.fieldsIn), coupled(D.links.filter(l => l[1] === rel), 0),
+  ];
+}
+
+function viewFields() {
+  const body = el("div");
+  const draw = () => {
+    const q = state.query.trim().toLowerCase();
+    const rows = D.fields.filter(([owner, attr, kind, w]) =>
+      (state.scope === "all" || (state.scope === "core") === isCore(owner)) &&
+      (!q || `${owner}.${attr}`.toLowerCase().includes(q) || `${short(owner)}.${attr}`.toLowerCase().includes(q)) &&
+      kind !== "method" && kind !== "property" &&
+      (state.only === "all" || (state.only === "many" ? Object.keys(w).length > 1 : kind === "outside")));
+    const shown = rows.slice(0, state.limit);
+    body.replaceChildren(el("p", { class: "muted" }, T.shown(shown.length, rows.length)),
+      table([T.name, T.written, T.read, T.tests], shown.map(([owner, attr, kind, w, r, tests]) => [
+        [el("div", { class: "mono" }, el("strong", {}, `${short(owner)}.${attr}`), kind === "outside" ? el("span", { class: "tag" }, T.added) : null),
+          el("div", { class: "muted" }, host(owner.split(":")[0]))],
+        places(w), places(r), el("td", { class: "num" }, String(tests))])),
+      ...(rows.length > shown.length ? [el("p", {}, el("button", { type: "button", onclick: () => { state.limit += 400; draw(); } }, T.more))] : []));
+  };
+  const select = (key, options) => el("select", { "aria-label": key, onchange: e => { state[key] = e.target.value; state.limit = 200; draw(); } },
+    options.map(([value, text]) => { const o = el("option", { value }, text); o.selected = state[key] === value; return o; }));
+  const search = el("input", { type: "search", placeholder: T.search, "aria-label": T.search, oninput: e => { state.query = e.target.value; state.limit = 200; draw(); } });
+  search.value = state.query;
+  draw();
+  return [el("div", { class: "filters" }, search, select("scope", [["core", T.core], ["hosts", T.hosts], ["all", T.scopeAll]]),
+    select("only", [["all", T.all], ["many", T.many], ["outside", T.undeclared]])), body];
+}
+
+function viewHosts() {
+  const box = el("input", { type: "checkbox", onchange: e => { state.privateOnly = e.target.checked; draw(); } });
+  box.checked = state.privateOnly;
+  const out = [el("p", {}, T.hostNote), el("label", { class: "filters" }, box, T.privateOnly)];
+  for (const [name, classes] of Object.entries(D.hosts)) {
+    const rows = classes.flatMap(([owner, members]) => members.filter(m => !state.privateOnly || m[1] || m[2]).map(([attr, hidden, added, at]) => [
+      [el("span", { class: "mono" }, `${short(owner)}.${attr}`), hidden ? el("span", { class: "tag bad" }, T.private) : null, added ? el("span", { class: "tag" }, T.added) : null],
+      places(at)]));
+    const total = classes.reduce((n, c) => n + c[1].length, 0);
+    out.push(el("h2", {}, name, el("span", { class: "tag" }, T.shown(rows.length, total))), rows.length ? table([T.member, T.places], rows) : el("p", { class: "muted" }, T.none));
+  }
+  if (D.overrides.length) out.push(el("h2", {}, T.overrides), el("ul", {}, D.overrides.map(([name, own, core, attr]) =>
+    el("li", { class: "mono" }, `${name}: ${short(own)} → ${short(core)}.${attr}`))));
+  return out;
+}
+
+function viewFindings() {
+  const list = items => table([T.name, T.where, ""], items.map(([owner, attr, at, tests, strings, bulk]) => [
+    [el("div", { class: "mono" }, el("strong", {}, `${short(owner)}.${attr}`)), el("div", { class: "muted" }, host(owner.split(":")[0]))], places(at, 4),
+    [tests.length ? el("div", {}, `${T.testsOnly} ${tests.slice(0, 3).join(", ")}`) : null,
+      strings.length ? el("div", { class: "muted" }, `${T.string} ${strings.map(s => s.join(":")).join(", ")}`) : null,
+      bulk.length ? el("div", { class: "muted" }, `${T.enumerated} ${bulk.join(", ")}`) : null]]));
+  const title = (text, n) => el("h2", {}, text, el("span", { class: "tag" }, String(n)));
+  return [title(T.contract, D.contract.length), D.contract.length
+    ? el("ul", {}, D.contract.map(([rule, rel, line, text]) => el("li", { class: "bad mono" }, `${rel}:${line} ${rule}: ${text}`)))
+    : el("p", { class: "good" }, "✓ " + T.ok),
+  title(T.unwritten, D.unwritten.length), el("p", { class: "muted" }, T.unwrittenNote), list(D.unwritten),
+  title(T.unread, D.unread.length), el("p", { class: "muted" }, T.unreadNote), list(D.unread)];
+}
+
+function viewSaveload() {
+  if (!D.saveload) return [el("p", {}, T.noSave), el("pre", { class: "panel mono" }, "python tools/depmap_saveload.py --json build/depmap/saveload.json\npython tools/depmap.py build --saveload build/depmap/saveload.json")];
+  const count = v => D.saveload.rows.filter(r => r.verdict === v).length;
+  const rows = D.saveload.rows.filter(r => r.verdict === "lost" || r.verdict === "altered")
+    .sort((a, b) => b.core_readers - a.core_readers || b.readers - a.readers || (a.class + a.field < b.class + b.field ? -1 : 1));
+  return [el("p", {}, T.saveNote(D.saveload)),
+    el("p", {}, ["restored", "lost", "altered", "not exercised"].map(v => `${T[v]}: ${count(v)}`).join(" · ")),
+    table([T.name, T.verdict, T.coreReaders, T.readers, T.before, T.after], rows.map(r => [
+      el("td", { class: "mono" }, el("strong", {}, `${short(r.class)}.${r.field}`)), T[r.verdict],
+      el("td", { class: "num" }, String(r.core_readers)), el("td", { class: "num" }, String(r.readers)),
+      el("td", { class: "mono" }, r.before), el("td", { class: "mono" }, r.after)]))];
+}
+
+const VIEWS = { map: viewMap, fields: viewFields, hosts: viewHosts, findings: viewFindings, saveload: viewSaveload };
+function draw() {
+  T = TEXT[lang];
+  document.documentElement.lang = lang;
+  document.title = T.title;
+  document.getElementById("title").textContent = T.title;
+  document.getElementById("lang").textContent = T.other;
+  document.getElementById("facts").textContent = T.facts(D.summary, D.commit);
+  document.getElementById("tabs").replaceChildren(...Object.keys(VIEWS).map(name => el("button", {
+    type: "button", role: "tab", "aria-selected": String(state.tab === name), onclick: () => go({ tab: name }) }, T.tabs[name])));
+  document.getElementById("view").replaceChildren(...[VIEWS[state.tab]()].flat());
+}
+function go(change) {
+  Object.assign(state, change);
+  const hash = "#" + state.tab + (state.tab === "map" && state.module ? "/" + state.module : "");
+  if (location.hash === hash) draw(); else location.hash = hash;
+}
+function route() {
+  const [, tab, module] = location.hash.match(/^#([a-z]+)\/?(.*)$/) || [];
+  if (VIEWS[tab]) state.tab = tab;
+  if (state.tab === "map") state.module = D.modules.some(m => m[0] === module) ? module : null;
+  draw();
+}
+document.getElementById("lang").addEventListener("click", () => { lang = lang === "ru" ? "en" : "ru"; store.set("depmap-lang", lang); draw(); });
+window.addEventListener("hashchange", route);
+route();
+</script>
+</body>
+</html>
