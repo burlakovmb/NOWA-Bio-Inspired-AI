@@ -10,7 +10,7 @@ Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md). Spec:
 
 | Check | Result |
 | --- | --- |
-| Full suite in the fork, on top of `main` `96e9c89`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51401364621](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51401364621), ubuntu-latest, CPython 3.12) | 2868 passed, 12 skipped |
+| Full suite in the fork, on top of `main` `78948d6`, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51614623310](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51614623310), ubuntu-latest, CPython 3.12) | 2899 passed, 12 skipped |
 | `tests/test_issue_15_learning_errors.py` | 122 passed |
 | The same file on the code of `main` (with `error_guard.py` added, so it imports) | 111 failed, 11 passed: the helper, the shorter reward functions, the run without errors, and two properties `main` has too: the sleep learns a rating whose metadata failed, and a direct `sleep_cycle` after a night that broke off takes the episodes it had read into the cortex |
 | Mutants of the new code: every report removed, and 63 changes of the logic | 123 of 123 caught |
@@ -38,7 +38,7 @@ Production mode, one small agent.
 ## 3. The same behaviour without errors
 
 - Eight seeded agents, four plain and four from `AgentFactory`: 420 steps each, a sleep every 100 steps, a save and a load after step 300. The digest of the actions, dopamine, cortisol and stable memory is the same before and after for 8 of 8. None of the reported handlers fires.
-- The colony, 60 simulated minutes, seeds 1 and 2, against `main` `96e9c89`: the same digests (`a2ff6a4871627937`, `f6825e2445bc34d2`), births and deaths.
+- The colony, 60 simulated minutes, seeds 1 and 2, against `main` `96e9c89` (`78948d6` has the same `src/` and `Demo/`): the same digests (`a2ff6a4871627937`, `f6825e2445bc34d2`), births and deaths.
 - The guard runs only inside an `except` block, so a step without errors does not pay for it.
 
 ## 4. Not covered
