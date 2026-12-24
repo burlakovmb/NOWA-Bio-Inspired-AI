@@ -1,0 +1,60 @@
+name: dependency map
+
+# Rebuilds the dependency map (issue #113) and commits it to the branch whose last commit carries the tag:
+#   git tag -f Create_arch_mapping
+#   git push origin HEAD Create_arch_mapping
+# The tag is removed at the end, so the same two commands work the next time.
+# What it writes and its limits: Docs/specs/issue-113-dependency-map.en.md, section 3.5.
+
+on:
+  push:
+    tags: [Create_arch_mapping]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: dependency-map
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Find the branch
+        id: find
+        run: |
+          mapfile -t found < <(git for-each-ref --points-at HEAD --format='%(refname:lstrip=3)' refs/remotes/origin | grep -vx HEAD)
+          if [ "${#found[@]}" -ne 1 ]; then
+            echo "::error::Put the tag on the last commit of exactly one branch. Branches that end at $(git rev-parse --short HEAD): ${found[*]:-none}"
+            exit 1
+          fi
+          echo "branch=${found[0]}" >> "$GITHUB_OUTPUT"
+      - name: Build the map
+        run: |
+          python tools/depmap_saveload.py --json build/depmap/saveload.json
+          python tools/depmap.py build --saveload build/depmap/saveload.json
+          cp build/depmap/depmap.html Docs/architecture/dependency-map.html
+          cp build/depmap/depmap.txt Docs/architecture/dependency-map.txt
+      - name: Commit it to the branch
+        env:
+          BRANCH: ${{ steps.find.outputs.branch }}
+          REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Docs/architecture/dependency-map.html Docs/architecture/dependency-map.txt
+          git commit -m "Rebuild the dependency map from $(git rev-parse --short HEAD)"
+          git push "$REMOTE" "HEAD:refs/heads/$BRANCH"
+      - name: Remove the tag
+        if: always()
+        env:
+          REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}
+        run: git push "$REMOTE" --delete refs/tags/Create_arch_mapping
