@@ -695,6 +695,13 @@ def test_a_failed_reward_function_gives_an_unknown_outcome(production, caplog):
     assert _reported_places(caplog) == ["Swarm reward"]
 
 
+def test_a_swarm_without_a_reward_function_gives_an_unknown_outcome(caplog):
+    """It was a known outcome of 0: the agent learned that its action led to nothing."""
+    assert _tick(None) == ["not given"]
+    assert _tick(None, body=_BodyThatNeedsAReward) == [None]
+    assert _reported_places(caplog) == []
+
+
 def test_a_reward_that_is_not_a_number_is_a_failed_one(production, caplog):
     assert _tick(lambda: "much") == ["not given"]
     assert _reported_places(caplog) == ["Swarm reward"]
