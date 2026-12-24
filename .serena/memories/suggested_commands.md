@@ -2,5 +2,6 @@
 - Core tests, from the repo root after `pip install -r requirements-dev.txt`: `python -m pytest -q tests`
 - Full suite, core plus demos: `python -m pytest -q`
 - One demo tree, example: `python -m pytest -q "Demo/Colony chinchillas/tests"`
+- Who writes and reads a module, class or field: `python tools/depmap.py show Experience.reward`. Import contract: `python tools/depmap.py check`. The map in `Docs/architecture/dependency-map.txt` is rebuilt by the tag `Create_arch_mapping`
 - Colony headless: `PYTHONPATH="Demo/Colony chinchillas/src" python3 -m colony_gui --headless --agents 4 --duration 2`
 - Quote paths that contain spaces. GUI tests skip when Tk or a display is missing. Headless pygame needs `SDL_VIDEODRIVER=dummy`.
