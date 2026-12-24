@@ -591,6 +591,8 @@ def test_an_outcome_that_fails_after_the_episode_is_written_leaves_the_episode_t
     assert _numbers(agent.labile.snapshot(2.0)) == pytest.approx(_numbers(healthy.labile.snapshot(2.0)), abs=1e-15)
     for one in (agent, healthy):
         assert one.apply_feedback_to_last_experience(-2)["updated"] is True
+    assert layer.last_td_error == pytest.approx(healthy.value_layer.last_td_error) != last[0]
+    for one in (agent, healthy):
         one.sleep(cycles=1)
     assert _numbers(agent.value_layer.values) == pytest.approx(_numbers(healthy.value_layer.values))
 
