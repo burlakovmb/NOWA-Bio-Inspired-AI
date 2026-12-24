@@ -501,6 +501,44 @@ def test_a_bias_of_the_selector_is_added_for_every_action_or_for_none(production
     assert selector.compute_pressures([], [], intent_pressure={"a": 0.3}, prediction_pressure=predictions) == plain
 
 
+def _values(monkeypatch, agent, known):
+    """The learned value of each action in ``known``. The value of any other action cannot be read."""
+    monkeypatch.setattr(agent, "effective_action_value", lambda snapshot, action=None: known[action])
+
+
+@pytest.mark.parametrize(
+    "known, stands_for", [({"b": -0.5, "c": -0.2}, -0.5), ({"b": 0.5, "c": 0.2}, 0.0), ({"b": 0.5, "c": -0.2}, -0.2)]
+)
+def test_an_unread_value_is_not_better_than_a_known_one(production, monkeypatch, known, stands_for):
+    """It was 0, which beats every action that is known to be bad."""
+    agent = _lived()
+    pressures = dict.fromkeys("abc", 0.1)
+    _values(monkeypatch, agent, known)
+    lost = agent._blend_learned_action_values(pressures, ["ctx"], 1.0, 0.0, 0.0)
+    _values(monkeypatch, agent, dict(known, a=stands_for))
+    assert lost == agent._blend_learned_action_values(pressures, ["ctx"], 1.0, 0.0, 0.0) != pressures
+
+
+@pytest.mark.parametrize("known", [{}, {"b": 0.0}])
+def test_without_a_known_value_the_pressures_decide(production, monkeypatch, known):
+    agent = _lived()
+    _values(monkeypatch, agent, known)
+    assert agent._blend_learned_action_values({"a": 0.1, "b": 0.2}, ["ctx"], 1.0, 0.0, 0.0) == {"a": 0.1, "b": 0.2}
+
+
+def test_a_plan_without_the_learned_value_counts_on_what_it_remembers(production, monkeypatch):
+    """The value was 0, and a plan takes the better of the two: a bad memory did not count."""
+    agent = _lived()
+    monkeypatch.setattr(agent, "_estimate_action_reward_from_memory", lambda **memory: (0.0, 1.0))
+    monkeypatch.setattr(agent, "_estimate_rollout_value", lambda **path: -0.4)
+    agent.imagination_enabled = False
+    plans = []
+    for known in ({"b": -0.9}, {"a": -0.9, "b": -0.9}, {"a": 0.0, "b": -0.9}):
+        _values(monkeypatch, agent, known)
+        plans.append(_plan(agent)[0])
+    assert plans[0] == plans[1] != plans[2]
+
+
 def test_a_failed_recall_leaves_no_older_emotion_for_the_commit(production, monkeypatch):
     agent = _lived()
     agent._pending_recall_impulses = ["of an earlier step"]

@@ -2646,7 +2646,7 @@ class Agent:
                 model_value = float(self.effective_action_value(action_state, action_id))
             except Exception:
                 report_error("Agent planned action value", "the learned value of an action in planning")
-                model_value = 0.0
+                model_value = -math.inf  # Not one of the two estimates below: the other one decides.
             action_experiences = self._filter_similar_action_experiences(
                 action_snapshot=action_state,
                 action_experiences=action_index.get(str(action_id), []),
@@ -4252,7 +4252,6 @@ class Agent:
                 q_values[action] = float(self.effective_action_value(snapshot, str(action)))
             except Exception:
                 report_error("Agent learned action value", "the learned value of an action in this choice")
-                q_values[action] = 0.0
         max_abs_q = max((abs(value) for value in q_values.values()), default=0.0)
         if max_abs_q <= 1e-8:
             return pressures
@@ -4267,9 +4266,11 @@ class Agent:
                 q_scale = 0.20
         w_q = 0.8 * min(1.0, max_abs_q / q_scale)
         w_p = 1.0 - w_q
+        # A value that could not be read promises nothing, and it is not taken for better than one that is known.
+        unread = min(0.0, min(q_values.values()))
         blended = {}
         for action, pressure in pressures.items():
-            mixed = (w_q * q_values.get(action, 0.0)) + (w_p * float(pressure))
+            mixed = (w_q * q_values.get(action, unread)) + (w_p * float(pressure))
             if not math.isfinite(mixed):
                 mixed = 0.0
             blended[action] = max(-1.0, min(1.0, mixed))
