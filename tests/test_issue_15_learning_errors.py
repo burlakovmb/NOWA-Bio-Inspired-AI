@@ -420,6 +420,7 @@ def test_an_episode_that_waits_is_not_forgotten_first(production, monkeypatch, a
     with monkeypatch.context() as broken:
         _break(broken, agent.value_layer, "get_value")
         agent.sleep(cycles=2)
+    agent.sleep_manager.sleep_cycle()
     assert len(agent.hippocampus.experiences) == 4
     agent.neuromodulators.cortisol = 0.0
     for one in (agent, healthy):
@@ -575,8 +576,9 @@ def test_an_outcome_that_fails_after_the_episode_is_written_leaves_the_episode_t
     for one in (agent, healthy):
         one.step(["ctx"], reward=1.0, dt=1.0)
         one.step(["ctx"], reward=reward, dt=1.0)
-    episode = agent.hippocampus.experiences[-1]
+    episode, layer = agent.hippocampus.experiences[-1], agent.value_layer
     before = episode.__getstate__()
+    last = (layer.last_td_error, layer.last_reward_raw, layer.last_dopamine_delta)
     with monkeypatch.context() as broken:
         _break(broken, agent, "_count_evaluated_outcome")
         if strict:
@@ -585,6 +587,7 @@ def test_an_outcome_that_fails_after_the_episode_is_written_leaves_the_episode_t
         else:
             assert agent.apply_feedback_to_last_experience(-2)["updated"] is False
     assert episode.__getstate__() == before
+    assert (layer.last_td_error, layer.last_reward_raw, layer.last_dopamine_delta) == last
     assert _numbers(agent.labile.snapshot(2.0)) == pytest.approx(_numbers(healthy.labile.snapshot(2.0)), abs=1e-15)
     for one in (agent, healthy):
         assert one.apply_feedback_to_last_experience(-2)["updated"] is True
@@ -619,10 +622,14 @@ def test_the_strict_mode_leaves_the_waking_tag_too(monkeypatch):
     assert agent.hippocampus.experiences[-1].reward == 1.0
 
 
-def test_a_rating_that_was_not_learned_keeps_the_reward_of_the_host(production, monkeypatch):
+def test_a_rating_that_was_not_learned_keeps_the_reward_of_the_host(monkeypatch):
     agent = _agent()
     episode = agent.hippocampus.store(["ctx", "action:a"], reward=-1.0)
     _break(monkeypatch, agent.value_layer, "get_value")
+    with pytest.raises(RuntimeError, match="inside"):
+        agent.apply_feedback_to_last_experience(2, episode_id=episode.episode_id)
+    assert episode.reward == -1.0
+    monkeypatch.delenv("NOWA_STRICT_ERRORS")
     assert agent.apply_feedback_to_last_experience(2, episode_id=episode.episode_id)["updated"] is False
     assert episode.reward == -1.0
 

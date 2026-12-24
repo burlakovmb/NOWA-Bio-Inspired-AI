@@ -3320,14 +3320,18 @@ class Agent:
         # scaled by the current dopamine level.
         # The next step's exploration coupling reads last_td_error.
         layer = getattr(self, "value_layer", None)
+        dopamine_delta = None
         if layer is not None:
             try:
-                layer.last_td_error = float(td_error)
-                layer.last_reward_raw = float(outcome)
-                layer.last_dopamine_delta = float(layer.compute_dopamine_delta(td_error))
+                dopamine_delta = float(layer.compute_dopamine_delta(td_error))
             except Exception:
                 report_error("Agent last prediction error", "the exploration change after this outcome")
         self._count_evaluated_outcome(episode_id, action_name, outcome)
+        # Last, because it is not undone: an outcome that failed leaves no prediction error to the next step.
+        if dopamine_delta is not None:
+            layer.last_td_error = float(td_error)
+            layer.last_reward_raw = float(outcome)
+            layer.last_dopamine_delta = dopamine_delta
         return {
             "td_error": float(td_error),
             "state_key": state_key,
@@ -3619,19 +3623,23 @@ class Agent:
         if not isinstance(next_context, list):
             next_context = list(context_events or [])
         earlier_reward = exp.reward
-        recorded = self._record_known_outcome(
-            context_events=list(context_events or []),
-            action_id=resolved_action,
-            outcome=reward_signal,
-            episode=exp,
-            state_snapshot=getattr(exp, "value_state_snapshot", None),
-            next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
-            next_context_events=next_context,
-            terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
-            intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
-        )
+        recorded = None
+        try:
+            recorded = self._record_known_outcome(
+                context_events=list(context_events or []),
+                action_id=resolved_action,
+                outcome=reward_signal,
+                episode=exp,
+                state_snapshot=getattr(exp, "value_state_snapshot", None),
+                next_state_snapshot=getattr(exp, "value_next_state_snapshot", None),
+                next_context_events=next_context,
+                terminal=bool(getattr(exp, "value_terminal", getattr(self, "_transition_terminal", False))),
+                intensity=float(getattr(exp, "intensity", 1.0) or 1.0),
+            )
+        finally:
+            if recorded is None:
+                exp.reward = earlier_reward  # a host may have stored the episode with a reward of its own
         if recorded is None:
-            exp.reward = earlier_reward  # a host may have stored the episode with a reward of its own
             return result
         try:
             exp.reward = reward_signal
