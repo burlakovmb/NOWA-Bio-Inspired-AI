@@ -23,6 +23,7 @@ from intent_memory import IntentMemory
 from learning_guard import WakingLearningError, learning_allowed, stable_fingerprint
 from selector import ActionSelector
 from sleep import SleepManager
+from storage import read_agent_state, write_agent_state
 from swarm import SwarmConfig, SwarmEnvironment
 
 
@@ -380,9 +381,32 @@ def test_an_episode_that_waits_is_left_out_of_the_whole_sleep(production, monkey
     monkeypatch.setattr(agent.sleep_manager, "_select_two_tier_batch", select_without_values)
     agent.sleep(cycles=2)
     assert dict(agent.value_layer.values) == {}
-    with learning_allowed():
-        agent.sleep_manager.sleep_cycle()
+    monkeypatch.setattr(agent.sleep_manager, "_select_two_tier_batch", select)
+    assert agent.sleep(cycles=2)["two_tier_consolidated"] == 4
     assert dict(agent.value_layer.values) != {}
+
+
+@pytest.mark.parametrize("saved", [False, True], ids=["live", "saved and loaded"])
+def test_a_direct_cycle_before_the_next_night_leaves_an_episode_that_waits(production, monkeypatch, tmp_path, saved):
+    """The Tamagotchi runs ``sleep_cycle`` in light sleep. It learned the values, and the next night learned them
+    again."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    agent, healthy = _lived(), _lived()
+    with monkeypatch.context() as broken:
+        _break(broken, agent.value_layer, "get_value")
+        agent.sleep(cycles=2)
+    if saved:
+        path = str(tmp_path / "agent.json")
+        write_agent_state(path, {"episodes": agent.hippocampus.experiences})
+        agent.hippocampus.experiences = read_agent_state(path)["episodes"]
+    assert agent.sleep_manager.sleep_cycle()["candidates"] == 0
+    assert (dict(agent.value_layer.values), agent.cortex.patterns) == ({}, [])
+    for one in (agent, healthy):
+        assert one.sleep(cycles=2)["two_tier_consolidated"] == 4
+    assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
+    assert _cortex(agent) == _cortex(healthy)
+    agent.hippocampus.experiences[-1].outcome_revision += 1
+    assert agent.sleep_manager.sleep_cycle()["candidates"] == 1, "a night that read the episode ends the wait"
 
 
 @pytest.mark.parametrize("age, cortisol", [(3600.0, 0.0), (0.0, 0.6)], ids=["an hour later", "under cortisol"])
@@ -403,17 +427,28 @@ def test_an_episode_that_waits_is_not_forgotten_first(production, monkeypatch, a
     assert dict(agent.value_layer.values) == dict(healthy.value_layer.values) != {}
 
 
-def test_an_episode_waits_for_a_night_that_broke_off_no_longer(monkeypatch):
-    """Else a direct ``sleep_cycle``, as in the demos, would pass it by."""
+def test_only_the_episode_that_could_not_be_read_waits(production, monkeypatch):
+    agent = _lived()
+    manager, unread = agent.sleep_manager, agent.hippocampus.experiences[0]
+    priority = manager.spec_replay_priority
+    monkeypatch.setattr(manager, "spec_replay_priority", lambda exp: 1 / 0 if exp is unread else priority(exp))
+    assert agent.sleep(cycles=1)["two_tier_consolidated"] == 3
+    assert [exp for exp in agent.hippocampus.experiences if manager._waits_for_later_sleep(exp)] == [unread]
+
+
+@pytest.mark.parametrize("read, left, evidence", [(True, 4, [2, 6]), (False, 0, [])], ids=["read", "unread"])
+def test_a_night_that_broke_off_holds_back_only_what_it_could_not_read(monkeypatch, read, left, evidence):
+    """The night sets are cleared: a direct ``sleep_cycle``, as in the demos, takes the others into the cortex."""
     agent = _lived()
     with monkeypatch.context() as broken:
         broken.delenv("NOWA_STRICT_ERRORS")
-        broken.setattr(agent.sleep_manager, "consolidation_order", lambda episodes: [])
-        _break(broken, agent.sleep_manager, "_reset_conflict_flags")
+        if not read:
+            broken.setattr(agent.sleep_manager, "consolidation_order", lambda episodes: [])
+        _break(broken, agent.sleep_manager, "_forget_unstable")
         with pytest.raises(RuntimeError, match="inside"):
             agent.sleep(cycles=1)
-    with learning_allowed():
-        assert agent.sleep_manager.sleep_cycle()["candidates"] == 4
+    assert agent.sleep_manager.sleep_cycle()["candidates"] == left
+    assert [count for count, _strength in _cortex(agent)] == evidence
 
 
 def test_the_episodes_wait_while_the_stability_of_the_agent_is_unknown(production, monkeypatch):
@@ -500,6 +535,10 @@ def test_an_action_with_unreadable_drives_does_not_take_those_of_the_others(prod
     assert seen["strategy_drive_coupling"] == {"b": {"hunger": 0.5}}
 
 
+def _cortex(agent):
+    return sorted((pattern.source_experiences, pattern.strength) for pattern in agent.cortex.patterns)
+
+
 @pytest.mark.parametrize("answer", [{"q_delta": "?"}, {"q_delta": 0.0, "go_delta": "?"}, {"nogo_delta": "?"}])
 @pytest.mark.parametrize("reward", [None, 1.0])
 def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch, reward, answer):
@@ -517,10 +556,49 @@ def test_an_outcome_is_recorded_as_a_whole_or_not_at_all(production, monkeypatch
     episodes = [one.hippocampus.experiences[-1] for one in (agent, healthy)]
     for name in ("reward", "outcome_revision", "td_committed_reward", "td_outcome_committed", "labile_contribution"):
         assert getattr(episodes[0], name, None) == getattr(episodes[1], name, None), name
+    counts = [[channel.selection_count for channel in one.bg_action_channels.values()] for one in (agent, healthy)]
+    assert counts[0] == counts[1]
     for one in (agent, healthy):
         assert one.apply_feedback_to_last_experience(-2)["updated"] is True
         one.sleep(cycles=1)
     assert _numbers(agent.value_layer.values) == pytest.approx(_numbers(healthy.value_layer.values))
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["production", "strict"])
+@pytest.mark.parametrize("reward", [None, 1.0])
+def test_an_outcome_that_fails_after_the_episode_is_written_leaves_the_episode_too(monkeypatch, reward, strict):
+    """The tag was undone and the episode kept the new outcome: the same rating again was "already learned"."""
+    monkeypatch.setattr("time.time", lambda: 1_000_000.0)
+    if not strict:
+        monkeypatch.delenv("NOWA_STRICT_ERRORS")
+    agent, healthy = _agent(), _agent()
+    for one in (agent, healthy):
+        one.step(["ctx"], reward=1.0, dt=1.0)
+        one.step(["ctx"], reward=reward, dt=1.0)
+    episode = agent.hippocampus.experiences[-1]
+    before = episode.__getstate__()
+    with monkeypatch.context() as broken:
+        _break(broken, agent, "_count_evaluated_outcome")
+        if strict:
+            with pytest.raises(RuntimeError, match="inside"):
+                agent.apply_feedback_to_last_experience(-2)
+        else:
+            assert agent.apply_feedback_to_last_experience(-2)["updated"] is False
+    assert episode.__getstate__() == before
+    assert _numbers(agent.labile.snapshot(2.0)) == pytest.approx(_numbers(healthy.labile.snapshot(2.0)), abs=1e-15)
+    for one in (agent, healthy):
+        assert one.apply_feedback_to_last_experience(-2)["updated"] is True
+        one.sleep(cycles=1)
+    assert _numbers(agent.value_layer.values) == pytest.approx(_numbers(healthy.value_layer.values))
+
+
+def test_an_episode_of_the_host_keeps_nothing_of_an_outcome_that_failed(production, monkeypatch):
+    agent = _agent()
+    episode = agent.hippocampus.store(["ctx", "action:a"], reward=0.0)
+    before = episode.__getstate__()
+    _break(monkeypatch, agent, "_count_evaluated_outcome")
+    assert agent._record_known_outcome(["ctx"], "a", -1.0, episode=episode, next_state_snapshot={"novelty": 1.0}) is None
+    assert episode.__getstate__() == before
 
 
 def test_an_error_inside_the_waking_write_leaves_no_value_without_a_tag(production, monkeypatch):

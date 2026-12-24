@@ -683,7 +683,7 @@ class SleepManager:
         # An episode already consolidated (and not revised since) is not
         # replayed again. The sleep that consolidates it has not marked it
         # yet, so the cycles of that sleep still see it.
-        # One that could not be read before the first cycle waits for a later sleep as a whole.
+        # One that a night could not read waits for the next night as a whole, also in a direct sleep_cycle.
         candidates = [
             exp
             for exp in list(candidates or [])
@@ -3182,12 +3182,21 @@ class SleepManager:
         ]
         # The night closes its episodes. With an unknown stability they would be closed half-learned.
         ordered = [] if self._read_global_stability_index() is None else self.consolidation_order(pending)
-        self._unread_tonight = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        unread = {id(exp) for exp in pending} - {id(exp) for exp in ordered}
+        for exp in experiences:
+            if id(exp) in unread:
+                exp.waits_for_deep_sleep = True
+            elif self._waits_for_later_sleep(exp):
+                del exp.waits_for_deep_sleep
         return ordered
 
     def _waits_for_later_sleep(self, exp) -> bool:
-        """This night could not read the episode: it is not replayed, and not forgotten before it is learned."""
-        return getattr(self, "_night_episodes", None) is not None and id(exp) in getattr(self, "_unread_tonight", ())
+        """The last night could not read the episode. Until the next one it is not replayed and not forgotten.
+
+        A direct ``sleep_cycle`` in between learns only a part and closes nothing: the night would learn that
+        part again.
+        """
+        return bool(getattr(exp, "waits_for_deep_sleep", False))
 
     def _episode_context_events(self, exp) -> List[str]:
         stored = getattr(exp, "context_events", None)

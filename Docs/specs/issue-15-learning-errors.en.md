@@ -4,7 +4,7 @@ Russian: [issue-15-learning-errors.ru.md](issue-15-learning-errors.ru.md)
 
 Part of #15. Does not close it. Baseline: `main` `96e9c89`, with [part 1](issue-15-type-error-retries.en.md) (#138) in it.
 
-Code: `src/error_guard.py` (new), `src/agent.py`, `src/sleep.py`, `src/labile_layer.py`, `src/swarm.py`, `tests/conftest.py`. Tests: `tests/test_issue_15_learning_errors.py`. Results: [QA report](../qa/issue-15-learning-errors.en.md).
+Code: `src/error_guard.py` (new), `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/labile_layer.py`, `src/swarm.py`, `tests/conftest.py`. Tests: `tests/test_issue_15_learning_errors.py`. Results: [QA report](../qa/issue-15-learning-errors.en.md).
 
 ---
 
@@ -40,7 +40,7 @@ The outcome record, the rating, the slow affect and the sleep sit inside broad `
 - **Rating.** If it cannot be recorded, `apply_feedback_to_last_experience` returns `updated=False`, the episode keeps the outcome and the waking tag it had, and the same rating can be given again. If only the replay metadata fails, the rating is learned, and the metadata comes from the recorded outcome.
 - **A host that calls `Agent._record_known_outcome`,** as the demos do, gets `None` when the outcome was not recorded.
 - **Slow affect.** A step that cannot be read is not queued for the sleep. Before, it was queued without emotion, awake at `1.0` and at age `0`.
-- **Sleep.** An episode whose prediction error cannot be computed is left out of the whole sleep: no value, no Go/NoGo, no habit, no cortex. The forgetting of this sleep passes it by; the decay with time and the capacity of the hippocampus still apply. It stays open with its tag, and a later sleep learns it. Before, the sleep broke off with the error. All episodes wait in the same way while the stability of the agent cannot be read. If an error comes up only later in the same sleep, the episode is closed without the value and the pattern of the replays that failed: its Go/NoGo and habit are already learned, and a later sleep would learn them twice.
+- **Sleep.** An episode whose prediction error cannot be computed is left out of the whole sleep: no value, no Go/NoGo, no habit, no cortex. The forgetting of this sleep passes it by; the decay with time and the capacity of the hippocampus still apply. It stays open with its tag, and a later sleep learns it. The wait is a mark on the episode (`waits_for_deep_sleep`), it is saved with the agent, and the next `deep_sleep` that can read the episode ends it. A direct `sleep_cycle` in between, as in the light sleep of the Tamagotchi, leaves the episode alone and does not forget it: such a cycle learns only the values and the patterns and closes nothing, so the next night would learn them again. Before, the sleep broke off with the error. All episodes wait in the same way while the stability of the agent cannot be read. If an error comes up only later in the same sleep, the episode is closed without the value and the pattern of the replays that failed: its Go/NoGo and habit are already learned, and a later sleep would learn them twice.
 - **Dopamine in sleep.** The strength of a pattern is capped before it is written. A failed cap used to leave the pattern above the cap.
 - **External strategies.** An action with unreadable drives counts as one that names none. Before, it took away the drives of all the others.
 - **`Agent.effective_action_value`** raises when the value cannot be read. Before, it returned the waking offset alone.
@@ -72,4 +72,4 @@ Without errors nothing else changes. Only `None`, `NaN` and infinity from a `rew
 - Handlers that read optional or saved data, and those of the windows and of `storage.py`.
 - Other numbers that are not finite. They raise no exception, so no handler sees them.
 - `Agent._remember_bg_outcome` and `Agent._apply_outcome_to_habits` have such handlers, but nothing calls them.
-- A swarm without `reward_fn` still gives every agent a known outcome of `0` on each tick.
+- A swarm without `reward_fn` still gives every agent a known outcome of `0` on each tick. Part 3 makes it unknown.

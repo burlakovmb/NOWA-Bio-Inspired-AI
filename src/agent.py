@@ -3157,6 +3157,24 @@ class Agent:
         # Outcomes for sleep come from hippocampal episodes (decision 5).
         # ``bg_sleep_memories`` is no longer a learning source.
 
+    # What ``_write_known_outcome`` writes on the episode.
+    _OUTCOME_FIELDS = (
+        "labile_contribution",
+        "encoded_at",
+        "consolidated",
+        "outcome_revision",
+        "td_outcome_committed",
+        "td_committed_reward",
+        "td_prior_value",
+        "td_applied_delta",
+        "value_terminal",
+        "value_next_context_events",
+        "value_state_snapshot",
+        "value_next_state_snapshot",
+        "value_state_key",
+        "td_error_snapshot",
+    )
+
     def _record_known_outcome(
         self, context_events, action_id: str, outcome: float, episode=None, **transition
     ) -> Optional[dict]:
@@ -3171,6 +3189,7 @@ class Agent:
             episode_id = str(getattr(self, "last_episode_id", "") or "")
         tagged = bool(episode_id) and getattr(self, "labile", None) is not None
         previous = {}
+        fields = {name: getattr(episode, name) for name in self._OUTCOME_FIELDS if hasattr(episode, name)}
         try:
             if tagged:
                 previous = self.labile.pop_contribution(episode_id, now)
@@ -3179,6 +3198,11 @@ class Agent:
             )
         except Exception:
             # Undo first: the strict mode leaves with the report.
+            for name in self._OUTCOME_FIELDS:
+                if name in fields:
+                    setattr(episode, name, fields[name])
+                elif hasattr(episode, name):
+                    delattr(episode, name)
             try:
                 if tagged:
                     self.labile.restore_contribution(episode_id, previous, now)
@@ -3262,7 +3286,7 @@ class Agent:
                 now=now,
                 g_da=1.0,
             )
-        # Read before the episode is touched: an error up to here leaves it as it was.
+        # Read before the outcome is counted: the count below is not undone.
         q_delta, go_delta, nogo_delta = (
             float(applied.get(name, 0.0)) for name in ("q_delta", "go_delta", "nogo_delta")
         )

@@ -268,6 +268,7 @@ class Experience:
         "value_state_key",
         "value_state_snapshot",
         "value_terminal",
+        "waits_for_deep_sleep",
         "warriner_word",
         "warriner_valence_norm",
         "warriner_arousal_norm",
