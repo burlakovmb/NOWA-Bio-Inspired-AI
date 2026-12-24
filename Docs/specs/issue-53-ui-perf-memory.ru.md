@@ -30,7 +30,7 @@ Closes #53. База: `main` @ `c3bbd62` (merge-base после PR #48). QA: [is
 | Память | Уменьшить объём на эпизод и тик **без** снижения ёмкости гиппокампа и числа эпизодов. |
 | Эквивалентность | Та же биология и траектории, что на `main`, на 1× и 10× (семантика сабтиков сохранена). |
 | Сохранения | Pickle `AgentStorage`, записанные на `main`, должны открываться на этой ветке. |
-| Замеры | `bench_speed.py` сообщает headless и GUI achieved speed и RSS на одной колонии. |
+| Замеры | `bench_speed.py` сообщает headless и GUI achieved speed на одной колонии. Текущий скрипт RSS не снимает. |
 
 ### Не-цели
 
@@ -138,16 +138,20 @@ SHA-256 конечного состояния на `main` и на ветке (`d
 
 **Файл:** `Demo/Colony chinchillas/tools/bench_speed.py`
 
-- Прогревает колонию на 10×, пока каждый гиппокамп не заполнен (1024 эпизода) или не истечёт `--warmup-wall` (по умолчанию 60 с).
+- Прогревает `tick(2.5)`, пока не заполнен **самый большой** гиппокамп (1024 эпизода) или не истечёт `--warmup-wall` (по умолчанию 60 с). Причина останова: `full` или `budget`.
+- После удержания действий (#100) прогрев 60 с по умолчанию гиппокамп **не** заполняет. Стенд печатает заполнение min / median / max от ёмкости, численность, рождения и смерти.
 - **Headless:** та же математика catch-up, что в GUI (`_sim_tick`, адаптация нагрузки), без pygame.
-- **GUI:** `run_pygame_demo` с SDL dummy (`SDL_VIDEODRIVER=dummy`).
-- Печатает achieved = sim / wall (как HUD «факт x»).
+- **GUI:** `run_pygame_demo` с SDL dummy (`SDL_VIDEODRIVER=dummy`). `wall_s` — бюджет цикла и стартует после подготовки окна.
+- Печатает achieved = sim / wall (как HUD «факт x»), плюс численность и гиппокамп min / median / max на момент замера.
 - `--agents N` (по умолчанию 4; в QA — `--agents 9`). `--headless-only` пропускает секцию GUI.
+- Необязательные флаги (дефолты сохраняют прежний CLI): `--seed N`, `--warmup-sim-min M` (wall — предохранитель), `--no-births`, `--measure-ticks N` (только headless; GUI по-прежнему `--measure-wall`), `--json PATH`.
+- Текущий скрипт RSS не снимает.
 
 Команда:
 
 ```bash
 python3 "Demo/Colony chinchillas/tools/bench_speed.py" --agents 9
+python3 "Demo/Colony chinchillas/tools/bench_speed.py" --headless-only --agents 4 --seed 1
 ```
 
 ---
@@ -190,7 +194,7 @@ python3 "Demo/Colony chinchillas/tools/bench_speed.py" --agents 9
 | Путь | Изменение |
 | --- | --- |
 | `Demo/Colony chinchillas/src/colony_gui/app.py` | Потолок кадров, кеш панелей/статистики, `frame_profile`, развязка sim/paint |
-| `Demo/Colony chinchillas/tools/bench_speed.py` | Замер headless + GUI, RSS |
+| `Demo/Colony chinchillas/tools/bench_speed.py` | Замер headless + GUI (текущий скрипт RSS не снимает) |
 | `src/experience.py`, `src/affective_space.py`, `src/hippocampus.py` | Слоты, интернирование, pickle `__setstate__` |
 | `src/autonomous_organism.py`, `src/agent.py` | `TICK_HISTORY_RETAIN`, offset счётчика тиков |
 | `tests/*`, `tests/fixtures/agent_from_main_c3bbd62.pkl` | Эквивалентность, pickle, история организма |

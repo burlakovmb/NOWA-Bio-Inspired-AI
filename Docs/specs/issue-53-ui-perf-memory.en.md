@@ -30,7 +30,7 @@ Issue #53 acceptance also requires a spec pair and a QA report with measured bef
 | Memory | Shrink per-episode and per-tick footprint **without** reducing hippocampus capacity or episode counts. |
 | Equivalence | Same biology and trajectories as `main` at 1× and 10× (sub-tick semantics preserved). |
 | Persistence | `AgentStorage` pickles written on `main` must load on this branch. |
-| Measurement | `bench_speed.py` reports headless and GUI achieved speed plus RSS on the same colony. |
+| Measurement | `bench_speed.py` reports headless and GUI achieved speed on the same colony. The current script does not sample RSS. |
 
 ### Non-goals
 
@@ -138,16 +138,20 @@ Max absolute delta 0 for actions, positions, episode features, rewards, and acti
 
 **File:** `Demo/Colony chinchillas/tools/bench_speed.py`
 
-- Warms the colony at 10× until every hippocampus is full (1024 episodes) or `--warmup-wall` (default 60 s) elapses.
+- Warms with `tick(2.5)` until the **largest** hippocampus is full (1024 episodes) or `--warmup-wall` (default 60 s) elapses. Stop reason is `full` or `budget`.
+- After the action hold (#100), the default 60 s warm-up does **not** fill the hippocampus. The bench prints fill as min / median / max of capacity, plus animal count, births, and deaths.
 - **Headless:** same catch-up math as the GUI (`_sim_tick`, load adaptation) without pygame paint.
-- **GUI:** `run_pygame_demo` with SDL dummy driver (`SDL_VIDEODRIVER=dummy`).
-- Prints achieved multiplier = simulated seconds / wall seconds (matches HUD “actual x”).
+- **GUI:** `run_pygame_demo` with SDL dummy driver (`SDL_VIDEODRIVER=dummy`). `wall_s` is the loop budget and starts after window setup.
+- Prints achieved multiplier = simulated seconds / wall seconds (matches HUD “actual x”), plus living count and hippocampus min / median / max at measurement.
 - `--agents N` (default 4; QA used `--agents 9`). `--headless-only` skips GUI section.
+- Optional flags (defaults keep the previous CLI): `--seed N`, `--warmup-sim-min M` (wall budget is a fuse), `--no-births`, `--measure-ticks N` (headless only; GUI still uses `--measure-wall`), `--json PATH`.
+- The current script does not sample RSS.
 
 Command:
 
 ```bash
 python3 "Demo/Colony chinchillas/tools/bench_speed.py" --agents 9
+python3 "Demo/Colony chinchillas/tools/bench_speed.py" --headless-only --agents 4 --seed 1
 ```
 
 ---
@@ -190,7 +194,7 @@ Round 2 (`4945e24`) re-verified trajectory hash and `main` pickle load. Full pyt
 | Path | Change |
 | --- | --- |
 | `Demo/Colony chinchillas/src/colony_gui/app.py` | Render cap, panel/stats caches, `frame_profile`, sim/paint decoupling |
-| `Demo/Colony chinchillas/tools/bench_speed.py` | Headless + GUI measurement, RSS sampling |
+| `Demo/Colony chinchillas/tools/bench_speed.py` | Headless + GUI measurement (RSS is not sampled by the current script) |
 | `src/experience.py`, `src/affective_space.py`, `src/hippocampus.py` | Slots, interning, pickle `__setstate__` |
 | `src/autonomous_organism.py`, `src/agent.py` | `TICK_HISTORY_RETAIN`, tick count offset |
 | `tests/*`, `tests/fixtures/agent_from_main_c3bbd62.pkl` | Equivalence, pickle compat, organism history |

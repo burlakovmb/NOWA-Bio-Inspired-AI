@@ -41,11 +41,15 @@ class SimulationRunner:
         factory: Optional[Any] = None,
         death_journal_path: str | Path | None = None,
         seed: int | None = None,
+        allow_births: bool = True,
     ) -> None:
         self.agents: list[ChinchillaAgent] = []
         self.resources = SharedResources()
         self.sim_time = 0.0
         self._refill_enabled = True
+        # Default True keeps the historical colony: mating can add offspring.
+        # False holds the living count (the speed bench uses this).
+        self.allow_births = bool(allow_births)
         # Turn order and the swarm. ``seed`` repeats them and does not touch
         # the global ``random`` module. Each animal's NOWA core, affect noise,
         # and bout lengths follow that animal's ``rng_seed`` (issue #14).
@@ -178,8 +182,9 @@ class SimulationRunner:
         dead_ids = self.swarm.check_mortality()
         self._handle_agent_deaths(dead_ids)
 
-        self.swarm.check_reproduction()
-        self._spawn_pending_offspring()
+        if self.allow_births:
+            self.swarm.check_reproduction()
+            self._spawn_pending_offspring()
         if self._refill_enabled:
             self._maybe_refill_resources()
 
