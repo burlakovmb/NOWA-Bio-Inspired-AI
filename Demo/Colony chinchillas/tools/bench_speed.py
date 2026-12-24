@@ -141,7 +141,11 @@ def measure(
     wall_s: float,
     max_ticks: int | None = None,
 ) -> dict[str, float]:
-    """Run the GUI catch-up for ``wall_s`` seconds, or for ``max_ticks`` ticks."""
+    """Run the GUI catch-up for ``wall_s`` seconds, or until ``max_ticks`` ticks.
+
+    Tick mode uses the same real ``perf_counter`` frame dt, catch-up, and
+    ``SIM_*`` limits as the wall window. Only the stop condition changes.
+    """
     gui = ColonyGUI(runner)
     gui.speed = float(speed)
     gui._update_snapshot()
@@ -164,20 +168,11 @@ def measure(
         raw_frame_dt = max(0.0, now - previous)
         previous = now
         frames += 1
-        if raw_frame_dt <= 0.0 and tick_limit is None:
-            continue
         if raw_frame_dt <= 0.0:
-            raw_frame_dt = 1e-6
+            continue
         sim_frame_dt = min(raw_frame_dt, SIM_FRAME_DT_CAP_S)
         sim_before = float(runner.sim_time)
         accumulator += sim_frame_dt
-        if tick_limit is not None and accumulator < _adaptive_sim_step_s(len(runner.agents)):
-            # A tiny first frame would otherwise wait for wall time to
-            # accumulate a full step. Force one step so N ticks finish.
-            accumulator = _apply_sim_load_adaptation(
-                _adaptive_sim_step_s(len(runner.agents)),
-                cost_ema,
-            )
         step = _apply_sim_load_adaptation(
             _adaptive_sim_step_s(len(runner.agents)),
             cost_ema,
@@ -352,13 +347,20 @@ def main() -> None:
     parser.add_argument(
         "--no-births",
         action="store_true",
-        help="Hold the living count during warmup and measurement.",
+        help=(
+            "Hold the living count during warmup and measurement. "
+            "Conception does not start and pending offspring are discarded."
+        ),
     )
     parser.add_argument(
         "--measure-ticks",
         type=int,
         default=None,
-        help="Headless measurement length in ticks instead of --measure-wall. GUI still uses the wall window.",
+        help=(
+            "Headless measurement length in ticks instead of --measure-wall. "
+            "Uses the same real-time catch-up as the wall window. "
+            "GUI still uses the wall window."
+        ),
     )
     parser.add_argument(
         "--json",

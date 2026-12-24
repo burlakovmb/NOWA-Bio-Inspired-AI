@@ -48,7 +48,8 @@ class SimulationRunner:
         self.sim_time = 0.0
         self._refill_enabled = True
         # Default True keeps the historical colony: mating can add offspring.
-        # False holds the living count (the speed bench uses this).
+        # False blocks conception, drops pending pups, and holds the living
+        # count (the speed bench uses this).
         self.allow_births = bool(allow_births)
         # Turn order and the swarm. ``seed`` repeats them and does not touch
         # the global ``random`` module. Each animal's NOWA core, affect noise,
@@ -77,6 +78,7 @@ class SimulationRunner:
     def add_agent(self, agent: ChinchillaAgent) -> None:
         agent.colony = self.agents
         agent.resources = self.resources
+        agent.allow_births = bool(self.allow_births)
         agent_id = str(getattr(agent, "agent_id", "") or "")
         if agent_id and any(
             str(getattr(existing, "agent_id", "") or "") == agent_id for existing in self.agents
@@ -185,6 +187,8 @@ class SimulationRunner:
         if self.allow_births:
             self.swarm.check_reproduction()
             self._spawn_pending_offspring()
+        else:
+            self._discard_blocked_births()
         if self._refill_enabled:
             self._maybe_refill_resources()
 
@@ -194,6 +198,20 @@ class SimulationRunner:
         while remaining > 0.0:
             self.tick(min(step, remaining))
             remaining -= step
+
+    def _discard_blocked_births(self) -> None:
+        """Drop pending pups and clear pregnancies while births are off."""
+        for agent in self.agents:
+            pending = getattr(agent, "pending_offspring_list", None)
+            if isinstance(pending, list):
+                pending.clear()
+            if bool(getattr(agent, "is_pregnant", False)):
+                agent.is_pregnant = False
+                agent.gestation_timer = 0.0
+                agent._current_mate_id = None
+                clear = getattr(agent, "_clear_conception_record", None)
+                if callable(clear):
+                    clear()
 
     def _spawn_pending_offspring(self) -> None:
         new_agents: list[ChinchillaAgent] = []

@@ -138,13 +138,15 @@ Max absolute delta 0 for actions, positions, episode features, rewards, and acti
 
 **File:** `Demo/Colony chinchillas/tools/bench_speed.py`
 
-- Warms with `tick(2.5)` until the **largest** hippocampus is full (1024 episodes) or `--warmup-wall` (default 60 s) elapses. Stop reason is `full` or `budget`.
+- Warms with `tick(2.5)` until the **largest** hippocampus is full (1024 episodes), `--warmup-sim-min` simulated minutes are reached, or `--warmup-wall` (default 60 s) elapses. Stop reason is `full` (largest hippocampus full), `sim` (`--warmup-sim-min` reached), or `budget` (wall budget). If `--warmup-sim-min` is set and the wall fuse fires first, the warmup line adds `(wall fuse: --warmup-sim-min was not reached)`.
 - After the action hold (#100), the default 60 s warm-up does **not** fill the hippocampus. The bench prints fill as min / median / max of capacity, plus animal count, births, and deaths.
 - **Headless:** same catch-up math as the GUI (`_sim_tick`, load adaptation) without pygame paint.
 - **GUI:** `run_pygame_demo` with SDL dummy driver (`SDL_VIDEODRIVER=dummy`). `wall_s` is the loop budget and starts after window setup.
 - Prints achieved multiplier = simulated seconds / wall seconds (matches HUD “actual x”), plus living count and hippocampus min / median / max at measurement.
 - `--agents N` (default 4; QA used `--agents 9`). `--headless-only` skips GUI section.
 - Optional flags (defaults keep the previous CLI): `--seed N`, `--warmup-sim-min M` (wall budget is a fuse), `--no-births`, `--measure-ticks N` (headless only; GUI still uses `--measure-wall`), `--json PATH`.
+- `--measure-ticks N` uses the same real-time catch-up as the wall window (real `perf_counter` frame dt, same catch-up, same `SIM_*` limits) and stops after exactly N simulation ticks. `achieved` is simulated seconds / wall seconds in both modes.
+- `--no-births` sets `SimulationRunner(allow_births=False)`: conception does not start, a pregnancy already in progress does not leave pups in `pending_offspring_list`, and the living count stays put.
 - The current script does not sample RSS.
 
 Command:

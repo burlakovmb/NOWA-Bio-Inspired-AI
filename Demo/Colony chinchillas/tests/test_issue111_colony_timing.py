@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.util
 import os
 import random
@@ -147,6 +148,21 @@ def test_measure_ticks_runs_exactly_n_ticks(tmp_path) -> None:
     assert "memory_min" in row and "memory_median" in row and "memory_max" in row
 
 
+def test_measure_ticks_1x_achieved_near_realtime(tmp_path, monkeypatch) -> None:
+    bench = _load_bench()
+    clock = {"t": 0.0}
+
+    def fake_perf_counter() -> float:
+        clock["t"] += 0.0005
+        return clock["t"]
+
+    monkeypatch.setattr(bench.time, "perf_counter", fake_perf_counter)
+    runner = _seeded_colony(3, 2, str(tmp_path / "pace.jsonl"), allow_births=False)
+    row = bench.measure(runner, 1.0, wall_s=8.0, max_ticks=8)
+    assert int(row["ticks"]) == 8
+    assert 0.5 <= float(row["achieved"]) <= 1.5
+
+
 def test_seed_repeats_demo_colony_composition() -> None:
     left = build_demo_runner(4, seed=1)
     right = build_demo_runner(4, seed=1)
@@ -203,6 +219,13 @@ def test_no_births_holds_population_when_birth_would_occur(tmp_path) -> None:
     for _ in range(12):
         runner.tick(0.25)
     assert runner.total_births == 0
+    assert len(runner.agents) == 2
+    assert mother.pending_offspring_list == []
+    assert mother.is_pregnant is False
+    mother._start_pregnancy(father.agent_id)
+    runner.tick(0.25)
+    assert mother.is_pregnant is False
+    assert mother.pending_offspring_list == []
     assert len(runner.agents) == 2
 
     born = SimulationRunner(
@@ -265,6 +288,33 @@ def test_default_runner_and_demo_builder_keep_prior_trajectory(tmp_path) -> None
     assert len(demo.agents) == 4
     assert demo.allow_births is True
     assert all(getattr(agent, "generation", 0) == 0 for agent in demo.agents)
+
+
+def test_default_seed7_trajectory_hash_is_pinned(tmp_path) -> None:
+    """Seed 7, 3 agents, 2.5 s: SHA-256 of the issue #53 fingerprint."""
+    original = time.time
+    time.time = lambda: 1_700_000_000.0
+    state = random.getstate()
+    random.seed(7)
+    try:
+        rng = random.Random(7)
+        runner = SimulationRunner(death_journal_path=str(tmp_path / "hash.jsonl"))
+        for index in range(3):
+            runner.add_agent(
+                ChinchillaAgent(
+                    sex="F" if index % 2 == 0 else "M",
+                    name=f"c{index}",
+                    agent_id=f"issue53-7-{index}",
+                    rng_seed=700 + index,
+                    genome=GenomeVector.random(rng),
+                )
+            )
+        runner.run_for(2.5, dt=0.25)
+        digest = hashlib.sha256(repr(_fingerprint(runner)).encode()).hexdigest()
+    finally:
+        random.setstate(state)
+        time.time = original
+    assert digest == "fb015f809c7310c0ca90349ee261b383b40ca2dcf4cc0cde0a32a75ac5316499"
 
 
 def test_slow_pygame_setup_still_runs_loop(tmp_path, monkeypatch) -> None:
