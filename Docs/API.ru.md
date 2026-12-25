@@ -157,6 +157,10 @@ def sleep(self, cycles: int = 3, sleep_duration_seconds: float = None) -> dict
 - `credit_assignment` (`eligibility_trace_mean`, `credit_window_usage`, `replay_causality_mean`)
 - `autonomous_runtime` (когда среда инициализирована)
 
+### Прямая модель (#125)
+
+`Agent.last_self_attribution -> dict`: после записи эпизода — для каждого события, которое появилось или исчезло с прошлого эпизода, какую его долю принесло прошлое действие (`0..1`). В `Agent.forward_model` лежит сама модель, `None` её выключает. Это только запись: выбор её не читает. Подробно: [specs/self-model-roadmap.ru.md](specs/self-model-roadmap.ru.md).
+
 ### Методы автономной среды исполнения
 ```python
 def init_autonomous_runtime(...) -> Optional[AutonomousOrganismAgent]
@@ -1365,7 +1369,7 @@ def update(
 1. Полная полезная нагрузка нейромодуляторов (`to_dict()`), включая ACh.
 2. Слой ценности и фильтрованная консолидация (EDPC/SAC, `selector_action_metadata`).
 3. `conflict_arbitration` и `intent_memory`, если переданы (GUI ядра передаёт оба вместе с `agent`).
-4. Двухуровневая пластичность при `agent=`: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, lifetime/runtime/wakefulness/autonomous.
+4. Двухуровневая пластичность при `agent=`: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, lifetime/runtime/wakefulness/autonomous. Также `forward_model` и `awaited_episode_id` (#125).
 5. Циркадное бодрствование (`wakefulness`, `last_update_ts`, …).
 6. Снимок автономной среды (`drives`, `energy`, `speech`, `tick_count`, `failures`).
 

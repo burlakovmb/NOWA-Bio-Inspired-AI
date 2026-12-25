@@ -174,6 +174,10 @@ Returns a combined snapshot. Diagnostics include:
 - `credit_assignment` (`eligibility_trace_mean`, `credit_window_usage`, `replay_causality_mean`)
 - `autonomous_runtime` (when initialized)
 
+### Forward model (#125)
+
+`Agent.last_self_attribution -> dict`: after a commit, for each event that came or went since the previous episode, how much of it the previous act brought (`0..1`). `Agent.forward_model` holds the model; `None` switches it off. It is a record: no choice reads it. Details: [specs/self-model-roadmap.en.md](specs/self-model-roadmap.en.md).
+
 ### Autonomous runtime methods
 ```python
 def init_autonomous_runtime(...) -> Optional[AutonomousOrganismAgent]
@@ -1386,7 +1390,7 @@ Persistence also includes:
    - SleepManager SAC parameters/state (`sac_*`, `last_sac_stats`)
    - Selector semantic metadata (`selector_action_metadata`)
 3. `conflict_arbitration` and `intent_memory` when passed (core GUI passes both on `agent`).
-4. Two-tier host fields when `agent=` is set: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, agent lifetime/runtime/wakefulness/autonomous snapshots.
+4. Two-tier host fields when `agent=` is set: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, agent lifetime/runtime/wakefulness/autonomous snapshots. Also `forward_model` and `awaited_episode_id` (#125).
 5. Wakefulness runtime fields, including circadian parameters:
    - `wakefulness`, `last_update_ts`, `accumulated_waking_time`, `total_sleep_time`
    - `circadian_time_hours`, `circadian_period_hours`, `circadian_amplitude`, `circadian_phase`
