@@ -1527,7 +1527,10 @@ class AutonomousOrganismAgent:
 
         affect = self._read_affect()
         regulation = self.regulate_affect(dt_v, affect)
-        affect = self._read_affect()
+        # Re-read only when the regulation branch ran. An impulse can mutate
+        # the core and then raise, leaving affect_applied false.
+        if bool(regulation.get("regulation_active")):
+            affect = self._read_affect()
         drives = self.drive_system.update(dt_v, affect_snapshot=affect, energy_level=self.energy_system.energy)
         runaway = {
             k: v
