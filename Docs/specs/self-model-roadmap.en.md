@@ -2,9 +2,9 @@
 
 Русская версия: [self-model-roadmap.ru.md](self-model-roadmap.ru.md)
 
-This is the specification that phase 0 of #125 asks for, together with phase 1. Phases 2–5 are described in the issue; only their inputs are fixed here.
+This is the specification that phase 0 of #125 asks for, together with phase 1 and the learning part of phase 2 (section 11). The rest is described in the issue; only its inputs are fixed here.
 
-Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`. Bench: `tools/bench_issue_125.py`. Results: [QA report](../qa/issue-125-forward-model.en.md).
+Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`. Bench: `tools/bench_issue_125.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md).
 
 ---
 
@@ -51,13 +51,13 @@ A host that calls only `sleep_cycle()` never closes a night, and its model does 
 
 ## 5. What it does not do
 
-Phase 1 records only. No choice, value, replay or random stream reads the model. `agent.forward_model = None` switches it off.
+Phase 1 records only. No choice, value, replay or random stream reads the model. Phase 2 lets the lessons read it, behind a setting (section 11). `agent.forward_model = None` switches it off.
 
 `value_next_context_events`, which the values learn from, stays as it was: equal to the context of the episode. Replacing it would change healthy agents and is not part of this phase.
 
 ## 6. Saves
 
-New optional sections of the agent state: `forward_model` and `awaited_episode_id`; new optional fields of an episode: `sensed_next_events`, `forward_learned`. The format version stays `1`. A save without them loads with an empty model. A broken `forward_model` section is refused with `StateFormatError` before anything is loaded. The model is in `stable_fingerprint`.
+New optional sections of the agent state: `forward_model` and `awaited_episode_id`; new optional fields of an episode: `sensed_next_events`, `forward_learned`, and since phase 2 `self_attribution`, `contact_at_change`, `agency`. The format version stays `1`. A save without them loads with an empty model. A broken `forward_model` section is refused with `StateFormatError` before anything is loaded. The model is in `stable_fingerprint`.
 
 The colony does not save the memory of its animals, so it does not save the model either.
 
@@ -72,8 +72,13 @@ The colony does not save the memory of its animals, so it does not save the mode
 | Own part against the acts tried in the same place and doing nothing | Sensitivity to contingency: the difference between acting and not acting |
 | Attribution as a ratio with a constant | Divisive normalization ([Carandini, Heeger 2012](https://pmc.ncbi.nlm.nih.gov/articles/PMC3273486)) |
 | Unused rows fade | Disuse, as in the cortex (#112) |
+| An act learns less from an outcome that comes without it | Contingency degradation: animals give up an act when its reward also comes for free. Lesions of the posterior dorsomedial striatum abolish it ([Yin et al. 2005](https://doi.org/10.1111/j.1460-9568.2005.04218.x)) |
+| The world answers for what comes whatever the agent does | Controllability: animals learn whether an outcome depends on anything they do ([Maier, Seligman 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC4920136)) |
+| An outcome is judged when it is felt, and only once | Dopamine neurons learn from the prediction error at the time of the reward ([Waelti, Dickinson, Schultz 2001](https://doi.org/10.1038/35083500)). In rats it is hard to take the blame back afterwards ([Urushihara, Miller 2010](https://doi.org/10.1037/a0016773)) |
 
 One point is a rule of this project and not a finding about the cerebellum: the model learns only in sleep, because stable memory does (#13). The cerebellum also learns awake, and how much sleep adds to that is [still debated](https://pure.knaw.nl/ws/files/6165416/Canto2017TINS.pdf). On the recorded colony streams, learning at once and learning at night gave nearly the same prediction error.
+
+That a scene with something new is judged at night, after the model has learned the day, is an engineering choice too: awake there is nothing to compare with yet. People revalue the past this way. In animals the evidence for it is mixed ([Miller, Witnauer 2016](https://pmc.ncbi.nlm.nih.gov/articles/PMC4729633)).
 
 The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. The forgetting after 3 nights by 15 % is taken from #112.
 
@@ -84,7 +89,9 @@ The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. 
 | 0 | The bench writes the same log twice on one seed | See the QA report |
 | 1 | Own changes get a higher attribution than changes from outside, clearly above a control with shuffled acts, on several seeds | See the QA report |
 | 1 | The behaviour is that of `main` | See the QA report |
-| 2 | Episodes are attributed in the right direction where the bench knows the cause | Next |
+| 2 | Episodes are attributed in the right direction where the bench knows the cause | See the QA report of phase 2 |
+| 2 | With the setting off the behaviour is that of phase 1 | See the QA report of phase 2 |
+| 2 | With the setting on: less blame for the thunder, a dangerous act is avoided no worse, the colony is no worse. The exceptions are in section 10 | See the QA report of phase 2 |
 
 ## 9. Decisions of the owner
 
@@ -92,9 +99,42 @@ The issue leaves ten decisions open. This phase follows the answers proposed in 
 
 ## 10. Known limits
 
+- **A cue known with one act only** does not show what comes without the act. If no cue of the scene does, the act takes the whole outcome, also when the world brings it. This is what happens without the setting.
+- **An act that has turned bad** is given up later with the setting. For a strong pain the difference is small, for a weak one it is clear. One reason is that the act was preferred more before. The numbers are in the QA report of phase 2.
+- **The same food for every act.** If one act is much more frequent than the others, it is preferred more for it, and the setting adds to this.
 - **Little experience.** An animal of the colony commits about three episodes a minute. In half an hour it learns its own movement and its needs, but hardly anything about rare events.
 - **One step back only.** A result that comes two acts later is credited to the wrong act or to the world. A fading trace of the last acts was tried and made other cases worse.
 - **Habits without contrast.** An agent that always does the same in a situation cannot tell its act from the situation. The attribution then stays low, about 0.24, whether the act brings the change or not.
 - **Faint outcomes in rich contexts.** A lesson that comes once a night is kept if `0.3 · error / (2 · cues)` is at least `0.0005`. With the 13 cues of the richest colony context that is an error of about `0.045`.
 - **A full model.** An animal reaches 4096 weights within an hour of colony life, and then the smallest go first. On recorded colony streams a limit twice as high gives the same attribution. If every weight in use is larger than a new one, the new one does not stay.
 - **A night between two acts** is part of what followed the first one, if the host puts no act on the sleep.
+
+## 11. Phase 2: what the act answers for
+
+**The tags** are written with the setting on or off. They change nothing by themselves. The last episode of a day has no `self_attribution` yet, and an episode without a known outcome has no `agency`.
+
+| Field of an episode | What it holds |
+| --- | --- |
+| `self_attribution` | The attribution of each change that followed the act |
+| `contact_at_change` | The id of another agent perceived in contact when the change was sensed, if there was one. The host passes it as `contact_id`; the colony does. It needs no model |
+| `agency` | How much of the known outcome the act answers for, from 0 to 1. It is judged once for each rating: when the outcome is felt, or in the night if the scene cannot be judged before |
+
+**Agency** is `1 − anyway / max(|outcome|, 0.05 + expected)`, where only what goes in the direction of the outcome counts:
+
+- `anyway` is what comes whatever the agent does. For each cue it is the world part plus the least of what everything else tried there brings: other acts, or doing nothing. So an act known to hurt does not excuse another one, as long as something else shows that the pain can be avoided.
+- `expected` is what this act brings with these cues: the world part plus the weight of the act. It is at least `anyway`.
+- An outcome larger than expected is the world's only as far as it was expected anyway. The rest is the act's. So a rare strong pain is learned almost whole, also where everything is a little unpleasant.
+
+A cue met with this act only says nothing about the outcome without it and does not count. If no cue does, the agency is `1`: the act takes the outcome whole, as without the model. For this the model remembers doing nothing as tried, by the same rule as an act that changed nothing (section 4).
+
+**When.** The outcome is judged when it is felt, by what was known then, and the night takes this over. If the scene has a cue the model has not met, or nothing to compare the act with, the tag stays open, and the night judges after the model has learned the day. Until then the known cues weigh the waking lesson: a known cause leaves little for a new one, and if nothing is known the lesson counts whole.
+
+The act is the executed one, in the context of its episode, also when the rating comes later, from another place or under another name.
+
+**The setting** `PlasticityConfig.learn_by_agency` is off by default. When it is on, three lessons are scaled by the agency: the waking Go/NoGo tag, the night step of Go/NoGo, and the rate of the habits. The outcome on the episode stays what it was.
+
+- A habit keeps the sign of the real outcome. Learning it from "the outcome minus the world" was tried and spoiled the avoidance of a dangerous act: small differences around zero turned the sign over.
+- The value `Q` is not scaled. It already learns from a prediction error.
+- Recall and the cortex are not scaled either. Scaling the recall gave nothing in five small worlds and made one worse.
+- Judging every outcome again at night was tried. The shared error of the night puts half of a new pain on the place. An act that had turned bad was then kept for days.
+- The average of the other acts instead of the least was tried. It gains more where food also comes by itself. But acts already given up for their pain then speak for the next one that turns bad, and the runs of the colony scatter more.
