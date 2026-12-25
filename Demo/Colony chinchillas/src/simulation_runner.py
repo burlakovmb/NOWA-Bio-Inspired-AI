@@ -152,8 +152,8 @@ class SimulationRunner:
             zone = snapshot.zone.get(animal_id, str(animal.position))
             felt = [
                 float(known.dominance_felt)
-                for other in snapshot.near(zone)
-                if other is not animal and snapshot.zone.get(str(other.agent_id)) == zone
+                for other in snapshot.in_zone(zone)
+                if other is not animal
                 for known in (animal.knowledge.get(other.agent_id),)
                 if known is not None
             ]

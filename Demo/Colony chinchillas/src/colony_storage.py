@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -625,6 +626,10 @@ class ColonyStorage:
             )
             for item in list(payload.get("hearsay", []) or [])
         ]
+        # KnownAgent.decay reads the first item as the oldest. An item whose time is NaN never counted as fresh.
+        known.hearsay = sorted(
+            (item for item in known.hearsay if not math.isnan(item.time_heard)), key=lambda item: item.time_heard
+        )
 
         return known
 

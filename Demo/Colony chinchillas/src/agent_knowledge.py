@@ -8,6 +8,15 @@ from dataclasses import dataclass, field
 from config_colony import MAX_HEARSAY_ITEMS, MAX_INTERACTION_HISTORY
 
 
+HEARSAY_LIFETIME_S = 3600.0
+
+
+def confidence_factors(dt: float) -> tuple[float, float]:
+    """Shares of (position, memory) confidence kept over ``dt``: the same for every known animal."""
+    # Faster practical decay for simulation testability.
+    return 0.45 ** (dt / 120.0), 0.9999**dt
+
+
 @dataclass(slots=True)
 class PublicState:
     """Public projection of an agent that can be perceived by others."""
@@ -89,17 +98,19 @@ class KnownAgent:
         if len(self.hearsay) > MAX_HEARSAY_ITEMS:
             self.hearsay.pop(0)
 
-    def decay(self, current_time: float, dt: float) -> None:
-        """Age knowledge confidence over simulation time."""
+    def decay(self, current_time: float, position_factor: float, memory_factor: float) -> None:
+        """Age knowledge confidence over simulation time, by the ``confidence_factors`` of the tick."""
         age_since_seen = max(0.0, current_time - self.last_seen_time)
-        # Faster practical decay for simulation testability.
-        self.position_confidence *= 0.45 ** (dt / 120.0)
-        self.memory_confidence *= 0.9999**dt
+        self.position_confidence *= position_factor
+        self.memory_confidence *= memory_factor
 
         if age_since_seen > 600.0:
             self.affinity *= 0.999
 
-        self.hearsay = [h for h in self.hearsay if current_time - h.time_heard < 3600.0]
+        # The oldest item stands first (add_hearsay appends, a loaded list is sorted), so while it is fresh nothing
+        # has expired.
+        if self.hearsay and current_time - self.hearsay[0].time_heard >= HEARSAY_LIFETIME_S:
+            self.hearsay = [h for h in self.hearsay if current_time - h.time_heard < HEARSAY_LIFETIME_S]
         self._recompute_relationship()
 
     def _recompute_relationship(self) -> None:

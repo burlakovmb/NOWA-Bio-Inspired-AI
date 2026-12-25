@@ -110,6 +110,8 @@ class ColonySwarmBridge:
         self._zone_occupants: dict[str, list[str]] = {}
         # agent_id -> {(zone, index): offset}, see _overflow_offset
         self._overflow_offsets: dict[str, dict[tuple[str, int], tuple[float, float]]] = {}
+        # (agent_id, zone, place) of every animal after a sync that placed each of them at once, see sync_positions
+        self._settled: list[tuple[str, str, Position3D]] | None = None
 
     def _agent_id(self, agent: Any) -> str:
         return str(getattr(agent, "agent_id", ""))
@@ -264,6 +266,7 @@ class ColonySwarmBridge:
 
     def remove_agent(self, agent_id: str) -> None:
         self._swarm.remove_agent(str(agent_id))
+        self._settled = None
         self._overflow_offsets.pop(str(agent_id), None)
         for zone_agents in self._zone_occupants.values():
             while agent_id in zone_agents:
@@ -272,8 +275,25 @@ class ColonySwarmBridge:
     def get_all_agents(self) -> list[Any]:
         return self._swarm.get_all_agents()
 
+    def _standing(self) -> list[tuple[str, str, Position3D]]:
+        return [
+            (self._agent_id(slot.agent), self._zone_for_agent(slot.agent), slot.position)
+            for slot in self._swarm._slots.values()
+        ]
+
     def sync_positions(self) -> None:
+        """Put every animal at its place in its zone.
+
+        A place depends on the zone, the animal and its number in the zone. If the last pass put every animal at its
+        own place at the first attempt and nobody has changed zone, come, gone or been moved since, another pass
+        would move nobody, so it is skipped. After a pass with a retry the next one may still move somebody.
+        """
         try:
+            if self._settled is not None and self._settled == self._standing():
+                self._refresh_sleep_states()
+                return
+            self._settled = None
+            settled = True
             grouped: dict[str, list[Any]] = {}
             for agent in self.get_all_agents():
                 grouped.setdefault(self._zone_for_agent(agent), []).append(agent)
@@ -289,6 +309,7 @@ class ColonySwarmBridge:
                     target = self._position_for_zone(zone=zone, agent_id=agent_id, index=index)
                     moved = self._swarm.move_agent(agent_id, target)
                     if not moved:
+                        settled = False
                         for extra in range(1, 4):
                             retry_target = self._position_for_zone(
                                 zone=zone,
@@ -303,6 +324,8 @@ class ColonySwarmBridge:
                 new_zone_occupants[zone] = occupant_ids
             self._zone_occupants = new_zone_occupants
             self._refresh_sleep_states()
+            if settled:
+                self._settled = self._standing()
         except Exception:
             return
 

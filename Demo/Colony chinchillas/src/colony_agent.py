@@ -41,6 +41,7 @@ from agent_knowledge import (
     KnownAgent,
     PerceivedOther,
     PublicState,
+    confidence_factors,
 )
 from colony_action_durations import resolve_action_hold, sample_action_duration
 from config_colony import (
@@ -2919,17 +2920,12 @@ class ChinchillaAgent(Agent):
         snapshot = self._zone_snapshot
         if snapshot is None:
             return [(other, other.get_public_state()) for other in self.colony if other is not self]
-        chosen: dict[int, "ChinchillaAgent"] = {}
-        for other in snapshot.near(self.position, self._perception_horizon()):
-            chosen[snapshot.index[str(other.agent_id)]] = other
-        for other_id in self.knowledge:
-            position = snapshot.index.get(str(other_id))
-            if position is not None:
-                chosen[position] = snapshot.by_id[str(other_id)]
+        near = snapshot.near_ids(self.position, self._perception_horizon())
+        knowledge = self.knowledge
         return [
-            (chosen[position], snapshot.public[str(chosen[position].agent_id)])
-            for position in sorted(chosen)
-            if chosen[position] is not self
+            (other, snapshot.public[other_id])
+            for other_id, other in snapshot.by_id.items()
+            if (other_id in near or other.agent_id in knowledge) and other is not self
         ]
 
     def _perceive_alarm_calls(self) -> None:
@@ -3764,8 +3760,9 @@ class ChinchillaAgent(Agent):
             if self.gestation_timer <= 0.0:
                 self._give_birth()
 
+        factors = confidence_factors(dt)
         for known in self.knowledge.values():
-            known.decay(self.sim_time, dt)
+            known.decay(self.sim_time, *factors)
 
         self._apply_reproduction()
         self._apply_mortality(dt)

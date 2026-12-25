@@ -10,9 +10,10 @@ from __future__ import annotations
 import random
 import time
 
+from agent_knowledge import KnownAgent
 from colony_agent import ChinchillaAgent
-from sensor_system import ADJACENCY, ADJACENT_ZONES, NEIGHBOURS, ZONES
-from simulation_runner import SimulationRunner
+from sensor_system import ADJACENCY, ADJACENT_ZONES, NEIGHBOURS, ZONES, within_zone_horizon
+from simulation_runner import CONTESTED_ZONES, SimulationRunner
 from zone_snapshot import ZoneSnapshot
 
 
@@ -153,6 +154,52 @@ def test_seeded_run_repeats_in_other_processes(tmp_path) -> None:
         )
         digests.append(done.stdout.strip().splitlines()[-1])
     assert digests[0] == digests[1]
+
+
+def test_snapshot_shortcuts_follow_the_written_out_rules(tmp_path) -> None:
+    """Whom an animal may perceive, in colony order, and how dominant it feels in its zone (issue #116)."""
+    rng = random.Random(116)
+    seen_far = 0
+    for case in range(40):
+        runner = _colony(case, 9, str(tmp_path / f"s{case}.jsonl"))
+        for animal in runner.agents:
+            animal.position = rng.choice([*ZONES, "off the map", "off the map"])
+            animal._perception_horizon = lambda steps=rng.choice([0, 1, 2]): steps
+            for other in runner.agents:  # itself too: an entry about itself must not count
+                if rng.random() < 0.4:
+                    animal.knowledge[other.agent_id] = KnownAgent(
+                        other.agent_id, "", other.sex, "floor", 0.0, dominance_felt=rng.uniform(-1.0, 1.0)
+                    )
+        snapshot = ZoneSnapshot(runner.agents)
+        dominance = {}
+        for animal in runner.agents:
+            animal._zone_snapshot = snapshot
+            others = [other for other in runner.agents if other is not animal]
+            expected = [
+                other
+                for other in others
+                if other.agent_id in animal.knowledge
+                or within_zone_horizon(animal.position, other.position, animal._perception_horizon())
+            ]
+            assert [other for other, _public in animal._perception_candidates()] == expected
+            seen_far += any(
+                not within_zone_horizon(animal.position, other.position, animal._perception_horizon())
+                for other in expected
+            )
+            felt = [
+                animal.knowledge[other.agent_id].dominance_felt
+                for other in others
+                if other.position == animal.position and other.agent_id in animal.knowledge
+            ]
+            dominance[animal.agent_id] = animal.dominance_level + (sum(felt) / len(felt) if felt else 0.0)
+        noise = random.Random()
+        noise.setstate(runner._rng.getstate())
+        keys = [
+            ((0 if a.position in CONTESTED_ZONES else 1, -dominance[a.agent_id], noise.random()), a.agent_id)
+            for a in runner.agents
+        ]
+        assert [a.agent_id for a in runner._turn_order(snapshot)] == [agent_id for _key, agent_id in sorted(keys)]
+    assert seen_far > 50
 
 
 def test_perception_does_not_depend_on_turn_order(tmp_path, monkeypatch) -> None:
