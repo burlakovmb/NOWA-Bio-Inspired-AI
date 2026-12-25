@@ -11,7 +11,8 @@ English: [issue-125-forward-model.en.md](issue-125-forward-model.en.md). Спе�
 | Проверка | Результат |
 | --- | --- |
 | Полный набор в форке, пять заданий ([прогон 51705652799](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51705652799), ubuntu-latest, CPython 3.12), на слиянии с `main` | 3165 прошли, 12 пропущены |
-| `tests/test_issue_125_forward_model.py` | 74 прошли |
+| После ревью: полный набор на слиянии #145, #146 и #147 с `main` `5274562`, Windows 11, CPython 3.12 | 3223 passed, 28 skipped, 3 failed. Двум нужен `setarch` из Linux, третий падает на Windows и на `main` |
+| `tests/test_issue_125_forward_model.py` | 79 прошли |
 | Мутанты нового кода | поймано 81 из 81 |
 
 ## 2. Критерий фазы 0: один сид — один журнал

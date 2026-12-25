@@ -11,7 +11,8 @@ Russian: [issue-125-forward-model.ru.md](issue-125-forward-model.ru.md). Spec: [
 | Check | Result |
 | --- | --- |
 | Full suite in the fork, five jobs ([run 51705652799](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51705652799), ubuntu-latest, CPython 3.12), on the merge with `main` | 3165 passed, 12 skipped |
-| `tests/test_issue_125_forward_model.py` | 74 passed |
+| After the review: the full suite on the merge of #145, #146 and #147 with `main` `5274562`, Windows 11, CPython 3.12 | 3223 passed, 28 skipped, 3 failed. Two need `setarch` from Linux, the third fails on Windows on `main` too |
+| `tests/test_issue_125_forward_model.py` | 79 passed |
 | Mutants of the new code | 81 of 81 caught |
 
 ## 2. Gate of phase 0: one seed, one log

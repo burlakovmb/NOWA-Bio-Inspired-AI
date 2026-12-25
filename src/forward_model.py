@@ -37,6 +37,12 @@ def sensed_change(before: Iterable[str], after: Iterable[str]) -> Dict[str, floa
     return change
 
 
+def _saved_night(value: Any) -> int:
+    if type(value) is not int or value < 0:
+        raise ValueError("a night is not a whole number from 0")
+    return value
+
+
 class ForwardModel:
     """Local delta rule over the cues that are present.
 
@@ -208,11 +214,11 @@ class ForwardModel:
         model = cls()
         if data is None:
             return model
-        model.night = int(data["night"])
+        model.night = _saved_night(data["night"])
         for cue, part, met, weights in data["rows"]:
+            if not all(type(weight) in (int, float) and math.isfinite(weight) for weight in weights.values()):
+                raise ValueError("a weight is not a finite number")
             row = {str(event): float(weight) for event, weight in weights.items()}
-            if not all(map(math.isfinite, row.values())):
-                raise ValueError("a weight is not finite")
             model.rows.setdefault(str(cue), {})[str(part)] = row
-            model.last_met[str(cue), str(part)] = int(met)
+            model.last_met[str(cue), str(part)] = _saved_night(met)
         return model

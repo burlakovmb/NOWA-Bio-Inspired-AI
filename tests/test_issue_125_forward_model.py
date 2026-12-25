@@ -543,6 +543,8 @@ BROKEN_SECTIONS = [
     [], 0, "", False, "text", {}, {"night": 1}, {"night": None, "rows": []}, {"night": math.inf, "rows": []},
     {"night": 1, "rows": [1]}, {"night": 1, "rows": [["cage", "press", 0, [1, 2]]]},
     {"night": 1, "rows": [["cage", "press", math.inf, {}]]}, {"night": 1, "rows": [["cage", "press", 0, {"lamp": math.nan}]]},
+    {"night": "3", "rows": []}, {"night": 2.7, "rows": []}, {"night": -1, "rows": []},
+    {"night": 1, "rows": [["cage", "press", "0", {}]]}, {"night": 1, "rows": [["cage", "press", 0, {"lamp": "0.5"}]]},
 ]
 
 
