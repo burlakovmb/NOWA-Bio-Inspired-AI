@@ -466,6 +466,8 @@ class ChinchillaAgent(Agent):
         self.is_pregnant: bool = False
         self.gestation_timer: float = 0.0
         self.pending_offspring_list: list[ChinchillaAgent] = []
+        # Default True keeps mating. The runner copies its allow_births flag.
+        self.allow_births: bool = True
         self.own_offspring: list[str] = []
         self._current_mate_id: str | None = None
         self._conception_father_genome: GenomeVector | None = None
@@ -3927,6 +3929,8 @@ class ChinchillaAgent(Agent):
         self._conception_father_generation = 0
 
     def _start_pregnancy(self, male_id: str) -> None:
+        if not bool(getattr(self, "allow_births", True)):
+            return
         self.is_pregnant = True
         self.gestation_timer = GESTATION_S
         self._current_mate_id = male_id
@@ -3939,6 +3943,12 @@ class ChinchillaAgent(Agent):
             self.heat_cycle.apply_mating()
 
     def _give_birth(self) -> None:
+        if not bool(getattr(self, "allow_births", True)):
+            self.is_pregnant = False
+            self.gestation_timer = 0.0
+            self._current_mate_id = None
+            self._clear_conception_record()
+            return
         father_id = str(self._current_mate_id or "").strip() or None
         father = self._find_agent_by_id(father_id) if father_id else None
         for _ in range(choose_litter_size(self._rng)):

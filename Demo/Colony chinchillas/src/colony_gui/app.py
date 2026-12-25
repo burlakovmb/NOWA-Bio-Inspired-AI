@@ -481,20 +481,47 @@ def _handle_panel_click(
     return None
 
 
-def build_demo_runner(agent_count: int = 4) -> SimulationRunner:
-    """Create a demo runner with a small starter colony."""
+def build_demo_runner(
+    agent_count: int = 4,
+    seed: int | None = None,
+    allow_births: bool = True,
+) -> SimulationRunner:
+    """Create a demo runner with a small starter colony.
+
+    ``seed`` fixes genomes, each animal's ``rng_seed``, and the runner RNG.
+    The default (``seed is None``) keeps the historical unseeded colony.
+    ``allow_births`` defaults to True, matching ``SimulationRunner()``.
+    """
     safe_count = max(1, int(agent_count))
-    runner = SimulationRunner()
-    rng = random.Random()
+    if seed is None and allow_births:
+        runner = SimulationRunner()
+        rng = random.Random()
+        for idx in range(safe_count):
+            sex = "F" if idx % 2 == 0 else "M"
+            runner.add_agent(
+                ChinchillaAgent(
+                    sex=sex,
+                    generation=0,
+                    genome=GenomeVector.random(rng),
+                )
+            )
+        return runner
+
+    runner_kwargs: dict[str, Any] = {"allow_births": bool(allow_births)}
+    if seed is not None:
+        runner_kwargs["seed"] = int(seed)
+    runner = SimulationRunner(**runner_kwargs)
+    rng = random.Random() if seed is None else random.Random(int(seed))
     for idx in range(safe_count):
         sex = "F" if idx % 2 == 0 else "M"
-        runner.add_agent(
-            ChinchillaAgent(
-                sex=sex,
-                generation=0,
-                genome=GenomeVector.random(rng),
-            )
-        )
+        agent_kwargs: dict[str, Any] = {
+            "sex": sex,
+            "generation": 0,
+            "genome": GenomeVector.random(rng),
+        }
+        if seed is not None:
+            agent_kwargs["rng_seed"] = int(seed) * 1000 + idx
+        runner.add_agent(ChinchillaAgent(**agent_kwargs))
     return runner
 
 
@@ -1512,9 +1539,11 @@ def run_pygame_demo(
     ``max_frames``, ``frame_dt_s`` and ``on_frame`` are for headless capture.
     Leave them unset for the interactive window. ``runner`` reuses a colony
     (the speed bench passes a warmed one). ``speed`` overrides the GUI
-    default. ``wall_s`` stops the loop after that many wall seconds.
+    default. ``wall_s`` is the budget of the draw and simulation loop:
+    the deadline starts when that loop starts, after pygame window setup.
     ``frame_profile`` receives seconds spent in simulation and in each
     paint stage. It is for the speed bench; the live window leaves it unset.
+    ``loop_wall_s`` and ``sim_advanced_s`` still cover the loop only.
     """
     if not PYGAME_AVAILABLE:
         raise RuntimeError(
@@ -1526,9 +1555,6 @@ def run_pygame_demo(
     gui = ColonyGUI(runner)
     if speed is not None:
         gui.speed = float(speed)
-    wall_deadline = None
-    if wall_s is not None:
-        wall_deadline = time.perf_counter() + max(0.05, float(wall_s))
 
     pygame.init()
     audio_available = False
@@ -1616,6 +1642,9 @@ def run_pygame_demo(
     # Capture and tests paint every iteration. The live window draws on
     # RENDER_FPS_CAP and can run several sim steps between those paints.
     capture_every_frame = frame_dt_s is not None or on_frame is not None or max_frames is not None
+    wall_deadline = None
+    if wall_s is not None:
+        wall_deadline = time.perf_counter() + max(0.05, float(wall_s))
     while running:
         if wall_deadline is not None and time.perf_counter() >= wall_deadline:
             break
