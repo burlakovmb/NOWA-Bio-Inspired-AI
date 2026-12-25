@@ -159,7 +159,7 @@ def sleep(self, cycles: int = 3, sleep_duration_seconds: float = None) -> dict
 
 ### Прямая модель (#125)
 
-`Agent.last_self_attribution -> dict`: после записи эпизода — для каждого события, которое появилось или исчезло с прошлого эпизода, какую его долю принесло прошлое действие (`0..1`). В `Agent.forward_model` лежит сама модель, `None` её выключает. Это только запись: выбор её не читает. Подробно: [specs/self-model-roadmap.ru.md](specs/self-model-roadmap.ru.md).
+`Agent.last_self_attribution -> dict`: после записи эпизода — для каждого события, которое появилось или исчезло с прошлого эпизода, какую его долю принесло прошлое действие (`0..1`). В `Agent.forward_model` лежит сама модель, `None` её выключает. Эпизод получает метки: `self_attribution`, когда известен следующий контекст; `agency` (за какую долю исхода отвечает действие), когда известен исход, или ближайшей ночью, если в обстановке было что-то новое; `contact_at_change`, если с этим следующим контекстом хост передал `commit_executed_transition(..., contact_id=...)`. С `PlasticityConfig.learn_by_agency=True` Go/NoGo и привычки учатся на исходе в меру его `agency`. Подробно: [specs/self-model-roadmap.ru.md](specs/self-model-roadmap.ru.md).
 
 ### Методы автономной среды исполнения
 ```python

@@ -45,7 +45,7 @@ The core does not choose when to sleep or how fast simulated time runs.
 | Register new action channels | `register_action_channel(action_id, ...)` — enters `initializing()` internally |
 | Seed stable weights after load | `with initializing(): ...` around direct writes |
 
-`PlasticityConfig` (`src/labile_layer.py`): defaults include `tau_labile_ratio=1.0`, `capture_kappa=0.5`, `eta_channel_sleep=0.08`, `eta_labile_channel=0.02`, `replay_priority_weights=(1.0, 0.5, 0.25, 0.25)`, `labile_epsilon=1e-6`. Resolved `η_L = 0.1 × alpha_reference` when `eta_labile_q` is unset.
+`PlasticityConfig` (`src/labile_layer.py`): defaults include `tau_labile_ratio=1.0`, `capture_kappa=0.5`, `eta_channel_sleep=0.08`, `eta_labile_channel=0.02`, `replay_priority_weights=(1.0, 0.5, 0.25, 0.25)`, `labile_epsilon=1e-6`, `learn_by_agency=False`. Resolved `η_L = 0.1 × alpha_reference` when `eta_labile_q` is unset.
 
 **Learning guard** (`src/learning_guard.py`): `NOWA_STRICT_LEARNING=1` (core tests) raises `WakingLearningError` on stable writes while awake; otherwise the write is skipped with a one-time log. `stable_fingerprint(agent)` hashes category-A parameters; `labile_snapshot(agent)` materializes labile offsets at `_host_clock_s`.
 
@@ -176,7 +176,7 @@ Returns a combined snapshot. Diagnostics include:
 
 ### Forward model (#125)
 
-`Agent.last_self_attribution -> dict`: after a commit, for each event that came or went since the previous episode, how much of it the previous act brought (`0..1`). `Agent.forward_model` holds the model; `None` switches it off. It is a record: no choice reads it. Details: [specs/self-model-roadmap.en.md](specs/self-model-roadmap.en.md).
+`Agent.last_self_attribution -> dict`: after a commit, for each event that came or went since the previous episode, how much of it the previous act brought (`0..1`). `Agent.forward_model` holds the model; `None` switches it off. An episode gets the tags `self_attribution` once its next context is known, `agency` (how much of the outcome the act answers for) once its outcome is known, or in the next night if the scene had something new, and `contact_at_change` if the host passed `commit_executed_transition(..., contact_id=...)` with that next context. With `PlasticityConfig.learn_by_agency=True` Go/NoGo and the habits learn an outcome at its `agency`. Details: [specs/self-model-roadmap.en.md](specs/self-model-roadmap.en.md).
 
 ### Autonomous runtime methods
 ```python

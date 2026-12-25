@@ -307,11 +307,13 @@ class IntentMemory:
         intent_type: str,
         outcome: float,
         affect_gain: float = 1.0,
+        agency: float = 1.0,
     ) -> None:
         """EMA the habit toward 1 on success and toward 0 on failure.
 
         Affect only scales the learning rate, and only inside a fixed bound.
-        It does not multiply the trace.
+        It does not multiply the trace. ``agency`` is the share of the outcome
+        the act answers for (issue #125); it scales the rate too.
         """
         try:
             outcome_v = float(outcome)
@@ -332,7 +334,7 @@ class IntentMemory:
         if not math.isfinite(gain):
             gain = 1.0
         gain = max(0.25, min(1.5, gain))
-        rate = 0.20 * gain
+        rate = 0.20 * gain * agency
         target = 1.0 if outcome_v > 0.0 else 0.0
         context_sig = self._compute_context_signature(context)
         trace = self.traces[f"{intent_type}:{context_sig}"]

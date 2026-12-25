@@ -58,6 +58,8 @@ class PlasticityConfig:
     eta_channel_sleep: float = 0.08
     replay_priority_weights: Tuple[float, float, float, float] = (1.0, 0.5, 0.25, 0.25)
     labile_epsilon: float = 1e-6
+    # Go/NoGo and habits learn an outcome at the share the act answers for (issue #125, phase 2).
+    learn_by_agency: bool = False
     _wake_interval_warning_sent: bool = field(default=False, repr=False, compare=False)
 
     def warn_unset_wake_interval(self, logger) -> None:
@@ -112,6 +114,7 @@ class PlasticityConfig:
             "eta_channel_sleep": float(self.eta_channel_sleep),
             "replay_priority_weights": list(weights),
             "labile_epsilon": float(self.labile_epsilon),
+            "learn_by_agency": bool(self.learn_by_agency),
         }
 
     @classmethod
@@ -141,6 +144,7 @@ class PlasticityConfig:
             eta_channel_sleep=float(raw.get("eta_channel_sleep", 0.08)),
             replay_priority_weights=weights,  # type: ignore[arg-type]
             labile_epsilon=float(raw.get("labile_epsilon", 1e-6)),
+            learn_by_agency=bool(raw.get("learn_by_agency", False)),
         )
 
 

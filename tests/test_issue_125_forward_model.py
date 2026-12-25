@@ -81,7 +81,7 @@ def test_without_a_motor_command_the_world_did_it(act):
     model = ForwardModel()
     for _ in range(30):
         model.learn_change(["cage"], act, ["cage", "lamp"])
-    assert set(model.rows["cage"]) == {""}
+    assert [name for name, weights in model.rows["cage"].items() if weights] == [""]
     assert model.predict(["cage"], act)["lamp"] > 0.9
     assert model.attribution(["cage"], act, {"lamp": 1.0})["lamp"] == 0.0
 

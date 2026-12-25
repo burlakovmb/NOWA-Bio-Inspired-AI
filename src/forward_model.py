@@ -1,4 +1,4 @@
-"""Forward model: what comes next, and how much of it my own act brings (issue #125, phase 1).
+"""Forward model: what comes next, and how much of it my own act brings (issue #125).
 
 The agent compares what it felt after an act with what it expected. The expectation has two parts:
 
@@ -13,8 +13,8 @@ Biology: the cerebellar forward model (Wolpert, Miall, Kawato 1998). Granule cel
 copy of the motor command, and the climbing fibre brings one shared error to their synapses. Competition for a shared
 error is Kamin's blocking. The attribution is a ratio with a noise floor, as in divisive normalization.
 
-The model is stable memory. It learns only in sleep, from the episodes of the day, and it records only: no choice, no
-value and no replay reads it.
+The model is stable memory. It learns only in sleep, from the episodes of the day. No choice, no value and no replay
+reads it. The lessons of Go/NoGo and of the habits do, if ``PlasticityConfig.learn_by_agency`` is on (phase 2).
 """
 
 import math
@@ -26,7 +26,8 @@ from learning_guard import guard_owned_writer
 OUTCOME = "<outcome>"
 
 # No motor command, no efference copy: only the world part can explain what comes next.
-_NO_COMMAND = ("", "NO_ACTION")
+_NOTHING = "NO_ACTION"
+_NO_COMMAND = ("", _NOTHING)
 
 def sensed_change(before: Iterable[str], after: Iterable[str]) -> Dict[str, float]:
     """Events that came (+1) and went (-1) between two contexts."""
@@ -100,7 +101,7 @@ class ForwardModel:
             for tried in cues:
                 world += tried.get("", {}).get(event, 0.0)
                 if command and command in tried:
-                    added = [weights.get(event, 0.0) for name, weights in tried.items() if name]
+                    added = [weights.get(event, 0.0) for name, weights in tried.items() if name not in _NO_COMMAND]
                     otherwise = sum(added) / (len(added) + 1)
                     own += tried[command].get(event, 0.0) - otherwise
                     world += otherwise
@@ -116,6 +117,32 @@ class ForwardModel:
             mine, other = max(0.0, min(own * sign, (own + world) * sign)), max(0.0, world * sign)
             shares[event] = mine / (self.noise_floor + mine + other)
         return shares
+
+    def agency(self, context: Iterable[str], act: Any, outcome: float) -> float:
+        """How much of this outcome the act answers for, in (0, 1]. The world answers for what comes whatever the agent does.
+
+        For each cue that is what came at least with everything else tried there: with every other act, and with doing
+        nothing. A cue met with this act only says nothing about it. If no cue does, the act takes the outcome whole,
+        as without the model. An outcome larger than expected is the world's only as far as it was expected anyway.
+        """
+        command = self._command(act) or _NOTHING
+        sign = 1.0 if outcome >= 0.0 else -1.0
+        expected = anyway = 0.0
+        for cue in dict.fromkeys(map(str, context or ())):
+            weight = {name: weights.get(OUTCOME, 0.0) * sign for name, weights in self.rows.get(cue, {}).items()}
+            others = [value for name, value in weight.items() if name not in ("", command)]
+            if others:
+                world = weight.get("", 0.0)
+                expected += world + weight.get(command, 0.0)
+                anyway += world + min(others)
+        anyway = max(0.0, anyway)
+        return 1.0 - anyway / max(abs(outcome), self.noise_floor + max(expected, anyway))
+
+    def can_judge(self, context: Iterable[str], act: Any) -> bool:
+        """Whether every cue here is known, and one of them also with something else than this act."""
+        command = self._command(act) or _NOTHING
+        known = [self.rows.get(cue, {}) for cue in map(str, context or ())]
+        return all(known) and any(name not in ("", command) for tried in known for name in tried)
 
     def learn_change(self, context: Iterable[str], act: Any, after: Iterable[str]) -> None:
         """One lesson: the context, the executed act and the context that came next."""
@@ -139,6 +166,9 @@ class ForwardModel:
         for cue, part in active:
             weights = self.rows.setdefault(cue, {}).setdefault(part, {})
             self.last_met[cue, part] = self.night
+            if not command:  # an empty row: doing nothing was tried here
+                self.rows[cue].setdefault(_NOTHING, {})
+                self.last_met[cue, _NOTHING] = self.night
             for event, value in error.items():
                 step = self.learning_rate * value / len(active)
                 if event in weights:

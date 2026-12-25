@@ -13,6 +13,7 @@ import math
 import random
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
+from call_compat import accepted_kwargs
 from error_guard import report_error
 from experience import Path, Event, EventType
 from temporal_chains import ChainMemory
@@ -3258,6 +3259,9 @@ class SleepManager:
             return
         action_id = self._extract_action_id(exp)
         host = getattr(self, "_host_agent", None)
+        agency = 1.0
+        if hasattr(host, "_outcome_agency"):
+            agency = host._outcome_agency(exp, reward, asleep=True)
         plasticity = getattr(self, "plasticity", None)
         if plasticity is None and host is not None:
             plasticity = getattr(host, "plasticity", None)
@@ -3306,17 +3310,17 @@ class SleepManager:
                 )
             if reward > 1e-12:
                 channel.update_weights(
-                    go_delta=eta_eff * reward,
-                    nogo_delta=-0.5 * eta_eff * reward,
+                    go_delta=eta_eff * agency * reward,
+                    nogo_delta=-0.5 * eta_eff * agency * reward,
                 )
             elif reward < -1e-12:
-                magnitude = abs(reward)
+                magnitude = agency * abs(reward)
                 channel.update_weights(
                     go_delta=-0.5 * eta_eff * magnitude,
                     nogo_delta=eta_eff * magnitude,
                 )
             if abs(reward) >= 1e-12:
-                gain = self._bounded_affect_gain(exp)
+                gain = agency * self._bounded_affect_gain(exp)
                 target = 1.0 if reward > 0.0 else 0.0
                 current = float(getattr(channel, "habit_strength", 0.0))
                 channel.update_weights(habit_delta=(0.20 * gain) * (target - current))
@@ -3328,6 +3332,7 @@ class SleepManager:
                 str(action_id),
                 float(reward),
                 affect_gain=self._bounded_affect_gain(exp),
+                **({} if agency == 1.0 else accepted_kwargs(memory.apply_outcome, {"agency": agency})),
             )
 
     def _transfer_labile_visits(self) -> None:
@@ -3371,6 +3376,7 @@ class SleepManager:
                 labile.decay_to(self._host_now())
             except Exception:
                 report_error("Sleep tag decay", "the decay of the waking tags before this sleep")
+        self._teach_forward_model()  # first: it judges the outcomes that could not be judged awake
         batch = self._select_two_tier_batch()
         self._two_tier_batch = list(batch)
         for exp in batch:
@@ -3383,7 +3389,6 @@ class SleepManager:
         if host is not None and hasattr(host, "_replay_slow_affect"):
             host._replay_slow_affect()
         self._transfer_labile_visits()
-        self._teach_forward_model()
 
     def _teach_forward_model(self) -> None:
         """The day teaches the forward model (issue #125): what followed each act once, and each outcome once.
