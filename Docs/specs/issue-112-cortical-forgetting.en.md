@@ -38,7 +38,7 @@ Everything that changes stable memory runs once per night at the end of `SleepMa
 - episodes already counted (by `episode_id`): `_consolidate_cluster` adds the evidence only of episodes not counted yet this night, and skips the store when none is left;
 - patterns already reinforced: the `+0.1` strength step is applied once per night per pattern (`store_pattern(..., reinforce_strength=False)` after the first).
 
-Outside `deep_sleep` (a direct `sleep_cycle` call) every call counts, as before, and no night is closed: a host that only calls `sleep_cycle` gets no forgetting. `Agent.sleep` goes through `deep_sleep`; Tamagochi calls `sleep_cycle` for its light sleep and `deep_sleep` for its deep sleep, so its cortex is bounded at the deep sleep. The hippocampal stability update of the cluster is unchanged.
+Outside `deep_sleep` (a direct `sleep_cycle` call) no night is closed, and an episode adds its evidence once as well (since [issue #15, part 3](issue-15-decision-errors.en.md); before, every call counted): a host that only calls `sleep_cycle` gets no forgetting. `Agent.sleep` goes through `deep_sleep`; Tamagochi calls `sleep_cycle` for its light sleep and `deep_sleep` for its deep sleep, so its cortex is bounded at the deep sleep. The hippocampal stability update of the cluster is unchanged.
 
 ### 2.3 Bounded strength, weaker fresh traces
 

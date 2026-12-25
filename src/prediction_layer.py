@@ -10,6 +10,8 @@ the earlier `plan_c` implementation.
 """
 from typing import Dict, List, Any
 
+from error_guard import report_error
+
 
 class PredictionLayer:
     """Minimal prediction layer implementation (v1).
@@ -54,7 +56,7 @@ class PredictionLayer:
             ht = float(snap.get('5-HT', snap.get('5HT', 0.0))) if snap else 0.0
             valence = 0.5 * da + 0.5 * ht
         except Exception:
-            valence = 0.0
+            report_error("Prediction neuromodulators", "the neuromodulators in the prediction")
 
         # Temporal discount factor (prefer short-term signals)
         discount = 1.0

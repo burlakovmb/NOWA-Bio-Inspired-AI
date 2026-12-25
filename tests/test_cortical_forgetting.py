@@ -254,7 +254,7 @@ def test_an_episode_is_counted_once_in_a_night_of_three_cycles():
     with learning_allowed():
         manager._close_night()
     assert cortex.night == 1
-    # Outside deep_sleep (no night open) every call counts, as before.
+    # With no night open every call counts: only sleep_cycle marks the episodes that it has learned.
     manager._consolidate_cluster(cluster)
     assert (pattern.positive_mass, pattern.negative_mass) == pytest.approx((3.0, 2.0))
     assert pattern.strength == pytest.approx(start + cortex.strength_step)

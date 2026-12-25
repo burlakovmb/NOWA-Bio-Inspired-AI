@@ -11,6 +11,7 @@ import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from error_guard import report_error
 from value_layer import ValueLayer, state_similarity
 
 
@@ -258,7 +259,7 @@ class HippocampalImagineEngine:
                 reward_total += discount * reward_v
                 discount *= gamma_v * self.reward_decay
 
-                actions.append(self._extract_action_id(next_exp))
+                actions.append(self._extract_action_id(next_exp) or "")
                 next_state = self._extract_next_state(next_exp)
                 if not isinstance(next_state, Mapping):
                     if isinstance(exp_state, Mapping):
@@ -305,7 +306,7 @@ class HippocampalImagineEngine:
                 try:
                     last_state_value = float(value_layer.get_value(last_state))
                 except Exception:
-                    last_state_value = 0.0
+                    report_error("Imagined state value", "the learned value of the last state of an imagined path")
             value_estimate = float(
                 reward_total
                 + (self.goal_bias * last_state_value)
@@ -503,7 +504,8 @@ class HippocampalImagineEngine:
                 )
             )
         except Exception:
-            return 0.0
+            report_error("Imagined state similarity", "an episode in imagination: its state was not compared")
+            return -1.0  # Below every threshold; a threshold can be 0.
 
     def _select_candidates(
         self,
@@ -519,7 +521,7 @@ class HippocampalImagineEngine:
         for exp in list(experiences or []):
             if action_token:
                 exp_action = self._extract_action_id(exp)
-                if exp_action and exp_action != action_token:
+                if exp_action is None or (exp_action and exp_action != action_token):
                     continue
             exp_state = self._extract_state(exp)
             if not isinstance(exp_state, Mapping):
@@ -578,13 +580,14 @@ class HippocampalImagineEngine:
                 rewards = []
                 for exp in window:
                     exp_state = self._extract_state(exp)
-                    similarities.append(
-                        self._similarity(
-                            state_a=start_state,
-                            state_b=exp_state,
-                            value_layer=value_layer,
-                        )
+                    similarity = self._similarity(
+                        state_a=start_state,
+                        state_b=exp_state,
+                        value_layer=value_layer,
                     )
+                    if similarity < self.similarity_threshold:
+                        continue  # Compared a moment ago, lost to an error now.
+                    similarities.append(similarity)
                     rewards.append(_safe_float(getattr(exp, "reward", 0.0), 0.0))
                 similarity_mean = (
                     float(sum(similarities) / float(len(similarities)))
@@ -596,7 +599,7 @@ class HippocampalImagineEngine:
                     if rewards
                     else 0.0
                 )
-                score = float(similarity_mean + (0.25 * reward_mean))
+                score = float(similarity_mean + (0.25 * reward_mean)) if similarities else -1e6
             noise = (self.rng.random() - 0.5) * noise_scale
             scored.append((float(score + noise), str(action_id)))
 
@@ -615,7 +618,8 @@ class HippocampalImagineEngine:
             return dict(next_state)
         return None
 
-    def _extract_action_id(self, exp: Any) -> str:
+    def _extract_action_id(self, exp: Any) -> Optional[str]:
+        """An empty string: the episode has no action. ``None``: it could not be read."""
         replay_action = str(getattr(exp, "replay_action_id", "")).strip()
         if replay_action:
             return replay_action
@@ -626,7 +630,8 @@ class HippocampalImagineEngine:
                 if token.startswith("action:"):
                     return token.split(":", 1)[1]
         except Exception:
-            return ""
+            report_error("Imagined episode action", "an episode in imagination: its action was not read")
+            return None
         return ""
 
     def _state_signature(self, state: Optional[Mapping[str, Any]], value_layer: Optional[ValueLayer]) -> str:
@@ -637,7 +642,7 @@ class HippocampalImagineEngine:
             try:
                 return str(layer.encoder.encode(state))
             except Exception:
-                pass
+                report_error("Imagined state key", "the learned key of an imagined state")
         context_signature = str(state.get("context_signature", "")).strip()
         action = str(state.get("action", "")).strip()
         consequence = str(state.get("consequence", "")).strip()

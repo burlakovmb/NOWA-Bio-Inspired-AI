@@ -12,6 +12,7 @@ import math
 import random
 from typing import Any, Dict, List, Mapping, Optional
 
+from error_guard import report_error
 from simulation_utility import DEFAULT_DRIVE_UTILITY_PROFILES, compute_drive_utility_components
 
 
@@ -222,16 +223,22 @@ class ActionSelector:
 
         # 5. Prediction-layer advisory pressure
         if prediction_pressure:
+            predicted = {}
             try:
-                for action_name, pred_p in prediction_pressure.items():
-                    if action_name in pressure:
-                        pressure[action_name] += _clamp(float(pred_p), -1.0, 1.0) * 0.8
+                predicted = {
+                    action_name: _clamp(float(pred_p), -1.0, 1.0) * 0.8
+                    for action_name, pred_p in prediction_pressure.items()
+                    if action_name in pressure
+                }
             except Exception:
-                pass
+                report_error("Choice predicted pressure", "the predictions in the pressures of this choice")
+            for action_name, bias in predicted.items():
+                pressure[action_name] += bias
 
         # 6. Strategy policy modulation (if external layer provided strategy weights).
         # Expected format in action_metadata[action]["strategy_weight"] as probability [0..1].
         # Convert to centered bias relative to uniform prior so total pressure remains balanced.
+        strategy = []
         try:
             if self.actions:
                 baseline = 1.0 / float(len(self.actions))
@@ -241,11 +248,14 @@ class ActionSelector:
                         continue
                     if "strategy_weight" not in meta:
                         continue
-                    strategy_weight = _clamp(meta.get("strategy_weight", baseline), 0.0, 1.0)
+                    strategy_weight = _clamp(float(meta["strategy_weight"]), 0.0, 1.0)
                     centered = strategy_weight - baseline
-                    pressure[action_name] += centered * 0.8
+                    strategy.append((action_name, centered * 0.8))
         except Exception:
-            pass
+            report_error("Choice strategy weights", "the strategy weights in the pressures of this choice")
+            strategy = []
+        for action_name, bias in strategy:
+            pressure[action_name] += bias
 
         # NOTE: Affective and physiological modulation is applied in BG.
         # Selector output should remain cortical/cognitive competition only.

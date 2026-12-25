@@ -61,7 +61,7 @@ Without errors nothing else changes. Only `None`, `NaN` and infinity from a `rew
 | Stability of the agent, lost in the middle of a sleep | `0.0`: the slowest value learning | An agent of unknown stability learns as an unstable one |
 | State in the replay limit | None: the limit counts by the action alone | Traces that nothing tells apart share one limit |
 | Drives of a strategy | None named | An action without a predicted effect on the drives |
-| Value of an action in a choice or a plan | `0.0` | An action without a learned value, as one never tried |
+| Value of an action in a choice or a plan | `0.0`, changed in [part 3](issue-15-decision-errors.en.md) | An action without a learned value, as one never tried |
 | Exploration change after a replay | `0.0` | No signal, exploration at its baseline |
 | Chains formed in the cycle | `0` | A count for the statistics, not a parameter |
 
@@ -72,4 +72,4 @@ Without errors nothing else changes. Only `None`, `NaN` and infinity from a `rew
 - Handlers that read optional or saved data, and those of the windows and of `storage.py`.
 - Other numbers that are not finite. They raise no exception, so no handler sees them.
 - `Agent._remember_bg_outcome` and `Agent._apply_outcome_to_habits` have such handlers, but nothing calls them.
-- A swarm without `reward_fn` still gives every agent a known outcome of `0` on each tick. Part 3 makes it unknown.
+- In this part a swarm without `reward_fn` still gave every agent a known outcome of `0` on each tick. [Part 3](issue-15-decision-errors.en.md) makes it unknown.

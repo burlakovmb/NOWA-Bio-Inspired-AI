@@ -435,10 +435,10 @@ class SwarmEnvironment:
         context_events: Sequence[str],
         incoming_signals: Sequence[SocialSignal],
     ) -> Optional[float]:
-        """The reward of this tick. None when ``reward_fn`` failed or gave None: unknown, not neutral."""
+        """The reward of this tick. None is unknown, not neutral: no ``reward_fn``, or it failed or gave None."""
         fn = self.config.reward_fn
         if not callable(fn):
-            return 0.0
+            return None
 
         attempts: Tuple[Tuple[Any, ...], ...] = (
             (agent, context_events, incoming_signals, self),
