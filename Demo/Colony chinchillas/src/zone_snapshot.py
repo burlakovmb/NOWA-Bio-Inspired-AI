@@ -43,6 +43,7 @@ class ZoneSnapshot:
         self._members = members
         # Keyed by (zone, horizon) so two horizons never share one list.
         self._near: dict[tuple[str, int], list[Any]] = {}
+        self._near_ids: dict[tuple[str, int], frozenset[str]] = {}
 
     def near(self, zone: str, horizon: int = 1) -> list[Any]:
         """Animals within ``horizon`` steps of ``zone``, in colony order.
@@ -87,6 +88,18 @@ class ZoneSnapshot:
         self._near[key] = found
         return found
 
+    def near_ids(self, zone: str, horizon: int = 1) -> frozenset[str]:
+        """Ids of the animals of ``near(zone, horizon)``."""
+        key = (zone, horizon)
+        found = self._near_ids.get(key)
+        if found is None:
+            found = self._near_ids[key] = frozenset(str(animal.agent_id) for animal in self.near(zone, horizon))
+        return found
+
+    def in_zone(self, zone: str) -> list[Any]:
+        """Animals in ``zone`` itself, in colony order."""
+        return self._members.get(str(zone), [])
+
     def eaters_in(self, zone: str) -> list[Any]:
         """Animals eating in ``zone`` itself (crowding at a bowl is not shared with the next zone)."""
-        return [animal for animal in self._members.get(str(zone), []) if self.eating[str(animal.agent_id)]]
+        return [animal for animal in self.in_zone(zone) if self.eating[str(animal.agent_id)]]

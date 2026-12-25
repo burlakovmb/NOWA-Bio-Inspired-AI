@@ -3,6 +3,8 @@ from __future__ import annotations
 import json
 import random
 
+import pytest
+
 from colony_agent import ChinchillaAgent
 from colony_swarm_bridge import (
     COLONY_SWARM_VERSION,
@@ -12,6 +14,7 @@ from colony_swarm_bridge import (
     ColonySwarmBridge,
 )
 from simulation_runner import SimulationRunner
+from swarm import Position3D
 
 
 def _find_signal(signals: list[object], source_id: str):
@@ -100,6 +103,82 @@ def test_bridge_builds_each_overflow_offset_once_and_drops_it_with_the_animal(mo
     assert last in kept
     bridge.remove_agent(last)
     assert set(bridge._overflow_offsets) == kept - {last}
+
+
+def _settled_floor(count: int) -> tuple[ColonySwarmBridge, list[ChinchillaAgent]]:
+    bridge = ColonySwarmBridge(rng=random.Random(1))
+    agents = [ChinchillaAgent(sex="F", position="floor", agent_id=f"a{k:02d}") for k in range(count)]
+    for agent in agents:
+        bridge.add_agent(agent)
+    bridge.sync_positions()
+    return bridge, agents
+
+
+def _count_moves(bridge: ColonySwarmBridge, monkeypatch) -> list[str]:
+    moves: list[str] = []
+    move = bridge._swarm.move_agent
+    monkeypatch.setattr(bridge._swarm, "move_agent", lambda key, place: moves.append(key) or move(key, place))
+    return moves
+
+
+def test_bridge_sync_skips_a_settled_colony_and_still_reads_who_sleeps(monkeypatch) -> None:
+    bridge, agents = _settled_floor(3)
+    moves = _count_moves(bridge, monkeypatch)
+    agents[1].is_sleeping = True
+    bridge.sync_positions()
+    assert moves == []
+    assert [bridge._swarm._slots[agent.agent_id].is_sleeping for agent in agents] == [False, True, False]
+
+
+@pytest.mark.parametrize("change", ["zone", "gone", "come", "pushed"])
+def test_bridge_sync_runs_again_after_any_change(change: str, monkeypatch) -> None:
+    bridge, agents = _settled_floor(3)
+    first = bridge._swarm.get_position("a00")
+    if change == "zone":
+        agents[0].position = "house"
+    elif change == "gone":
+        bridge.remove_agent("a00")
+    elif change == "come":
+        bridge._swarm.add_agent(ChinchillaAgent(sex="M", position="floor", agent_id="a99"))
+    else:
+        bridge._swarm._slots["a00"].position = Position3D(first.x + 5.0, first.y, first.z)
+    moves = _count_moves(bridge, monkeypatch)
+    bridge.sync_positions()
+    assert moves
+    if change == "pushed":
+        assert bridge._swarm.get_position("a00") == first
+    if change == "gone":  # the others move up by one place
+        assert bridge._swarm.get_position("a01") == first
+
+
+def test_bridge_lists_an_animal_that_left_and_came_back_at_the_same_place() -> None:
+    bridge, _agents = _settled_floor(2)
+    guest = ChinchillaAgent(sex="M", position="house", agent_id="guest")
+    bridge.add_agent(guest)
+    bridge.remove_agent("guest")
+    bridge.add_agent(guest)
+    assert bridge._zone_occupants["house"] == ["guest"]
+
+
+def test_bridge_sync_does_not_skip_after_a_retry(monkeypatch) -> None:
+    bridge, _agents = _settled_floor(3)
+    move = bridge._swarm.move_agent
+    refused: list[str] = []
+
+    def refuse_once(key, place):
+        if not refused:
+            refused.append(key)
+            return False
+        return move(key, place)
+
+    bridge._settled = None
+    monkeypatch.setattr(bridge._swarm, "move_agent", refuse_once)
+    bridge.sync_positions()
+    assert refused
+    monkeypatch.setattr(bridge._swarm, "move_agent", move)
+    moves = _count_moves(bridge, monkeypatch)
+    bridge.sync_positions()
+    assert moves
 
 
 def test_bridge_update_signals_delivers_payload() -> None:

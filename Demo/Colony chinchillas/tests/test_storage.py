@@ -47,6 +47,17 @@ def test_storage_roundtrip_preserves_runner_and_links(tmp_path: Path) -> None:
         assert not hasattr(agent, "affect")
 
 
+def test_storage_loads_hearsay_oldest_first_and_drops_a_nan_time(tmp_path: Path) -> None:
+    storage = ColonyStorage(save_dir=tmp_path)
+    times = [5000.0, 0.0, math.nan, 4000.0]
+    known = storage._deserialize_known(
+        {"agent_id": "a", "hearsay": [{"subject_id": str(k), "time_heard": t} for k, t in enumerate(times)]}
+    )
+    assert [item.time_heard for item in known.hearsay] == [0.0, 4000.0, 5000.0]
+    known.decay(5001.0, 1.0, 1.0)
+    assert [item.time_heard for item in known.hearsay] == [4000.0, 5000.0]
+
+
 def test_storage_preserves_pending_offspring(tmp_path: Path) -> None:
     runner = SimulationRunner()
     mother = ChinchillaAgent(sex="F", is_mature=True, position="house")

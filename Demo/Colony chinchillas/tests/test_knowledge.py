@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from agent_knowledge import KnownAgent
+import random
+
+from agent_knowledge import HearsayItem, KnownAgent, confidence_factors
 from colony_agent import ChinchillaAgent
 from simulation_runner import SimulationRunner
 
@@ -103,3 +105,38 @@ def test_tc08_alarm_call_affects_known_stronger_than_unknown() -> None:
     c_delta = c.stress - c_start
     assert b_delta > c_delta
     assert b.knowledge[a.agent_id].last_seen_affect == "fearful"
+
+
+def _decay_step_by_step(known: KnownAgent, current_time: float, dt: float) -> None:
+    """The rule written out: both powers and the whole hearsay list on every call."""
+    known.position_confidence *= 0.45 ** (dt / 120.0)
+    known.memory_confidence *= 0.9999**dt
+    if current_time - known.last_seen_time > 600.0:
+        known.affinity *= 0.999
+    known.hearsay = [h for h in known.hearsay if current_time - h.time_heard < 3600.0]
+    known._recompute_relationship()
+
+
+def test_decay_is_the_written_out_rule_bit_for_bit() -> None:
+    rng = random.Random(116)
+    pair = [
+        KnownAgent("a", "a", "F", "floor", last_seen_time=0.0, affinity=0.7, familiarity=0.5) for _ in range(2)
+    ]
+    now, dropped = 0.0, 0
+    for _ in range(4000):
+        dt = rng.choice([0.1, 0.25, 1.0, 7.3])
+        now += dt
+        if rng.random() < 0.005:
+            for known in pair:
+                known.add_hearsay(HearsayItem("b", "c", "seen", time_heard=now, confidence=0.5))
+        if rng.random() < 0.002:
+            for known in pair:
+                known.last_seen_time = now
+                known.position_confidence = 1.0
+        kept = len(pair[0].hearsay)
+        pair[0].decay(now, *confidence_factors(dt))
+        _decay_step_by_step(pair[1], now, dt)
+        assert pair[0] == pair[1]
+        dropped += len(pair[0].hearsay) < kept
+    assert dropped > 5
+    assert pair[0].affinity < 0.7
