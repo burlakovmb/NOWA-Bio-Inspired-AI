@@ -4,17 +4,18 @@
 
 ## Verdict
 
-**PASS.** An error in the choice, planning, imagination or the autonomous life fails a test, and in production it is in the log. The agent does not act on a signal that nobody sent. Without errors the behaviour is the same, except for the two changes of section 3: a swarm without `reward_fn`, and a night after direct sleep cycles.
+**PASS.** An error in the choice, planning, imagination or the autonomous life fails a test, and in production it is in the log. The agent does not act on a signal that nobody sent. Without errors the behaviour is the same, except for the two changes of section 3: a swarm without `reward_fn`, and direct sleep cycles, with a night after them or without one.
 
 ## 1. Tests
 
 | Check | Result |
 | --- | --- |
 | Full suite in the fork, `NOWA_STRICT_ERRORS=1` in the core tests, five jobs ([run 51664897279](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51664897279), on `main` `47f746d`, ubuntu-latest, CPython 3.12) | 3091 passed, 12 skipped |
-| `tests/test_issue_15_decision_errors.py` | 169 passed |
-| The same file on the code of part 2 | 139 failed, 30 passed: the run without errors, three places where the error came through in another way, and 26 that check a value part 3 only keeps |
+| After the review: the full suite on the merge of #145, #146 and #147 with `main` `5274562`, Windows 11, CPython 3.12 | 3223 passed, 28 skipped, 3 failed. Two need `setarch` from Linux, the third fails on Windows on `main` too |
+| `tests/test_issue_15_decision_errors.py` | 170 passed |
+| The same file on the code of part 2 | 139 failed, 31 passed: the run without errors, three places where the error came through in another way, and 27 that check a value part 3 only keeps |
 | `tests/test_issue_15_learning_errors.py`, with the tests of the swarm and of the sleep from section 3 | 145 passed. On the code of part 2 21 of them fail |
-| Mutants of the new code: every new report removed, and 76 changes of the logic | 132 of 132 caught |
+| Mutants of the new code: every new report removed, and 78 changes of the logic | 134 of 134 caught |
 
 One existing test file changed: in `tests/test_affect_integration.py` the stand-in for the memory answered every method with a `Mock`, also `recall_signature`, which the test had not set up. The strict mode shows this error now. The stand-in has only the three methods it answers.
 
@@ -27,6 +28,7 @@ Production mode, one small agent.
 | `rank_weights` fails in a choice | The gate gets caution `0.0` | Caution `0.65`, as at rest |
 | The same for an organ marked `irreversible`, pressure `1.0` | `1.0`. With a working affect it is `0.811` | `0.675` |
 | The arbitration fails; the last uncertainty was `0.4`, the reliability `0.2` | `0.0` and `1.0` | `0.4` and `0.2` |
+| The stability of the learned actions cannot be read; the last reliability was `0.2` | The habitual mode, reliability `1.0` | The deliberative mode, `0.2`. The next arbitration goes on from this mode |
 | `compute_pressures` of `ActionSelector` fails | The step ends with the error | The step goes on without a cortical pressure, the habits and the learned values decide |
 | The basal ganglia fail in an imagined choice | Action `a` | `NO_ACTION` |
 | `get_action_effect` fails | The active drive is relieved by `0.1` | No relief expected |
@@ -60,8 +62,10 @@ In the last row only the outcomes that the host gave are left. The evidence in t
 | A direct cycle, a night | `0.047044`, `−0.024186` | `0.02751`, `−0.016371` | 2 and 6 → 1 and 3 | `0.6168` → `0.5148` |
 | Two direct cycles, a night | `0.063637`, `−0.024186` | `0.02751`, `−0.016371` | 3 and 9 → 1 and 3 | `0.728` → `0.5199` |
 | Three direct cycles, a night | `0.086057`, `−0.024186` | `0.047044`, `−0.024186` | 3 and 12 → 1 and 3 | `0.7417`, `0.845` → `0.525` |
+| A night that broke off after its two cycles, a night | `0.063637`, `−0.024186` | `0.02751`, `−0.016371` | 2 and 6 → 1 and 3 | `0.6246` → `0.5199` |
+| Four direct cycles, no night | `0.063637`, `−0.024186` | The same | 3 and 12 → 1 and 3 | `0.728`, `0.8295` → `0.5222` |
 
-Go/NoGo is the same in all four rows, before and after.
+Go/NoGo is the same in the first four rows, before and after.
 
 The first version of this change also counted the cycles of whole nights. The starting lessons of the Virtual company, which no night closes, were then left out from the second night on: 77 times in 90 days. `test_issue_96_golden.py` showed it. A whole night now ends the count, the fixture is matched, and there is a test for such a lesson.
 

@@ -459,9 +459,21 @@ def test_a_policy_of_unknown_reliability_is_not_fully_reliable(production, monke
     call(agent)
     assert agent._last_decision_arbitration_output["policy_reliability"] == 0.1
     assert agent._last_decision_arbitration_output["decision_mode"] == "DELIBERATIVE"
+    assert agent.decision_arbitrator._last_decision_mode == "DELIBERATIVE"
     agent._last_decision_arbitration_output["policy_reliability"] = 0.9
     call(agent)
     assert agent._last_decision_arbitration_output["decision_mode"] == "HABITUAL"
+    assert agent.decision_arbitrator._last_decision_mode == "HABITUAL"
+
+
+def test_an_arbitration_that_is_off_leaves_the_habits_when_the_reliability_is_lost(production, monkeypatch):
+    agent = _lived()
+    agent.decision_arbitrator.enabled = False
+    agent._last_decision_arbitration_output["policy_reliability"] = 0.1
+    _break(monkeypatch, agent, "selector.get_action_metadata")
+    _decide(agent)
+    assert agent._last_decision_arbitration_output["decision_mode"] == "HABITUAL"
+    assert agent._last_decision_arbitration_output["policy_reliability"] == 1.0
 
 
 def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):

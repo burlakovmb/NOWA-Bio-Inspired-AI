@@ -806,12 +806,14 @@ class Agent:
                 action_stability_mean=action_stability_mean,
                 causality_mean=causality_mean,
             )
-            if reliability_lost:
+            if reliability_lost and getattr(self.decision_arbitrator, "enabled", True):
                 # Without these two the arbitration answers 1: a fully reliable policy.
                 last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 1.0))
                 decision_output = {**decision_output, "policy_reliability": last_reliability}
                 if last_reliability < float(getattr(self.decision_arbitrator, "reliability_threshold", 0.0)):
                     decision_output["decision_mode"] = "DELIBERATIVE"
+                    # The next arbitration goes on from the mode of this choice.
+                    self.decision_arbitrator._last_decision_mode = "DELIBERATIVE"
         except Exception:
             report_error("Choice arbitration", "deliberation in this choice: the habits decide")
             # Nothing updated these estimates in this step.
