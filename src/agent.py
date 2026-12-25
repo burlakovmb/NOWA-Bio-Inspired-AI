@@ -38,6 +38,7 @@ from wakefulness import WakefulnessState
 from basal_ganglia import BasalGangliaGate, ActionChannel, BasalGangliaLearning, ThalamicGate, NO_ACTION
 from value_layer import ValueLayer, state_similarity
 from labile_layer import LabileLayer, PlasticityConfig
+from forward_model import ForwardModel, sensed_change
 import logging as _nowa_logging
 from hippocampal_imagine_engine import HippocampalImagineEngine, quantile
 from decision_arbitrator import DecisionArbitrator
@@ -301,6 +302,13 @@ class Agent:
         self.labile = LabileLayer(plasticity)
         self.lost_unconsolidated = 0
         self._pending_slow_affect = []
+        # What comes next and how much of it the own act brings (issue #125). A record only: no choice reads it.
+        # None switches it off.
+        self.forward_model = ForwardModel()
+        self.forward_model._stable_owner = self
+        self.last_self_attribution: Dict[str, float] = {}
+        # The stored episode whose next context has not come yet.
+        self._awaited_episode_id: Optional[str] = None
         if self.sleep_manager is not None:
             setattr(self.sleep_manager, "labile", self.labile)
             setattr(self.sleep_manager, "plasticity", self.plasticity)
@@ -1312,6 +1320,7 @@ class Agent:
                 stored_experience,
                 terminal=bool(getattr(self, "_transition_terminal", False)),
             )
+            self._sense_what_came_next(stored_experience)
 
         # Labile tags only. Stable Q is written later, by sleep replay.
         value_update = None
@@ -4196,6 +4205,34 @@ class Agent:
         self._trajectory_step = int(experience.episode_step) + 1
         if bool(terminal):
             self._trajectory_closed = True
+
+    def _sense_what_came_next(self, episode) -> None:
+        """The context of this episode is what followed the previous one (issue #125).
+
+        The previous episode keeps it for the sleep. ``last_self_attribution`` tells for each event that came or
+        went how much of it the executed act brought.
+        """
+        awaited = getattr(self, "_awaited_episode_id", None)
+        self._awaited_episode_id = None if self._trajectory_closed else getattr(episode, "episode_id", None)
+        self.last_self_attribution = {}
+        model = getattr(self, "forward_model", None)
+        memory = getattr(self.hippocampus, "experiences", None)
+        if model is None or awaited is None or not isinstance(memory, list) or len(memory) < 2:
+            return
+        # Episodes stay in the order they were lived. If the previous one is not next to this one, it is forgotten.
+        previous = memory[-2]
+        if getattr(previous, "episode_id", None) != awaited:
+            return
+        try:
+            felt = episode.context_events
+            if getattr(previous, "consequence", None) is not None:
+                felt = felt + [f"consequence:{previous.consequence.name}"]
+            previous.sensed_next_events = felt
+            self.last_self_attribution = model.attribution(
+                previous.context_events, previous.executed_action, sensed_change(previous.context_events, felt)
+            )
+        except Exception:
+            report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
 
     def _successor_bootstrap(
         self,

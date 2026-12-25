@@ -3383,10 +3383,38 @@ class SleepManager:
         if host is not None and hasattr(host, "_replay_slow_affect"):
             host._replay_slow_affect()
         self._transfer_labile_visits()
+        self._teach_forward_model()
+
+    def _teach_forward_model(self) -> None:
+        """The day teaches the forward model (issue #125): what followed each act once, and each outcome once.
+
+        ``forward_learned`` holds what the episode has taught: whether its next context, and which revision of its
+        outcome. The last act of the day has no next context yet and teaches it in the next night. Runs before the
+        cycles, which can forget episodes.
+        """
+        model = getattr(getattr(self, "_host_agent", None), "forward_model", None)
+        if model is None:
+            return
+        for exp in self.hippocampus.experiences:
+            try:
+                # What the body did. A later rating can name another action.
+                act = getattr(exp, "executed_action", None) or self._extract_action_id(exp)
+                context = getattr(exp, "context_events", None)
+                followed, learned_revision = getattr(exp, "forward_learned", (False, 0))
+                felt, revision = getattr(exp, "sensed_next_events", None), self._outcome_revision(exp)
+                if felt is not None and not followed:
+                    model.learn_change(context, act, felt)
+                    followed = True
+                    exp.forward_learned = (followed, learned_revision)
+                if revision != learned_revision:  # 0: no outcome is known
+                    model.learn_outcome(context, act, exp.td_committed_reward)
+                    exp.forward_learned = (followed, revision)
+            except Exception:
+                report_error("Sleep forward model", "what this episode teaches about the own act")
 
     def _close_night(self) -> Dict[str, int]:
         """End of a night: forget weak temporal chains and fade stable visit counts (issue #86), close the
-        cortical night (issue #112).
+        cortical night (issue #112), forget what the forward model does not use (issue #125).
 
         Runs once per deep_sleep, after the cycles, inside learning_allowed(): it rewrites stable memory.
         """
@@ -3401,6 +3429,9 @@ class SleepManager:
         if memory is not None and hasattr(memory, "close_night"):
             stats.update(memory.close_night())
         host = getattr(self, "_host_agent", None)
+        model = getattr(host, "forward_model", None)
+        if model is not None:
+            stats.update(model.close_night())
         counts = getattr(host, "_action_visit_counts", None)
         if not isinstance(counts, dict) or not counts:
             return stats

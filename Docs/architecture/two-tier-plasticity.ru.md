@@ -56,7 +56,7 @@ Guard для обучения открывает только сон. `_apply_re
 
 ## `stable_fingerprint` и `labile_snapshot`
 
-SHA-256 канонического JSON категории A: value layer, визиты, силы привычек (&gt; 0), каналы BG, кора, temporal chains, стратегии (включая `PlasticityConfig`), `slow_affect`.
+SHA-256 канонического JSON категории A: value layer, визиты, силы привычек (&gt; 0), каналы BG, кора, temporal chains, стратегии (включая `PlasticityConfig`), `slow_affect`, `forward_model` (что следует за действием и какую долю приносит оно само, issue #125).
 
 **Вне** отпечатка: лабильный слой, эпизоды, быстрый аффект, живые уровни нейромодуляторов, часы хоста.
 

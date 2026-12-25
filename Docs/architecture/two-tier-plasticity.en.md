@@ -66,6 +66,7 @@ Only the sleep path opens the guard for learning. `SleepManager._apply_replay_td
 - `temporal_chains`
 - `strategies` (external strategy weights, selector `strategy_weight` metadata, `bg_learning_rate`, neuromodulator baselines, serialized `PlasticityConfig`)
 - `slow_affect` (background, semantic emotions, emotional memory, expectations, conflict outcome stats — timestamps stripped)
+- `forward_model` (what follows an act and how much of it the act brings, issue #125)
 
 **Not** in the fingerprint: labile offsets, hippocampal episodes, fast affect state, live neuromodulator levels, host clock, RNG.
 

@@ -20,6 +20,7 @@ At the start of `deep_sleep`, **before** the usual `sleep_cycle` loop:
    - Pop labile Q/channel contribution for the episode (Q is **not** captured into stable table).
 5. Flush queued external learning hooks and replay **slow affective** statistics from waking buffers.
 6. Transfer labile visit counters into stable visit counts and reset labile visits.
+7. Teach the forward model ([#125](specs/self-model-roadmap.en.md)): each episode once with the context that followed it, and once with its outcome. It is a record: nothing in the sleep reads the model.
 
 Then `cycles` iterations of `sleep_cycle()` run (replay TD on **stable Q only**, cortex clustering, SHY BG decay/normalize, temporal chains, forget unstable, `degrade_unused`, neuromodulator sleep dynamics, SAC, etc.). Replay budgets and variance gates from PR #35 still apply.
 
@@ -27,7 +28,7 @@ Each `sleep_cycle` advances canonical affect by one slice of simulated sleep tim
 
 After all cycles, episodes in the batch are marked `consolidated = True` with `consolidated_reward` and `consolidated_revision`. A **second** sleep with no new episodes must not change stable fingerprint fields (`value_layer`, `slow_affect`, `visit_counts`, `strategies`) except SHY/down-scale side effects when cycles &gt; 0.
 
-Every `deep_sleep`, `cycles=0` included, ends with `SleepManager._close_night()`: weak temporal chains are forgotten (#86), and the cortex closes its night (`CortexMemory.close_night()`, next section).
+Every `deep_sleep`, `cycles=0` included, ends with `SleepManager._close_night()`: weak temporal chains are forgotten (#86), the cortex closes its night (`CortexMemory.close_night()`, next section), and the forward model forgets what it does not use (#125).
 
 ## Cortical forgetting (#112)
 
