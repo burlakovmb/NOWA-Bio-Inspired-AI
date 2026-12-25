@@ -302,8 +302,8 @@ class Agent:
         self.labile = LabileLayer(plasticity)
         self.lost_unconsolidated = 0
         self._pending_slow_affect = []
-        # What comes next and how much of it the own act brings (issue #125). A record only: no choice reads it.
-        # None switches it off.
+        # What comes next and how much of it the own act brings (issue #125). No choice reads it. The lessons do, with
+        # learn_by_agency. None switches it off.
         self.forward_model = ForwardModel()
         self.forward_model._stable_owner = self
         self.last_self_attribution: Dict[str, float] = {}
@@ -461,6 +461,7 @@ class Agent:
         import time
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        self._sensed_contact = ""
         if not decision_only:
             # If this step fails, a rating that follows must not reach the episode of an earlier step.
             self.last_episode_id = None
@@ -1095,6 +1096,7 @@ class Agent:
         terminal: bool = False,
         effective_modulation: dict = None,
         dt: Optional[float] = None,
+        contact_id: Optional[str] = None,
     ) -> Optional[str]:
         """Store the executed action and, when the reward is known, tag it.
 
@@ -1105,11 +1107,14 @@ class Agent:
         not changed. A later feedback call with the same reward is a no-op,
         addressed by episode id. ``dt`` advances the host clock; omitted
         ``dt`` does not read the wall clock (the paired ``step`` already did).
+        ``contact_id`` names another agent that this one perceived in contact
+        when it sensed ``context_events``. The previous episode keeps it.
         """
         if dt is not None:
             self._advance_host_clock(dt, wall_fallback=False)
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
+        self._sensed_contact = str(contact_id or "")
         self.last_episode_id = None  # see step
         context_events = list(context_events or [])
         path = Path()
@@ -3159,6 +3164,7 @@ class Agent:
         "value_next_state_snapshot",
         "value_state_key",
         "td_error_snapshot",
+        "agency",
     )
 
     def _record_known_outcome(
@@ -3262,12 +3268,13 @@ class Agent:
         if not math.isfinite(td_error):
             td_error = 0.0
         applied = {}
+        agency = self._outcome_agency(episode, float(outcome))
         if getattr(self, "labile", None) is not None and episode_id:
             applied = self.labile.apply_outcome(
                 episode_id=episode_id,
                 state_key=state_key,
                 action=action_name,
-                reward=float(outcome),
+                reward=float(outcome) * agency,
                 td_error=float(td_error),
                 now=now,
                 g_da=1.0,
@@ -4204,6 +4211,33 @@ class Agent:
         if bool(terminal):
             self._trajectory_closed = True
 
+    def _outcome_agency(self, episode, outcome: float, asleep: bool = False) -> float:
+        """Tag the episode with the share of the outcome its act answers for; return the weight of the lesson.
+
+        The outcome is judged when it is felt, by what was known then. With something new in the scene this is a guess
+        from the known cues: the tag stays open, and the night judges, when the model has learned the day.
+
+        The act is the executed one, in the context of the episode: a rating can come later, from another place and
+        under another name.
+        """
+        model = getattr(self, "forward_model", None)
+        if model is None or episode is None:
+            return 1.0
+        try:
+            agency = getattr(episode, "agency", None) if asleep else None
+            if agency is None:
+                context = getattr(episode, "context_events", None)
+                act = getattr(episode, "executed_action", None) or self._extract_action_id_from_experience(episode)
+                agency = model.agency(context, act, outcome)
+                if asleep or model.can_judge(context, act):
+                    episode.agency = agency
+                elif hasattr(episode, "agency"):
+                    del episode.agency  # of an earlier rating
+        except Exception:
+            report_error("Agent agency", "how much of this outcome the act answers for")
+            return 1.0
+        return agency if self.plasticity.learn_by_agency else 1.0
+
     def _sense_what_came_next(self, episode) -> None:
         """The context of this episode is what followed the previous one (issue #125).
 
@@ -4215,11 +4249,15 @@ class Agent:
         self.last_self_attribution = {}
         model = getattr(self, "forward_model", None)
         memory = getattr(self.hippocampus, "experiences", None)
-        if model is None or awaited is None or not isinstance(memory, list) or len(memory) < 2:
+        if awaited is None or not isinstance(memory, list) or len(memory) < 2:
             return
         # Episodes stay in the order they were lived. If the previous one is not next to this one, it is forgotten.
         previous = memory[-2]
         if getattr(previous, "episode_id", None) != awaited:
+            return
+        if getattr(self, "_sensed_contact", ""):
+            previous.contact_at_change = self._sensed_contact
+        if model is None:
             return
         try:
             felt = episode.context_events
@@ -4229,6 +4267,7 @@ class Agent:
             self.last_self_attribution = model.attribution(
                 previous.context_events, previous.executed_action, sensed_change(previous.context_events, felt)
             )
+            previous.self_attribution = self.last_self_attribution
         except Exception:
             report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
 

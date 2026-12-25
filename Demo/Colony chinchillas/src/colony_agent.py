@@ -1061,6 +1061,7 @@ class ChinchillaAgent(Agent):
             action=str(commit.get("action") or "idle"),
             reward=reward,
             context_events=list(commit.get("context") or []),
+            contact_id=commit.get("contact"),
             decided_action=None if decided is None else str(decided),
             overridden=bool(commit.get("overridden")),
             override_source=commit.get("source"),
@@ -1083,6 +1084,7 @@ class ChinchillaAgent(Agent):
             "overridden": True,
             "source": "social_exclusive",
             "context": list(context_events or []),
+            "contact": self._perceived_contact(),
             "novelty": 0.0,
             "conflict": 0.0,
             "intensity": 1.0,
@@ -1225,6 +1227,7 @@ class ChinchillaAgent(Agent):
                 action=executed,
                 reward=reward,
                 context_events=context_events,
+                contact_id=self._perceived_contact(),
                 decided_action=decided_action,
                 overridden=overridden,
                 override_source=override_source,
@@ -1254,6 +1257,7 @@ class ChinchillaAgent(Agent):
             "source": source,
             "before": dict(before) if isinstance(before, dict) else None,
             "context": list(context_events or []),
+            "contact": self._perceived_contact(),
             "novelty": float(novelty),
             "conflict": float(conflict),
             "intensity": float(intensity),
@@ -1323,6 +1327,7 @@ class ChinchillaAgent(Agent):
                 "overridden": bool(commit.get("overridden")),
                 "source": commit.get("source"),
                 "context": list(commit.get("context") or []),
+                "contact": commit.get("contact"),
                 "novelty": float(commit.get("novelty") or 0.0),
                 "conflict": float(commit.get("conflict") or 0.0),
                 "intensity": float(commit.get("intensity") or 1.0),
@@ -1392,6 +1397,7 @@ class ChinchillaAgent(Agent):
                 "overridden": bool(raw.get("overridden")),
                 "source": raw.get("source"),
                 "context": [str(item) for item in list(raw.get("context") or [])],
+                "contact": raw.get("contact"),
                 "novelty": float(raw.get("novelty") or 0.0),
                 "conflict": float(raw.get("conflict") or 0.0),
                 "intensity": float(raw.get("intensity") or 1.0),
@@ -3649,6 +3655,11 @@ class ChinchillaAgent(Agent):
         known.last_seen_time = self.sim_time
         known.position_confidence = 1.0
         known.relationship_type = "acquaintance"
+
+    def _perceived_contact(self) -> str | None:
+        """Who is in contact now, by what this animal perceives."""
+        contact = next((other for other in self.perceived_others if other.category == "contact"), None)
+        return None if contact is None else str(contact.agent_id)
 
     def _is_offer_available(self, offer_type: str) -> bool:
         return self.sim_time >= self._offer_cooldowns.get(offer_type, -1.0)
