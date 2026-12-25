@@ -4,6 +4,7 @@ import warnings
 from datetime import datetime
 
 from affect import AffectiveState
+from forward_model import ForwardModel
 from genome import GENE_REGISTRY
 from state_codec import (
     AGENT_STATE_FORMAT,
@@ -37,6 +38,10 @@ def _validate_agent_containers(agent_state):
         if not isinstance(value, expected):
             kind = "a list" if expected is list else "an object"
             raise StateFormatError(f"agent state field {key} must be {kind}")
+    try:
+        ForwardModel.from_dict(agent_state.get("forward_model"))
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError) as error:
+        raise StateFormatError("agent state field forward_model is malformed") from error
 
 
 def read_agent_state(path):
@@ -542,6 +547,10 @@ class AgentStorage:
                     "expected_lifetime_steps": getattr(agent, "expected_lifetime_steps", None),
                 }
                 agent_state["last_episode_id"] = getattr(agent, "last_episode_id", None)
+                agent_state["awaited_episode_id"] = getattr(agent, "_awaited_episode_id", None)
+                forward_model = getattr(agent, "forward_model", None)
+                if forward_model is not None:
+                    agent_state["forward_model"] = forward_model.to_dict()
                 agent_state["trajectory_seq"] = int(getattr(agent, "_trajectory_seq", 0))
                 agent_state["trajectory_step"] = int(getattr(agent, "_trajectory_step", 0))
                 agent_state["trajectory_id"] = getattr(agent, "_trajectory_id", None)
@@ -1407,6 +1416,12 @@ class AgentStorage:
 
         if agent is not None and "last_episode_id" in agent_state:
             agent.last_episode_id = agent_state.get("last_episode_id")
+        if getattr(agent, "forward_model", None) is not None:
+            # An older save has no model. The agent starts with an empty one, not with the one of its earlier life.
+            agent.forward_model = ForwardModel.from_dict(agent_state.get("forward_model"))
+            agent.forward_model._stable_owner = agent
+            agent._awaited_episode_id = agent_state.get("awaited_episode_id")
+            agent.last_self_attribution = {}
         if agent is not None and "trajectory_seq" in agent_state:
             try:
                 agent._trajectory_seq = int(agent_state.get("trajectory_seq", 0))

@@ -187,7 +187,7 @@ def restored_explicit(saved):
 
 def test_training_fills_the_sections_the_short_form_used_to_drop(trained):
     payload = stable_payload(trained)
-    assert len(payload) == 8
+    assert len(payload) == 9
     assert payload["temporal_chains"], "training produced no temporal chains; the round trip would be vacuous"
     assert payload["slow_affect"], "training produced no slow affect; the round trip would be vacuous"
 

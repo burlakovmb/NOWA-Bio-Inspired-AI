@@ -372,6 +372,11 @@ def _slow_affect_rows(agent: Any) -> dict:
     }
 
 
+def _forward_model_rows(agent: Any) -> list:
+    model = getattr(agent, "forward_model", None)
+    return model.to_dict()["rows"] if hasattr(model, "to_dict") else []
+
+
 def stable_payload(agent: Any) -> dict:
     """Canonical category-A payload.
 
@@ -388,6 +393,7 @@ def stable_payload(agent: Any) -> dict:
         "temporal_chains": _temporal_chain_rows(agent),
         "strategies": _strategy_rows(agent),
         "slow_affect": _slow_affect_rows(agent),
+        "forward_model": _forward_model_rows(agent),
     }
 
 
