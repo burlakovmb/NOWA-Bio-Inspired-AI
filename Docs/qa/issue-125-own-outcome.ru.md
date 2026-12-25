@@ -11,7 +11,8 @@ English: [issue-125-own-outcome.en.md](issue-125-own-outcome.en.md). Специ�
 | Проверка | Результат |
 | --- | --- |
 | Полный набор в форке, пять заданий ([прогон 51731803896](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51731803896), ubuntu-latest, CPython 3.12), на слиянии с `main` | 3216 прошли, 12 пропущены |
-| `tests/test_issue_125_agency.py` | 45 прошли |
+| После ревью: полный набор на слиянии #145, #146 и #147 с `main` `5274562`, Windows 11, CPython 3.12 | 3223 passed, 28 skipped, 3 failed. Двум нужен `setarch` из Linux, третий падает на Windows и на `main` |
+| `tests/test_issue_125_agency.py` | 46 прошли |
 | `Demo/Colony chinchillas/tests/test_issue_125_contact.py` | 6 прошли |
 | Мутанты нового кода | в этом прогоне поймано 66 из 67. Последний, повторную оценку под именем другого действия, ловит тест, исправленный после прогона |
 

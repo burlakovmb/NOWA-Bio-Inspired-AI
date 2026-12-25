@@ -119,10 +119,10 @@ The issue leaves ten decisions open. This phase follows the answers proposed in 
 | `contact_at_change` | The id of another agent perceived in contact when the change was sensed, if there was one. The host passes it as `contact_id`; the colony does. It needs no model |
 | `agency` | How much of the known outcome the act answers for, from 0 to 1. It is judged once for each rating: when the outcome is felt, or in the night if the scene cannot be judged before |
 
-**Agency** is `1 − anyway / max(|outcome|, 0.05 + expected)`, where only what goes in the direction of the outcome counts:
+**Agency** is `1 − anyway / max(|outcome|, 0.05 + max(expected, anyway))`, where only what goes in the direction of the outcome counts:
 
 - `anyway` is what comes whatever the agent does. For each cue it is the world part plus the least of what everything else tried there brings: other acts, or doing nothing. So an act known to hurt does not excuse another one, as long as something else shows that the pain can be avoided.
-- `expected` is what this act brings with these cues: the world part plus the weight of the act. It is at least `anyway`.
+- `expected` is what this act brings with these cues: the world part plus the weight of the act. It is less than `anyway` where everything else tried brings more than this act. Then `anyway` stands in for it, so the agency stays above `0`.
 - An outcome larger than expected is the world's only as far as it was expected anyway. The rest is the act's. So a rare strong pain is learned almost whole, also where everything is a little unpleasant.
 
 A cue met with this act only says nothing about the outcome without it and does not count. If no cue does, the agency is `1`: the act takes the outcome whole, as without the model. For this the model remembers doing nothing as tried, by the same rule as an act that changed nothing (section 4).
@@ -134,6 +134,7 @@ The act is the executed one, in the context of its episode, also when the rating
 **The setting** `PlasticityConfig.learn_by_agency` is off by default. When it is on, three lessons are scaled by the agency: the waking Go/NoGo tag, the night step of Go/NoGo, and the rate of the habits. The outcome on the episode stays what it was.
 
 - A habit keeps the sign of the real outcome. Learning it from "the outcome minus the world" was tried and spoiled the avoidance of a dangerous act: small differences around zero turned the sign over.
+- An `intent_memory` of the host whose `apply_outcome` takes no `agency` is called without it and learns the outcome whole. The log says so once.
 - The value `Q` is not scaled. It already learns from a prediction error.
 - Recall and the cortex are not scaled either. Scaling the recall gave nothing in five small worlds and made one worse.
 - Judging every outcome again at night was tried. The shared error of the night puts half of a new pain on the place. An act that had turned bad was then kept for days.

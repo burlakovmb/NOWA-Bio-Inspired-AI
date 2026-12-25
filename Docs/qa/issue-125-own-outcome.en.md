@@ -11,7 +11,8 @@ Russian: [issue-125-own-outcome.ru.md](issue-125-own-outcome.ru.md). Spec: [self
 | Check | Result |
 | --- | --- |
 | Full suite in the fork, five jobs ([run 51731803896](https://github.com/AleChief/NOWA-Bio-Inspired-AI/actions/runs/51731803896), ubuntu-latest, CPython 3.12), on the merge with `main` | 3216 passed, 12 skipped |
-| `tests/test_issue_125_agency.py` | 45 passed |
+| After the review: the full suite on the merge of #145, #146 and #147 with `main` `5274562`, Windows 11, CPython 3.12 | 3223 passed, 28 skipped, 3 failed. Two need `setarch` from Linux, the third fails on Windows on `main` too |
+| `tests/test_issue_125_agency.py` | 46 passed |
 | `Demo/Colony chinchillas/tests/test_issue_125_contact.py` | 6 passed |
 | Mutants of the new code | 66 of 67 caught in this run. The last one, a second rating under the name of another act, is caught by a test corrected after it |
 

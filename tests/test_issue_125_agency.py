@@ -379,6 +379,23 @@ def test_the_night_scales_the_channel_and_both_habits(outcome, monkeypatch):
     assert "agency" not in seen[-2] and seen[-1]["agency"] == 0.5
 
 
+def test_a_memory_of_the_host_that_takes_no_agency_still_learns(monkeypatch):
+    """It was called with an argument it does not know."""
+    lessons = []
+
+    class HostMemory:
+        def apply_outcome(self, context, intent_type, outcome, affect_gain=1.0):
+            lessons.append((intent_type, outcome))
+
+    agent = build()
+    commit(agent, "press", ["cage"], 0.8)
+    agent.sleep_manager.intent_memory = HostMemory()
+    monkeypatch.setattr(agent, "_outcome_agency", lambda *a, **kw: 0.5)
+    with learning_allowed():
+        agent.sleep_manager._apply_episode_channel_and_habit(agent.hippocampus.experiences[-1])
+    assert lessons == [("press", 0.8)]
+
+
 def test_a_habit_of_a_context_learns_at_the_share_of_the_act():
     strengths = []
     for agency in (0.0, 0.1, 1.0):

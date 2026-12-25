@@ -13,6 +13,7 @@ import math
 import random
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
+from call_compat import accepted_kwargs
 from error_guard import report_error
 from experience import Path, Event, EventType
 from temporal_chains import ChainMemory
@@ -3331,7 +3332,7 @@ class SleepManager:
                 str(action_id),
                 float(reward),
                 affect_gain=self._bounded_affect_gain(exp),
-                **({} if agency == 1.0 else {"agency": agency}),
+                **({} if agency == 1.0 else accepted_kwargs(memory.apply_outcome, {"agency": agency})),
             )
 
     def _transfer_labile_visits(self) -> None:
