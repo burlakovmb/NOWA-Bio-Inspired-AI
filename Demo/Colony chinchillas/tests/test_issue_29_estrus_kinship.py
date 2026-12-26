@@ -6,7 +6,6 @@ from pathlib import Path
 
 import pytest
 
-from agent_knowledge import KnownAgent
 from colony_agent import ChinchillaAgent
 from colony_storage import ColonyStorage
 from config_colony import HEAT_CYCLE_LENGTH_S, MATURITY_AGE_S
@@ -24,25 +23,6 @@ def _assert_phase_matches_elapsed(cycle: HeatCycle) -> None:
     probe.update(0.0)
     assert cycle.phase == probe.phase
     assert cycle.value == pytest.approx(probe.value)
-
-
-def _known(
-    observer: ChinchillaAgent,
-    target: ChinchillaAgent,
-    *,
-    affinity: float,
-    relation: str = "acquaintance",
-) -> None:
-    observer.knowledge[target.agent_id] = KnownAgent(
-        agent_id=target.agent_id,
-        name=target.name,
-        sex=target.sex,
-        last_seen_position=target.position,
-        last_seen_time=observer.sim_time,
-        familiarity=0.7,
-        affinity=affinity,
-        relationship_type=relation,
-    )
 
 
 def _force_estrus(female: ChinchillaAgent) -> None:
@@ -63,6 +43,71 @@ def _mount(male: ChinchillaAgent, female: ChinchillaAgent):
 def _allogroom(sender: ChinchillaAgent, target: ChinchillaAgent):
     offer = SocialOffer("allogroom", sender.agent_id, sender.get_public_state(), 0.4)
     return target.receive_social_offer(offer)
+
+
+def _sniff(sender: ChinchillaAgent, target: ChinchillaAgent):
+    return sender.send_social_offer("sniff_greet", target)
+
+
+def _raise_affinity(left: ChinchillaAgent, right: ChinchillaAgent, affinity: float) -> None:
+    left.knowledge[right.agent_id].affinity = affinity
+    right.knowledge[left.agent_id].affinity = affinity
+
+
+def _assert_bidirectional_kin(left: ChinchillaAgent, right: ChinchillaAgent) -> None:
+    assert left.knowledge[right.agent_id].relationship_type == "kin"
+    assert right.knowledge[left.agent_id].relationship_type == "kin"
+
+
+def _force_opposite_sex_pair(
+    first: ChinchillaAgent,
+    second: ChinchillaAgent,
+) -> tuple[ChinchillaAgent, ChinchillaAgent]:
+    if first.sex == "M" and second.sex == "F":
+        male, female = first, second
+    elif first.sex == "F" and second.sex == "M":
+        male, female = second, first
+    else:
+        # Keep a mature parent unchanged; flip the younger animal.
+        younger, older = (first, second) if first.age <= second.age else (second, first)
+        if older.sex == "F":
+            younger.sex = "M"
+            younger.heat_cycle = None
+            male, female = younger, older
+        else:
+            younger.sex = "F"
+            younger.heat_cycle = HeatCycle()
+            male, female = older, younger
+    male.is_mature = True
+    female.is_mature = True
+    male.energy = 0.9
+    _force_estrus(female)
+    return male, female
+
+
+def _assert_sniff_keeps_kin_and_blocks_mount(
+    left: ChinchillaAgent,
+    right: ChinchillaAgent,
+    colony: list[ChinchillaAgent],
+) -> None:
+    _assert_bidirectional_kin(left, right)
+    male, female = _force_opposite_sex_pair(left, right)
+    male.colony = colony
+    female.colony = colony
+    greet = _sniff(male, female)
+    assert greet is not None
+    assert greet.accepted is True
+    _assert_bidirectional_kin(male, female)
+    reverse = _sniff(female, male)
+    assert reverse is not None
+    assert reverse.accepted is True
+    _assert_bidirectional_kin(male, female)
+    _raise_affinity(male, female, 0.8)
+    blocked = _mount(male, female)
+    assert blocked is not None
+    assert blocked.accepted is False
+    assert blocked.reason == "kin"
+    assert female.is_pregnant is False
 
 
 def test_heat_cycle_default_elapsed_stays_zero() -> None:
@@ -190,6 +235,10 @@ def test_full_siblings_are_kin_and_block_mating_but_not_allogroom(monkeypatch) -
 
     assert first.knowledge[second.agent_id].relationship_type == "kin"
     assert second.knowledge[first.agent_id].relationship_type == "kin"
+    assert first.knowledge[second.agent_id].familiarity >= 0.45
+    assert second.knowledge[first.agent_id].familiarity >= 0.45
+    assert first.knowledge[second.agent_id].affinity >= 0.20
+    assert second.knowledge[first.agent_id].affinity >= 0.20
 
     later = mother._create_offspring(father)
     colony.append(later)
@@ -205,8 +254,7 @@ def test_full_siblings_are_kin_and_block_mating_but_not_allogroom(monkeypatch) -
         sister.heat_cycle = HeatCycle()
     _force_estrus(sister)
     brother.energy = 0.9
-    _known(sister, brother, affinity=0.8, relation="kin")
-    _known(brother, sister, affinity=0.8, relation="kin")
+    _raise_affinity(sister, brother, 0.8)
     sister.colony = colony
     brother.colony = colony
 
@@ -274,14 +322,141 @@ def test_living_grandparents_are_kin_and_block_mount_dead_are_skipped() -> None:
     for elder in (grandma, grandpa, paternal_grandma):
         assert child.knowledge[elder.agent_id].relationship_type == "kin"
         assert elder.knowledge[child.agent_id].relationship_type == "kin"
+        assert child.knowledge[elder.agent_id].familiarity >= 0.45
+        assert elder.knowledge[child.agent_id].familiarity >= 0.45
+        assert child.knowledge[elder.agent_id].affinity >= 0.20
+        assert elder.knowledge[child.agent_id].affinity >= 0.20
     assert maternal_dead.agent_id not in child.knowledge
 
     child.sex = "F"
     child.heat_cycle = HeatCycle()
     _force_estrus(child)
     grandpa.energy = 0.9
-    _known(child, grandpa, affinity=0.8, relation="kin")
+    _raise_affinity(child, grandpa, 0.8)
     blocked = _mount(grandpa, child)
     assert blocked is not None
     assert blocked.accepted is False
     assert blocked.reason == "kin"
+
+
+def test_siblings_keep_kin_after_sniff_greet_and_block_mount(monkeypatch) -> None:
+    monkeypatch.setattr("colony_agent.choose_litter_size", lambda rng=None: 2)
+    mother = ChinchillaAgent(sex="F", is_mature=True, rng_seed=81)
+    father = ChinchillaAgent(sex="M", is_mature=True, rng_seed=82)
+    colony = [mother, father]
+    mother.colony = colony
+    father.colony = colony
+
+    mother.is_pregnant = True
+    mother._current_mate_id = father.agent_id
+    mother._give_birth()
+    litter = list(mother.pending_offspring_list)
+    mother.pending_offspring_list.clear()
+    colony.extend(litter)
+    for agent in colony:
+        agent.colony = colony
+    assert len(litter) >= 2
+
+    _assert_sniff_keeps_kin_and_blocks_mount(litter[0], litter[1], colony)
+
+
+def test_grandparents_keep_kin_after_sniff_greet_and_block_mount() -> None:
+    grandma = ChinchillaAgent(sex="F", is_mature=True, rng_seed=91)
+    grandpa = ChinchillaAgent(sex="M", is_mature=True, rng_seed=92)
+    mother = ChinchillaAgent(
+        sex="F",
+        is_mature=True,
+        rng_seed=93,
+        parents=(grandma.agent_id, grandpa.agent_id),
+    )
+    father = ChinchillaAgent(sex="M", is_mature=True, rng_seed=94)
+    colony = [grandma, grandpa, mother, father]
+    for agent in colony:
+        agent.colony = colony
+
+    child = mother._create_offspring(father)
+    colony.append(child)
+    child.colony = colony
+
+    _assert_sniff_keeps_kin_and_blocks_mount(child, grandpa, colony)
+    _assert_bidirectional_kin(child, grandma)
+    greet = _sniff(child, grandma)
+    assert greet is not None
+    assert greet.accepted is True
+    _assert_bidirectional_kin(child, grandma)
+
+
+def test_parent_offspring_keep_kin_after_sniff_greet_and_block_mount() -> None:
+    mother = ChinchillaAgent(sex="F", is_mature=True, rng_seed=101)
+    father = ChinchillaAgent(sex="M", is_mature=True, rng_seed=102)
+    colony = [mother, father]
+    mother.colony = colony
+    father.colony = colony
+
+    child = mother._create_offspring(father)
+    colony.append(child)
+    child.colony = colony
+
+    for parent in (mother, father):
+        _assert_bidirectional_kin(child, parent)
+        greet = _sniff(child, parent)
+        assert greet is not None
+        assert greet.accepted is True
+        _assert_bidirectional_kin(child, parent)
+        reverse = _sniff(parent, child)
+        assert reverse is not None
+        assert reverse.accepted is True
+        _assert_bidirectional_kin(child, parent)
+        if {child.sex, parent.sex} == {"M", "F"}:
+            male, female = _force_opposite_sex_pair(child, parent)
+            _raise_affinity(male, female, 0.8)
+            blocked = _mount(male, female)
+            assert blocked is not None
+            assert blocked.accepted is False
+            assert blocked.reason == "kin"
+            assert female.is_pregnant is False
+
+
+def test_live_runner_ticks_keep_sibling_kin_and_block_mount(monkeypatch) -> None:
+    monkeypatch.setattr("colony_agent.choose_litter_size", lambda rng=None: 2)
+    runner = SimulationRunner(seed=29)
+    mother = ChinchillaAgent(sex="F", is_mature=True, position="floor", rng_seed=111)
+    father = ChinchillaAgent(sex="M", is_mature=True, position="floor", rng_seed=112)
+    runner.add_agent(mother)
+    runner.add_agent(father)
+
+    mother.is_pregnant = True
+    mother._current_mate_id = father.agent_id
+    mother._give_birth()
+    litter = list(mother.pending_offspring_list)
+    mother.pending_offspring_list.clear()
+    assert len(litter) >= 2
+    first, second = litter[0], litter[1]
+    for kit in litter:
+        kit.position = "floor"
+        runner.add_agent(kit)
+
+    _assert_bidirectional_kin(first, second)
+    first.social_drive = 0.95
+    second.social_drive = 0.95
+    for _ in range(90):
+        first.position = "floor"
+        second.position = "floor"
+        mother.position = "floor"
+        father.position = "floor"
+        runner.tick(1.0)
+
+    _assert_bidirectional_kin(first, second)
+    sibling_episodes = [
+        episode.interaction_type
+        for episode in first.knowledge[second.agent_id].interaction_history
+    ]
+    assert sibling_episodes
+
+    male, female = _force_opposite_sex_pair(first, second)
+    _raise_affinity(male, female, 0.8)
+    blocked = _mount(male, female)
+    assert blocked is not None
+    assert blocked.accepted is False
+    assert blocked.reason == "kin"
+    assert female.is_pregnant is False

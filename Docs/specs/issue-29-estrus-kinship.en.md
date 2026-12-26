@@ -25,10 +25,10 @@ The draw uses the agent RNG, so a fixed seed stays deterministic (#14). `ColonyS
 
 On birth, `_create_offspring` marks bidirectional `relationship_type = "kin"`:
 
-- **Siblings / half-siblings:** living agents in `colony` and kits already in `pending_offspring_list` whose `parents` share a non-empty mother or father id. Existing `KnownAgent.affinity` is kept.
-- **Grandparents:** non-empty ids from `mother.parents` and `father.parents`, if that agent is alive in the colony.
+- **Siblings / half-siblings:** living agents in `colony` and kits already in `pending_offspring_list` whose `parents` share a non-empty mother or father id. `_mark_kin_pair` raises `familiarity` to at least `0.45` and `affinity` to at least `0.20`, without lowering higher existing values.
+- **Grandparents:** non-empty ids from `mother.parents` and `father.parents`, if that agent is alive in the colony. The same `familiarity` / `affinity` floors apply.
 
-Iteration is list order, not a hash `set`. Existing kin gates on `mount_display` (`_choose_social_offer`, `receive_social_offer`, `_can_initiate_offer`) block mating with siblings, half-siblings, and grandparents. `allogroom`, `play`, and `sniff_greet` stay available.
+Iteration is list order, not a hash `set`. Existing kin gates on `mount_display` (`_choose_social_offer`, `receive_social_offer`, `_can_initiate_offer`) block mating with siblings, half-siblings, grandparents, and parent–offspring. `allogroom`, `play`, and `sniff_greet` stay available. `relationship_type == "kin"` is sticky: `sniff_greet`, `_initiate_meeting`, `mount_display`, and `_start_pregnancy` never overwrite it with `acquaintance`, `stranger`, `friend`, or `mate`.
 
 ## 3. Tests
 
@@ -40,3 +40,5 @@ Iteration is list order, not a hash `set`. Existing kin gates on `mount_display`
 - Storage round-trip keeps heat-cycle fields, `parents`, and `kin`.
 - Full siblings (same litter and later litter) and half-siblings are bidirectional `kin`; `mount_display` is blocked, `allogroom` is not.
 - Living grandparents are bidirectional `kin` and block `mount_display`; dead relatives are skipped.
+- After birth, an explicit `sniff_greet` (`send_social_offer` / `receive_social_offer`) keeps `kin` on both sides for siblings, grandparents, and parent–offspring; with estrus and `affinity = 0.8`, `mount_display` is still rejected with `reason == "kin"`.
+- A short `SimulationRunner.tick(1.0)` run with siblings in one zone keeps `kin` after live social interactions and still blocks `mount_display`.

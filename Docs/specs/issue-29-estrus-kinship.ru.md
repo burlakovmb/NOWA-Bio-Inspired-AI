@@ -25,10 +25,10 @@
 
 При рождении `_create_offspring` двусторонне ставит `relationship_type = "kin"`:
 
-- **Сиблинги / полусиблинги:** живые агенты в `colony` и детёныши, уже лежащие в `pending_offspring_list`, у которых `parents` пересекается по непустому id матери или отца. Существующий `KnownAgent.affinity` сохраняется.
-- **Бабушки и дедушки:** непустые id из `mother.parents` и `father.parents`, если агент жив и есть в колонии.
+- **Сиблинги / полусиблинги:** живые агенты в `colony` и детёныши, уже лежащие в `pending_offspring_list`, у которых `parents` пересекается по непустому id матери или отца. `_mark_kin_pair` поднимает `familiarity` минимум до `0.45` и `affinity` минимум до `0.20`, не затирая более высокие существующие значения.
+- **Бабушки и дедушки:** непустые id из `mother.parents` и `father.parents`, если агент жив и есть в колонии. Действуют те же пороги `familiarity` / `affinity`.
 
-Обход идёт по спискам, без hash-`set`. Существующие kin-gates для `mount_display` (`_choose_social_offer`, `receive_social_offer`, `_can_initiate_offer`) блокируют спаривание с сиблингами, полусиблингами и бабушками/дедушками. `allogroom`, `play` и `sniff_greet` остаются доступны.
+Обход идёт по спискам, без hash-`set`. Существующие kin-gates для `mount_display` (`_choose_social_offer`, `receive_social_offer`, `_can_initiate_offer`) блокируют спаривание с сиблингами, полусиблингами, бабушками/дедушками и парой родитель–потомок. `allogroom`, `play` и `sniff_greet` остаются доступны. `relationship_type == "kin"` липкий: `sniff_greet`, `_initiate_meeting`, `mount_display` и `_start_pregnancy` никогда не перезаписывают его в `acquaintance`, `stranger`, `friend` или `mate`.
 
 ## 3. Тесты
 
@@ -40,3 +40,5 @@
 - Round-trip хранилища сохраняет поля цикла, `parents` и `kin`.
 - Полные сиблинги (один помёт и следующий) и полусиблинги двусторонне `kin`; `mount_display` блокируется, `allogroom` — нет.
 - Живые бабушки/дедушки двусторонне `kin` и блокируют `mount_display`; мёртвые родственники пропускаются.
+- После рождения явный `sniff_greet` (`send_social_offer` / `receive_social_offer`) сохраняет `kin` с обеих сторон у сиблингов, бабушек/дедушек и пары родитель–потомок; при эструсе и `affinity = 0.8` `mount_display` по-прежнему отклоняется с `reason == "kin"`.
+- Короткий прогон `SimulationRunner.tick(1.0)` с сиблингами в одной зоне сохраняет `kin` после живых социальных взаимодействий и по-прежнему блокирует `mount_display`.

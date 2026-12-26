@@ -3797,7 +3797,8 @@ class ChinchillaAgent(Agent):
         if offer_type == "sniff_greet":
             known.familiarity = _clamp(known.familiarity + 0.2, 0.0, 1.0)
             known.affinity = _clamp(known.affinity + 0.07, -1.0, 1.0)
-            known.relationship_type = "acquaintance"
+            if known.relationship_type != "kin":
+                known.relationship_type = "acquaintance"
 
         elif offer_type == "allogroom":
             known.affinity = _clamp(known.affinity + (0.05 if initiator else 0.08), -1.0, 1.0)
@@ -3819,7 +3820,8 @@ class ChinchillaAgent(Agent):
 
         elif offer_type == "mount_display":
             known.is_mate = True
-            known.relationship_type = "mate"
+            if known.relationship_type != "kin":
+                known.relationship_type = "mate"
             known.affinity = _clamp(known.affinity + (0.11 if initiator else 0.14), -1.0, 1.0)
             known.familiarity = _clamp(known.familiarity + 0.08, 0.0, 1.0)
             self._apply_affect_impulse(valence=0.08, arousal=0.06, attachment=0.1, intensity=0.6)
@@ -3945,7 +3947,8 @@ class ChinchillaAgent(Agent):
         known.last_seen_position = public.position
         known.last_seen_time = self.sim_time
         known.position_confidence = 1.0
-        known.relationship_type = "acquaintance"
+        if known.relationship_type != "kin":
+            known.relationship_type = "acquaintance"
 
     def _perceived_contact(self) -> str | None:
         """Who is in contact now, by what this animal perceives."""
@@ -4239,7 +4242,8 @@ class ChinchillaAgent(Agent):
         known = self.knowledge.get(male_id)
         if known is not None:
             known.is_mate = True
-            known.relationship_type = "mate"
+            if known.relationship_type != "kin":
+                known.relationship_type = "mate"
         if self.heat_cycle is not None:
             self.heat_cycle.apply_mating()
 
@@ -4416,8 +4420,12 @@ class ChinchillaAgent(Agent):
             return
         known_lr = left._ensure_known(right.agent_id, right.get_public_state())
         known_lr.relationship_type = "kin"
+        known_lr.familiarity = max(known_lr.familiarity, 0.45)
+        known_lr.affinity = max(known_lr.affinity, 0.20)
         known_rl = right._ensure_known(left.agent_id, left.get_public_state())
         known_rl.relationship_type = "kin"
+        known_rl.familiarity = max(known_rl.familiarity, 0.45)
+        known_rl.affinity = max(known_rl.affinity, 0.20)
 
     def _link_birth_kinship(
         self,
