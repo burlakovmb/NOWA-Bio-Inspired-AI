@@ -17,7 +17,7 @@ from sensor_system import ADJACENCY, ZONE_DISTANCE, ZONE_INDEX, ZONES
 
 
 class ZoneSnapshot:
-    def __init__(self, animals: list[Any]) -> None:
+    def __init__(self, animals: list[Any], scent_marks: list[Any] | None = None) -> None:
         self.order: list[Any] = list(animals)
         self.index: dict[str, int] = {}
         self.by_id: dict[str, Any] = {}
@@ -25,6 +25,7 @@ class ZoneSnapshot:
         self.public: dict[str, Any] = {}
         self.eating: dict[str, bool] = {}
         self.alarm_event: dict[str, int] = {}  # animal id -> event id, only for animals calling now
+        self.contact_call_event: dict[str, int] = {}  # animal id -> event id, only for animals chirping now
         members: dict[str, list[Any]] = {}
         for position, animal in enumerate(self.order):
             animal_id = str(animal.agent_id)
@@ -39,8 +40,17 @@ class ZoneSnapshot:
             # Asking every animal once per tick also samples its stress once per tick for the alarm rise.
             if animal._is_emitting_alarm():
                 self.alarm_event[animal_id] = int(getattr(animal, "_alarm_event_id", 0))
+            emit_contact = getattr(animal, "_is_emitting_contact_call", None)
+            if callable(emit_contact) and emit_contact():
+                self.contact_call_event[animal_id] = int(getattr(animal, "_contact_event_id", 0))
             members.setdefault(zone, []).append(animal)
         self._members = members
+        copied: list[dict[str, Any]] = []
+        if isinstance(scent_marks, list):
+            for item in scent_marks:
+                if isinstance(item, dict):
+                    copied.append(dict(item))
+        self.scent_marks = copied
         # Keyed by (zone, horizon) so two horizons never share one list.
         self._near: dict[tuple[str, int], list[Any]] = {}
         self._near_ids: dict[tuple[str, int], frozenset[str]] = {}

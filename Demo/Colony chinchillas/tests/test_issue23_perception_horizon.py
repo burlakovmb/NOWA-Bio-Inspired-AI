@@ -1,7 +1,7 @@
 """``dr_perception_radius_factor`` is a zone-graph horizon (issue #23, C3).
 
 Horizon 1 is the previous neighbour radius. Known animals outside that
-horizon stay in perception as distant. Fear still spreads only on contact.
+horizon stay in memory and are not perceived directly. Fear still spreads only on contact.
 """
 
 from __future__ import annotations
@@ -149,7 +149,8 @@ def test_known_animal_past_the_horizon_stays_distant() -> None:
             listener._zone_snapshot = ZoneSnapshot(colony)
         categories = _categories(listener, colony)
         listener._zone_snapshot = None
-        assert categories["far"] == "distant"
+        assert "far" not in categories
+        assert "far" in listener.knowledge
         assert categories["two"] == "nearby"
 
 

@@ -71,6 +71,7 @@ class ColonyStorage:
                 "death_log": list(getattr(runner, "_death_log", [])),
             },
             "resources": self._serialize_resources(runner.resources),
+            "scent_marks": self._serialize_scent_marks(getattr(runner, "scent_marks", [])),
             "agents": [self._serialize_agent(agent) for agent in runner.agents],
         }
 
@@ -122,6 +123,7 @@ class ColonyStorage:
                 normalized["recorded_at_utc"] = str(item.get("recorded_at_utc", ""))
             runner._death_log.append(normalized)
         runner.resources = self._deserialize_resources(payload.get("resources", {}))
+        runner.scent_marks = self._deserialize_scent_marks(payload.get("scent_marks"))
 
         agents_raw = payload.get("agents", []) or []
         runner.agents = []
@@ -175,6 +177,37 @@ class ColonyStorage:
             "last_refill_time": _f(resources.last_refill_time, 0.0),
         }
 
+    def _serialize_scent_marks(self, marks: object) -> list[dict[str, Any]]:
+        serialized: list[dict[str, Any]] = []
+        if not isinstance(marks, list):
+            return serialized
+        for item in marks:
+            if not isinstance(item, dict):
+                continue
+            sender = str(item.get("sender_id", "") or "")
+            zone = str(item.get("zone", "") or "")
+            if not sender or not zone:
+                continue
+            created = _f(item.get("created_at", 0.0), 0.0)
+            strength = _f(item.get("strength", 1.0), 1.0)
+            if not math.isfinite(created) or not math.isfinite(strength):
+                continue
+            serialized.append(
+                {
+                    "sender_id": sender,
+                    "scent_signature": str(item.get("scent_signature", "") or ""),
+                    "zone": zone,
+                    "created_at": created,
+                    "strength": strength,
+                }
+            )
+        return serialized
+
+    def _deserialize_scent_marks(self, payload: object) -> list[dict[str, Any]]:
+        """Active zone marks. Missing or malformed payloads load as an empty list."""
+        marks = self._serialize_scent_marks(payload if isinstance(payload, list) else [])
+        return [item for item in marks if float(item.get("strength", 0.0)) > 0.0]
+
     def _deserialize_resources(self, payload: dict[str, Any]) -> SharedResources:
         return SharedResources(
             food_pellets=_f(payload.get("food_pellets", 1.0), 1.0),
@@ -222,6 +255,7 @@ class ColonyStorage:
                 "body_step_carry": _f(getattr(agent, "_body_step_carry", 0.0)),
                 "sleep_entered_by_need": bool(getattr(agent, "_sleep_entered_by_need", False)),
                 "alarm": agent._export_alarm_state(),
+                "contact_call": agent._export_contact_call_state(),
                 "pending_offer": self._serialize_pending_offer(agent.pending_offer),
                 "physiology_as_policy": bool(getattr(agent, "physiology_as_policy", True)),
             },
@@ -345,6 +379,9 @@ class ColonyStorage:
             agent._restore_alarm_state(runtime.get("alarm"))
         else:
             agent._anchor_alarm_stress()
+        # Missing on saves from before contact calls were stored.
+        if "contact_call" in runtime:
+            agent._restore_contact_call_state(runtime.get("contact_call"))
 
         agent.is_pregnant = bool(reproduction.get("is_pregnant", False))
         agent.gestation_timer = _f(reproduction.get("gestation_timer", 0.0), 0.0)

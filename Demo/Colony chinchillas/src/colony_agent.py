@@ -184,6 +184,27 @@ FEAR_CONTAGION_CONFLICT = 0.1
 FEAR_CONTAGION_FLOOR = 0.3
 FEAR_CONTAGION_EXPOSURE_TAU_S = 120.0
 FEAR_CONTAGION_RECOVERY_TAU_S = 120.0
+# Contact / greeting chirp (issue #121). A short bout, then a pause, so a
+# 0.25 s tick cannot retrigger and every neighbour of that bout hears it once.
+CONTACT_CALL_REFRACTORY_S = 8.0
+CONTACT_CALL_AUDIBLE_S = 2.0
+# Mild soothing. Smaller than a bark. Sight does not apply this impulse, so a
+# heard bout still soothes once even when the sender is already in view.
+CONTACT_CALL_KNOWN_STRESS = -0.06
+CONTACT_CALL_UNKNOWN_STRESS = -0.03
+CONTACT_CALL_KNOWN_VALENCE = 0.04
+CONTACT_CALL_UNKNOWN_VALENCE = 0.02
+CONTACT_CALL_IMPULSE_INTENSITY = 0.35
+CONTACT_CALL_SLEEP_HEARING_GAIN = 0.35
+# A fearful animal does not keep the group contact call going.
+CONTACT_CALL_STRESS_MAX = 0.60
+# Zone scent marks (issue #121). Own zone only; strength halves every half-life
+# of simulated time and the mark is dropped below the floor.
+SCENT_MARK_REFRACTORY_S = 10.0
+SCENT_HALF_LIFE_S = 60.0
+SCENT_MIN_STRENGTH = 0.10
+SCENT_INITIAL_STRENGTH = 1.0
+SCENT_POSITION_CONFIDENCE = 0.45
 # Food is not an exclusive lock. Crowding is another animal already eating in
 # this bowl zone. One extra eater, then the same again for each further one.
 BOWL_CROWD_CONFLICT = 0.15
@@ -270,6 +291,28 @@ def _reproduction_snapshot(agent: object, genome_distance: float | None) -> dict
     }
 
 
+def scent_mark_current_strength(mark: object, now: float) -> float:
+    """Remaining strength of a zone scent mark at simulated time ``now``."""
+    if not isinstance(mark, dict):
+        return 0.0
+    initial = _coerce_finite(mark.get("strength"), SCENT_INITIAL_STRENGTH)
+    created = _coerce_finite(mark.get("created_at"), 0.0)
+    age = max(0.0, float(now) - created)
+    if SCENT_HALF_LIFE_S <= 0.0:
+        return max(0.0, initial)
+    return max(0.0, initial * (0.5 ** (age / SCENT_HALF_LIFE_S)))
+
+
+def prune_scent_marks(marks: list, now: float) -> None:
+    """Drop marks whose strength at ``now`` is below the floor. Mutates ``marks``."""
+    kept = [
+        mark
+        for mark in marks
+        if isinstance(mark, dict) and scent_mark_current_strength(mark, now) + 1e-12 >= SCENT_MIN_STRENGTH
+    ]
+    marks[:] = kept
+
+
 def _coerce_finite(value: object, default: float = 0.0) -> float:
     try:
         casted = float(value)  # host state is untyped
@@ -339,6 +382,7 @@ class ChinchillaAgent(Agent):
 
     _name_index = 0
     _zone_snapshot = None  # class default, so an animal restored without __init__ still reads "no snapshot"
+    _scent_marks = None  # shared colony list from the runner, or None outside one
     _generation_name_counters: dict[int, int] = {}
     _formatted_name_pattern = re.compile(
         r"^G(?P<generation>[0-9]+)A(?P<index>[0-9]+)(?:S(?P<sex>[MFU]))?$"
@@ -459,8 +503,10 @@ class ChinchillaAgent(Agent):
 
         self.knowledge: dict[str, KnownAgent] = {}
         self.perceived_others: list[PerceivedOther] = []
+        self.perceived_scent_marks: list[dict[str, object]] = []
         # The runner's snapshot of the colony for the current tick (zone_snapshot.ZoneSnapshot), or None outside one.
         self._zone_snapshot = None
+        self._scent_marks = None
 
         self.is_mature: bool = (age >= MATURITY_AGE_S) if is_mature is None else is_mature
         self.heat_cycle: HeatCycle | None = HeatCycle() if sex == "F" and self.is_mature else None
@@ -583,6 +629,17 @@ class ChinchillaAgent(Agent):
         # a save that predates the field.
         self._fear_contagion: dict[str, tuple[float, float]] = {}
         self._alarm_heard_this_tick: bool = False
+        # Contact-call bout state. Defaults are safe for a save that predates them.
+        self._contact_call_open: bool = False
+        self._contact_event_id: int = 0
+        self._contact_event_until: float = 0.0
+        self._contact_refractory_until: float = 0.0
+        self._contact_emit_count: int = 0
+        self._contact_heard: dict[str, int] = {}
+        self._contact_heard_this_tick: bool = False
+        self._scent_refractory_until: float = 0.0
+        self._scent_emit_count: int = 0
+        self._last_scent_mark: dict[str, object] | None = None
         self.unconditioned_reflexes: tuple[UnconditionedReflex, ...] = (
             self.behavior_profile.unconditioned_reflexes
         )
@@ -1764,13 +1821,16 @@ class ChinchillaAgent(Agent):
         return bias
 
     def _social_policy_bias(self) -> float:
-        if not self.perceived_others:
-            return 0.0
-        bias = 0.2
-        if any(item.category in {"contact", "nearby", "unknown_nearby"} for item in self.perceived_others):
-            bias += 0.25
-        if self._courtship_target() is not None:
-            bias += 0.65
+        bias = 0.0
+        if self.perceived_others:
+            bias = 0.2
+            if any(item.category in {"contact", "nearby", "unknown_nearby"} for item in self.perceived_others):
+                bias += 0.25
+            if self._courtship_target() is not None:
+                bias += 0.65
+        if self.perceived_scent_marks:
+            # A fresh mark in this zone is a cue that a companion was here.
+            bias += 0.08
         return bias
 
     def _mating_compatibility(self, other: "ChinchillaAgent") -> float | None:
@@ -2890,7 +2950,9 @@ class ChinchillaAgent(Agent):
         return 1
 
     def _perceive(self) -> None:
+        self._maybe_leave_scent_mark()
         self.perceived_others = []
+        self.perceived_scent_marks = []
         horizon = self._perception_horizon()
         for other, public in self._perception_candidates():
             known = self.knowledge.get(other.agent_id)
@@ -2906,7 +2968,8 @@ class ChinchillaAgent(Agent):
                     known.last_seen_time = self.sim_time
                     known.position_confidence = max(known.position_confidence, 0.85)
                 else:
-                    category = "distant"
+                    # Known animals past the horizon stay in memory only.
+                    continue
                 known.last_seen_affect = public.affect_tone
                 self.perceived_others.append(PerceivedOther(other.agent_id, category, public, known))
             elif within_zone_horizon(self.position, public.position, horizon):
@@ -2914,24 +2977,32 @@ class ChinchillaAgent(Agent):
                     PerceivedOther(other.agent_id, "unknown_nearby", public, None)
                 )
         self._perceive_alarm_calls()
+        self._perceive_contact_calls()
+        self._perceive_scent_marks()
 
     def _perception_candidates(self) -> list[tuple["ChinchillaAgent", object]]:
         """(animal, public state) for every animal this one may perceive, in colony order.
 
-        Perceived are the animals inside this animal's zone horizon and every known animal wherever it is. Known
-        animals are added even when they stand outside the horizon. With the runner's tick snapshot, animals inside
-        the horizon come from ``ZoneSnapshot.near`` and known animals are added from the snapshot, with the public
-        state recorded at the start of the tick. Without a snapshot, the candidates are a scan of the colony.
+        Perceived are the animals inside this animal's zone horizon. A known animal
+        outside the horizon stays in ``self.knowledge`` and is not a direct candidate.
+        With the runner's tick snapshot, animals inside the horizon come from
+        ``ZoneSnapshot.near`` with the public state recorded at the start of the tick.
+        Without a snapshot, the candidates are a scan of the colony filtered by the
+        same horizon.
         """
         snapshot = self._zone_snapshot
+        horizon = self._perception_horizon()
         if snapshot is None:
-            return [(other, other.get_public_state()) for other in self.colony if other is not self]
-        near = snapshot.near_ids(self.position, self._perception_horizon())
-        knowledge = self.knowledge
+            return [
+                (other, other.get_public_state())
+                for other in self.colony
+                if other is not self and within_zone_horizon(self.position, other.position, horizon)
+            ]
+        near = snapshot.near_ids(self.position, horizon)
         return [
             (other, snapshot.public[other_id])
             for other_id, other in snapshot.by_id.items()
-            if (other_id in near or other.agent_id in knowledge) and other is not self
+            if other_id in near and other is not self
         ]
 
     def _perceive_alarm_calls(self) -> None:
@@ -3129,6 +3200,225 @@ class ChinchillaAgent(Agent):
                     sens = min(1.0, max(FEAR_CONTAGION_FLOOR, _coerce_finite(item[0], 1.0)))
                     contagion[str(key)] = (sens, _coerce_finite(item[1], 0.0))
         self._fear_contagion = contagion
+
+    def _is_emitting_contact_call(self) -> bool:
+        self._ensure_contact_call()
+        if self.is_sleeping or not self._contact_call_open:
+            return False
+        return float(self.sim_time) <= float(self._contact_event_until) + 1e-9
+
+    def _ensure_contact_call(self) -> None:
+        now = float(self.sim_time)
+        if self.is_sleeping:
+            self._contact_call_open = False
+            return
+        if self._contact_call_open and now <= float(self._contact_event_until) + 1e-9:
+            return
+        self._contact_call_open = False
+        if now < float(self._contact_refractory_until) - 1e-9:
+            return
+        if self._is_emitting_alarm():
+            return
+        if float(self.stress) > CONTACT_CALL_STRESS_MAX:
+            return
+        self._contact_event_id += 1
+        self._contact_call_open = True
+        self._contact_event_until = now + CONTACT_CALL_AUDIBLE_S
+        self._contact_refractory_until = now + CONTACT_CALL_REFRACTORY_S
+        self._contact_emit_count += 1
+
+    def _audible_contact_calls(self) -> list[tuple["ChinchillaAgent", str, int]]:
+        """(caller, its zone, event id) for contact calls inside this animal's zone horizon."""
+        horizon = self._perception_horizon()
+        snapshot = self._zone_snapshot
+        if snapshot is not None:
+            events = getattr(snapshot, "contact_call_event", {}) or {}
+            zones = getattr(snapshot, "zone", {}) or {}
+            return [
+                (other, zones[str(other.agent_id)], events[str(other.agent_id)])
+                for other in snapshot.near(self.position, horizon)
+                if other is not self and str(other.agent_id) in events
+            ]
+        calls = []
+        for other in self.colony:
+            if other is self or not other._is_emitting_contact_call():
+                continue
+            if not within_zone_horizon(self.position, other.position, horizon):
+                continue
+            calls.append((other, other.position, int(getattr(other, "_contact_event_id", 0))))
+        return calls
+
+    def _perceive_contact_calls(self) -> None:
+        self._contact_heard_this_tick = False
+        now = float(self.sim_time)
+        seen_ids = {str(item.agent_id) for item in self.perceived_others}
+        for other, other_position, event_id in self._audible_contact_calls():
+            sender_id = str(other.agent_id)
+            if self._contact_heard.get(sender_id) == event_id:
+                continue
+            self._contact_heard[sender_id] = event_id
+            self._contact_heard_this_tick = True
+            known = self.knowledge.get(other.agent_id)
+            # Direct sight this tick already refreshed knowledge; do not overwrite it.
+            if known is not None and sender_id not in seen_ids:
+                known.last_seen_position = other_position
+                known.last_seen_time = now
+            # Sight does not soothe. One bout still applies its impulse once.
+            base_stress = CONTACT_CALL_KNOWN_STRESS if known is not None else CONTACT_CALL_UNKNOWN_STRESS
+            base_valence = CONTACT_CALL_KNOWN_VALENCE if known is not None else CONTACT_CALL_UNKNOWN_VALENCE
+            scale = 1.0
+            if known is not None:
+                familiarity = min(1.0, max(0.0, float(known.familiarity)))
+                scale *= 0.75 + 0.25 * familiarity
+            scale *= self._alarm_social_buffer(other.agent_id)
+            if self.is_sleeping:
+                scale *= CONTACT_CALL_SLEEP_HEARING_GAIN
+            self._apply_affect_impulse(
+                stress=base_stress * scale,
+                valence=base_valence * scale,
+                intensity=CONTACT_CALL_IMPULSE_INTENSITY,
+            )
+
+    def _scent_store(self) -> list | None:
+        store = getattr(self, "_scent_marks", None)
+        if isinstance(store, list):
+            return store
+        return None
+
+    def _maybe_leave_scent_mark(self) -> None:
+        if self.is_sleeping:
+            return
+        now = float(self.sim_time)
+        if now < float(self._scent_refractory_until) - 1e-9:
+            return
+        mark = {
+            "sender_id": str(self.agent_id),
+            "scent_signature": str(self.scent_signature),
+            "zone": str(self.position),
+            "created_at": now,
+            "strength": float(SCENT_INITIAL_STRENGTH),
+        }
+        self._last_scent_mark = mark
+        store = self._scent_store()
+        if store is not None:
+            sender = str(self.agent_id)
+            zone = str(self.position)
+            store[:] = [
+                item
+                for item in store
+                if not (
+                    isinstance(item, dict)
+                    and str(item.get("sender_id", "")) == sender
+                    and str(item.get("zone", "")) == zone
+                )
+            ]
+            store.append(mark)
+        self._scent_refractory_until = now + SCENT_MARK_REFRACTORY_S
+        self._scent_emit_count += 1
+
+    def _colony_scent_marks(self) -> list[dict[str, object]]:
+        snapshot = self._zone_snapshot
+        if snapshot is not None:
+            raw = getattr(snapshot, "scent_marks", None)
+            marks = [dict(item) for item in raw if isinstance(item, dict)] if isinstance(raw, list) else []
+        else:
+            store = self._scent_store()
+            if store is not None:
+                marks = [dict(item) for item in store if isinstance(item, dict)]
+            else:
+                marks = []
+                for other in self.colony:
+                    own = getattr(other, "_last_scent_mark", None)
+                    if isinstance(own, dict):
+                        marks.append(dict(own))
+        marks.sort(
+            key=lambda item: (
+                str(item.get("zone", "")),
+                str(item.get("sender_id", "")),
+                _coerce_finite(item.get("created_at"), 0.0),
+            )
+        )
+        return marks
+
+    def _perceive_scent_marks(self) -> None:
+        self.perceived_scent_marks = []
+        if self.is_sleeping:
+            return
+        now = float(self.sim_time)
+        zone = str(self.position)
+        self_id = str(self.agent_id)
+        for mark in self._colony_scent_marks():
+            sender_id = str(mark.get("sender_id", ""))
+            if not sender_id or sender_id == self_id:
+                continue
+            if str(mark.get("zone", "")) != zone:
+                continue
+            if scent_mark_current_strength(mark, now) + 1e-12 < SCENT_MIN_STRENGTH:
+                continue
+            self.perceived_scent_marks.append(mark)
+            created = _coerce_finite(mark.get("created_at"), 0.0)
+            known = self.knowledge.get(sender_id)
+            if known is None:
+                other = self._find_agent_by_id(sender_id)
+                public = other.get_public_state() if other is not None else None
+                known = self._ensure_known(sender_id, public)
+                known.last_seen_position = zone
+                known.last_seen_time = created
+                known.position_confidence = max(float(known.position_confidence), SCENT_POSITION_CONFIDENCE)
+            elif created > float(known.last_seen_time) + 1e-12:
+                known.last_seen_position = zone
+                known.last_seen_time = created
+                known.position_confidence = max(float(known.position_confidence), SCENT_POSITION_CONFIDENCE)
+
+    def _export_contact_call_state(self) -> dict[str, object]:
+        last = self._last_scent_mark if isinstance(self._last_scent_mark, dict) else None
+        return {
+            "refractory_until": float(self._contact_refractory_until),
+            "event_id": int(self._contact_event_id),
+            "event_until": float(self._contact_event_until),
+            "call_open": bool(self._contact_call_open),
+            "emit_count": int(self._contact_emit_count),
+            "heard": {str(key): int(value) for key, value in self._contact_heard.items()},
+            "scent_refractory_until": float(self._scent_refractory_until),
+            "scent_emit_count": int(self._scent_emit_count),
+            "last_scent_mark": dict(last) if last is not None else None,
+        }
+
+    def _restore_contact_call_state(self, payload: object) -> None:
+        if not isinstance(payload, dict):
+            return
+        self._contact_refractory_until = _coerce_finite(payload.get("refractory_until"), 0.0)
+        self._contact_event_id = max(0, int(_coerce_finite(payload.get("event_id"), 0.0)))
+        self._contact_event_until = _coerce_finite(payload.get("event_until"), 0.0)
+        self._contact_call_open = bool(payload.get("call_open", False))
+        self._contact_emit_count = max(0, int(_coerce_finite(payload.get("emit_count"), 0.0)))
+        heard: dict[str, int] = {}
+        raw_heard = payload.get("heard")
+        if isinstance(raw_heard, dict):
+            for key, value in raw_heard.items():
+                heard[str(key)] = max(0, int(_coerce_finite(value, 0.0)))
+        self._contact_heard = heard
+        self._scent_refractory_until = _coerce_finite(payload.get("scent_refractory_until"), 0.0)
+        self._scent_emit_count = max(0, int(_coerce_finite(payload.get("scent_emit_count"), 0.0)))
+        raw_mark = payload.get("last_scent_mark")
+        if isinstance(raw_mark, dict):
+            sender = str(raw_mark.get("sender_id", "") or "")
+            zone = str(raw_mark.get("zone", "") or "")
+            created = _coerce_finite(raw_mark.get("created_at"), 0.0)
+            strength = _coerce_finite(raw_mark.get("strength"), SCENT_INITIAL_STRENGTH)
+            signature = str(raw_mark.get("scent_signature", "") or "")
+            if sender and zone:
+                self._last_scent_mark = {
+                    "sender_id": sender,
+                    "scent_signature": signature,
+                    "zone": zone,
+                    "created_at": created,
+                    "strength": strength,
+                }
+            else:
+                self._last_scent_mark = None
+        else:
+            self._last_scent_mark = None
 
     def _advance_affect_while_awake(self, host_dt: float) -> None:
         """One awake affect interval. The deferred commit must not add another."""

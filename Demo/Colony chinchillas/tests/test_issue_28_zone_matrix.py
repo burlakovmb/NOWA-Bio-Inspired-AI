@@ -178,13 +178,13 @@ def test_snapshot_shortcuts_follow_the_written_out_rules(tmp_path) -> None:
             expected = [
                 other
                 for other in others
-                if other.agent_id in animal.knowledge
-                or within_zone_horizon(animal.position, other.position, animal._perception_horizon())
+                if within_zone_horizon(animal.position, other.position, animal._perception_horizon())
             ]
             assert [other for other, _public in animal._perception_candidates()] == expected
             seen_far += any(
-                not within_zone_horizon(animal.position, other.position, animal._perception_horizon())
-                for other in expected
+                other.agent_id in animal.knowledge
+                and not within_zone_horizon(animal.position, other.position, animal._perception_horizon())
+                for other in others
             )
             felt = [
                 animal.knowledge[other.agent_id].dominance_felt
