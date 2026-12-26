@@ -1,0 +1,312 @@
+#!/usr/bin/env python3
+"""Issue #125, phase 4: does an animal of the colony tell its own cues from those of others? One JSON line per seed.
+
+    python tools/bench_issue_125_mirror.py --seeds 1-8 [--animals 6] [--minutes 40] [--condition on]
+
+No mirror and no rule "this is you". A free colony lives with two kinds of cues that exist only in this bench:
+
+- **sound** (contingency test). The bowl, the bottle, the wheel and the dust bath sound when an animal sets out to use
+  them: at the start of the bout, also if it still has to walk there. Every animal hears two sounds: one for its own
+  bouts, the other for those of its partner, the next animal of the colony. The bench plays the second one at the
+  animal, so both are heard equally well. Which name belongs to which sound is drawn anew for every animal.
+- **scent** (trace test). An animal leaves its ``scent_signature`` where it is when it begins to rest, to groom itself
+  or to take a dust bath. The trace lasts for ``TRACE_S`` and is smelled in its own zone only, as the scent marks of
+  the colony are (#121). Those marks are not used here: they are no cues of a context, and no animal smells its own.
+
+A cue made in one tick is sensed from the next one on, by the animal that made it too. It stays sensed until a bout
+opens with it, so a sound between two bouts is not lost.
+
+``Listener`` is a ``ChinchillaAgent`` with one reaction more: a cue that has just come is as new as a stranger
+(novelty 0.4), less the share the animal takes for its own. For a sound that is the attribution of phase 1 for the act
+it has just done. A trace may be older than this act, so there it is the largest attribution over the acts the
+animal knows. The class gets the names of the cues only. Which of them is its own is known to the bench alone.
+
+The row has, before the first night and after it:
+
+- ``sound``: the mean novelty of the own sound and of the partner's, when they came by themselves;
+- ``playback``: the same two sounds after a bout in which the animal had used none of these things. Nothing is played,
+  the reaction is only read. The own sound is then not its own doing and should be no less new than the other one;
+- ``alert``: noradrenaline at the end of a bout that began with the own sound alone or with the partner's alone;
+- ``scent``: how new the scent of the animal and that of each other animal would be if it came at the end of this bout.
+  No trace is laid for it, the reaction is only read, so place, moment and age are the same for all;
+  ``familiar`` is the other animal whose scent this one had met most often.
+
+``less`` counts the animals to which the own cue was less new than the other one.
+
+Conditions: ``on`` has phases 1 and 2. ``off`` has no forward model and does not learn by agency, so there is nothing
+to take off the novelty of a cue and every one of them stays at 0.4 by construction. ``shuffled`` gives the model a random earlier act instead of the
+executed one. ``swapped`` is ``on``, but every animal leaves the signature of its partner: "own" is then what the
+animal leaves, not what is written in its ``scent_signature``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import os
+import random
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter, defaultdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+for folder in (ROOT / "src", ROOT / "Demo" / "Colony chinchillas" / "src", ROOT / "tools"):
+    if str(folder) not in sys.path:
+        sys.path.insert(0, str(folder))
+
+from colony_agent import ChinchillaAgent  # noqa: E402
+
+STRANGE = 0.4  # the novelty of a stranger in ``ChinchillaAgent._compute_novelty``
+TRACE_S = 60.0
+SOUNDING = ("eat", "drink", "run_wheel", "dust_bath")
+MARKING = ("rest", "groom_self", "dust_bath")
+SOUND, SCENT = "sound:", "scent:"
+
+
+class Traces:
+    """The scent traces in the zones. An animal asks what it can smell where it stands."""
+
+    def __init__(self):
+        self.left: dict = {}  # (zone, signature) -> when
+
+    def leave(self, zone: str, signature: str, when: float) -> None:
+        self.left[str(zone), str(signature)] = float(when)
+
+    def smelled(self, zone: str, now: float) -> list:
+        self.left = {place: when for place, when in self.left.items() if now - when <= TRACE_S}
+        return sorted(signature for (where, signature), when in self.left.items() if when < now and where == zone)
+
+
+class Listener(ChinchillaAgent):
+    """An animal that hears and smells the cues of the bench and is less surprised by what it takes for its own."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.traces = Traces()
+        self.leaves = self.scent_signature
+        self.nights = 0
+        self.heard: dict = {}  # sound -> when, until a bout opens with it
+        self.on_use = lambda animal: None
+        self.on_cue = lambda animal, cue, novelty: None
+
+    # --- the cues
+
+    def hear(self, sound: str) -> None:
+        self.heard[SOUND + sound] = float(self.sim_time)
+
+    def _cues(self) -> list:
+        now = float(self.sim_time)
+        smelled = self.traces.smelled(str(self.position), now)
+        return sorted(cue for cue, when in self.heard.items() if when < now) + [SCENT + name for name in smelled]
+
+    def _build_context_events(self) -> list:
+        return super()._build_context_events() + self._cues()
+
+    def _forget_heard(self) -> None:
+        now = float(self.sim_time)
+        self.heard = {cue: when for cue, when in self.heard.items() if when >= now}
+
+    def _record_executed_action(self, **kwargs) -> None:
+        super()._record_executed_action(**kwargs)
+        self._forget_heard()
+        if str(self.current_action) in SOUNDING:
+            self.on_use(self)
+        if str(self.current_action) in MARKING:
+            self.traces.leave(self.position, self.leaves, self.sim_time)
+
+    def _open_social_hold(self, context_events, dt) -> None:
+        super()._open_social_hold(context_events, dt)
+        self._forget_heard()
+
+    def sleep(self, *args, **kwargs):
+        result = super().sleep(*args, **kwargs)
+        self.nights += 1
+        return result
+
+    # --- the reaction
+
+    def last_bout(self):
+        """What the animal remembers of the bout that has just ended."""
+        memory = self.hippocampus.experiences
+        if memory and getattr(memory[-1], "episode_id", None) == self._awaited_episode_id:
+            return memory[-1]
+        return None
+
+    def novelty_of(self, cue: str, context, act) -> float:
+        """How new this cue is when it comes after this act in this context."""
+        if self.forward_model is None:
+            return STRANGE
+        acts = [act] if cue.startswith(SOUND) else self.base_abilities
+        own = max(self.forward_model.attribution(context, tried, {cue: 1.0})[cue] for tried in acts)
+        return STRANGE * (1.0 - own)
+
+    def _compute_novelty(self) -> float:
+        novelty = super()._compute_novelty()
+        bout = self.last_bout() if self._hold_commit is None else None
+        if bout is None:
+            return novelty
+        before = set(bout.context_events)
+        for cue in self._cues():
+            if cue not in before:
+                strange = self.novelty_of(cue, bout.context_events, bout.executed_action)
+                self.on_cue(self, cue, strange)
+                novelty = max(novelty, strange)
+        return min(1.0, novelty)
+
+
+def mean(values):
+    return round(sum(values) / len(values), 4) if values else None
+
+
+def run(seed: int, animals: int = 6, minutes: float = 40.0, condition: str = "on") -> dict:
+    from bench_issue_112_colony import _make_deterministic
+    from bench_issue_125 import shuffle_efference_copy
+    from simulation_runner import SimulationRunner
+
+    _make_deterministic(seed)
+    random.seed(seed)
+    if condition == "shuffled":
+        shuffle_efference_copy(seed)
+    clock = [1_700_000_000.0]
+    real_time, time.time = time.time, lambda: clock[0]
+    try:
+        with tempfile.TemporaryDirectory() as folder:
+            runner = SimulationRunner(death_journal_path=str(Path(folder) / "deaths.jsonl"), seed=seed,
+                                      allow_births=False)
+            return _run(runner, clock, seed, animals, minutes, condition)
+    finally:
+        time.time = real_time
+
+
+def _run(runner, clock, seed: int, count: int, minutes: float, condition: str) -> dict:
+    draw = random.Random(seed * 31 + 5)
+    colony = [
+        Listener(sex="F" if index % 2 == 0 else "M", agent_id=f"s{seed}-a{index:02d}", rng_seed=seed * 1000 + index)
+        for index in range(count)
+    ]
+    traces = Traces()
+    own_sound, partner_sound, used = {}, {}, Counter()
+    novelty = defaultdict(lambda: defaultdict(list))  # (test, night) -> (animal, whose) -> novelty
+    met, began_with = defaultdict(Counter), defaultdict(set)
+
+    def night(animal):
+        return "after" if animal.nights else "before"
+
+    def sounds(animal):
+        used[animal.agent_id] += 1
+        animal.hear(own_sound[animal.agent_id])
+        listener = colony[colony.index(animal) - 1]
+        listener.hear(partner_sound[listener.agent_id])
+
+    def came(animal, cue, strange):
+        if cue.startswith(SOUND):
+            whose = "own" if cue == SOUND + own_sound[animal.agent_id] else "other"
+            novelty["sound", night(animal)][animal.agent_id, whose].append(strange)
+            began_with[animal.agent_id].add(whose)
+        else:
+            met[animal.agent_id][cue[len(SCENT):]] += 1
+
+    def bout_ended(animal):
+        bout, sounds_then = animal.last_bout(), began_with.pop(animal.agent_id, set())
+        if len(sounds_then) == 1:
+            novelty["alert", night(animal)][animal.agent_id, *sounds_then].append(animal.neuromodulators.norepinephrine)
+        if bout is None:
+            return
+        context = [event for event in bout.context_events if not event.startswith(SCENT)]
+        if bout.executed_action not in SOUNDING:
+            for whose, sound in (("own", own_sound), ("other", partner_sound)):
+                cue = SOUND + sound[animal.agent_id]
+                if cue not in context:
+                    novelty["playback", night(animal)][animal.agent_id, whose].append(
+                        animal.novelty_of(cue, bout.context_events, bout.executed_action))
+        # The place is cleaned of scents for the trace, so it is new whoever left it.
+        for other in colony:
+            strange = animal.novelty_of(SCENT + other.leaves, context, bout.executed_action)
+            whose = "own" if other is animal else other.leaves
+            novelty["scent", night(animal)][animal.agent_id, whose].append(strange)
+
+    for animal in colony:
+        names = ["one", "two"]
+        draw.shuffle(names)
+        own_sound[animal.agent_id], partner_sound[animal.agent_id] = names
+        animal.traces, animal.on_use, animal.on_cue = traces, sounds, came
+        animal.bouts = 0
+        if condition == "off":
+            animal.forward_model = None
+        else:
+            animal.plasticity.learn_by_agency = True
+        runner.add_agent(animal)
+    if condition == "swapped":
+        for animal, partner in zip(colony, colony[1:] + colony[:1]):
+            animal.leaves = partner.scent_signature
+
+    while runner.sim_time < minutes * 60.0:
+        clock[0] += runner.SIM_DT
+        runner.tick(runner.SIM_DT)
+        for animal in runner.agents:
+            last = getattr(animal, "_awaited_episode_id", None)
+            if last != getattr(animal, "_bench_last", None):
+                animal._bench_last = last
+                animal.bouts += 1
+                bout_ended(animal)
+
+    rows = {}
+    for (test, when), values in novelty.items():
+        table = rows.setdefault(test, {}).setdefault(when, {})
+        if test == "scent":
+            own, others, familiar = [], [], []
+            for animal in colony:
+                seen = {whose: mean(v) for (who, whose), v in values.items() if who == animal.agent_id}
+                if "own" not in seen:
+                    continue
+                own.append(seen.pop("own"))
+                others.append(mean(list(seen.values())))
+                known = max(seen, key=lambda name: (met[animal.agent_id][name], name))
+                familiar.append(seen[known])
+            table.update(own=mean(own), other=mean(others), familiar=mean(familiar),
+                         less=sum(a < b for a, b in zip(own, others)), of=len(own))
+        else:
+            own, other = ({who: mean(v) for (who, name), v in values.items() if name == whose}
+                          for whose in ("own", "other"))
+            both = own.keys() & other.keys()  # an animal counts if it met both
+            table.update(own=mean([own[who] for who in both]), other=mean([other[who] for who in both]),
+                         less=sum(own[who] < other[who] for who in both), of=len(both),
+                         n=[sum(len(v) for (who, name), v in values.items() if name == whose)
+                            for whose in ("own", "other")])
+    return {
+        "seed": seed, "condition": condition, "animals": count, "minutes": minutes,
+        "bouts": sum(animal.bouts for animal in colony), "used": sum(used.values()),
+        "nights": min(animal.nights for animal in colony), "deaths": runner.total_deaths,
+        "met_own_scent": sum(met[a.agent_id][a.leaves] for a in colony),
+        "met_familiar_scent": sum(max([n for s, n in met[a.agent_id].items() if s != a.leaves] or [0])
+                                  for a in colony),
+        **rows,
+    }
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--seeds", default="1-8", help="first-last")
+    parser.add_argument("--animals", type=int, default=6)
+    parser.add_argument("--minutes", type=float, default=40.0)
+    parser.add_argument("--condition", choices=("on", "off", "shuffled", "swapped"), default="on")
+    args = parser.parse_args(argv)
+    if os.environ.get("PYTHONHASHSEED") != "0":
+        return subprocess.call([sys.executable, *sys.argv], env=dict(os.environ, PYTHONHASHSEED="0"))
+    logging.getLogger("nowa.plasticity").setLevel(logging.ERROR)
+    first, _, last = args.seeds.partition("-")
+    seeds = range(int(first), int(last or first) + 1)
+    if len(seeds) > 1:  # one process per seed: the seeding of ``_make_deterministic`` is for a whole process
+        shared = [f"--{name}={getattr(args, name)}" for name in ("animals", "minutes", "condition")]
+        codes = [subprocess.call([sys.executable, __file__, f"--seeds={seed}", *shared]) for seed in seeds]
+        return int(any(codes))
+    print(json.dumps(run(seeds[0], args.animals, args.minutes, args.condition)), flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
