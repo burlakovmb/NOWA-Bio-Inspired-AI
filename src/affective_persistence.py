@@ -11,6 +11,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Dict, Optional, Any, List
 
+from error_guard import report_error
+
 
 @dataclass
 class AffectiveTrace:
@@ -122,7 +124,7 @@ class AffectivePersistenceLayer:
             # Low serotonin increases retention
             retention_factor += max(0.0, 0.1 - serotonin) * 2.0
         except Exception:
-            pass
+            report_error("Persistence serotonin", "the serotonin in the retention of a trace")
 
         # Non-linear accumulation: stronger traces accumulate faster
         non_linear = 1.0 + min(1.0, trace.intensity) * 0.5
@@ -148,6 +150,14 @@ class AffectivePersistenceLayer:
         for k in to_delete:
             del self._traces[k]
 
+    @staticmethod
+    def _level(bucket: Dict[str, float], axis: str, current: float) -> float:
+        try:
+            return float(bucket[axis])
+        except Exception:
+            report_error(f"Persistence {axis}", f"the {axis} of the temporal levels in the traces")
+            return current
+
     def _compute_signals(
         self,
         affect_state: Any,
@@ -163,20 +173,11 @@ class AffectivePersistenceLayer:
                 if not isinstance(bucket, dict):
                     continue
                 if "stress" in bucket:
-                    try:
-                        threat = max(0.0, float(bucket.get("stress", threat)))
-                    except Exception:
-                        pass
+                    threat = max(0.0, self._level(bucket, "stress", threat))
                 if "curiosity" in bucket:
-                    try:
-                        curiosity = float(bucket.get("curiosity", curiosity))
-                    except Exception:
-                        pass
+                    curiosity = self._level(bucket, "curiosity", curiosity)
                 if "valence" in bucket:
-                    try:
-                        valence = float(bucket.get("valence", valence))
-                    except Exception:
-                        pass
+                    valence = self._level(bucket, "valence", valence)
                 break
 
         baseline = {}
@@ -238,6 +239,7 @@ class AffectivePersistenceLayer:
                 trace = AffectiveTrace.from_dict(t)
                 layer._traces[trace.trace_type] = trace
             except Exception:
+                report_error("Persistence restore", "a saved affective trace")
                 continue
         return layer
 

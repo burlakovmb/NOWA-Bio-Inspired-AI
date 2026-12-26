@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import math
+import numbers
 import sys
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from error_guard import finite_input, report_error
 from experience import (
     Event,
     EventType,
@@ -281,6 +283,7 @@ class NOWAHippocampus:
             try:
                 signature_items = list(path_like.signature())
             except Exception:
+                report_error("Hippocampus path", "the events of a path: it is empty")
                 signature_items = []
             path = Path()
             for token in signature_items:
@@ -1220,6 +1223,11 @@ class NOWAHippocampus:
         reward: float = 0.0,
         encoding_strength: float = None,
     ) -> Experience:
+        if isinstance(reward, numbers.Real):  # also a float32 of numpy, which is no float
+            reward = finite_input(reward, "Episode reward", 0.0, -1.0, 1.0)
+        intensity = finite_input(intensity, "Episode intensity", 1.0, 0.0, 2.0)
+        if encoding_strength is not None:
+            encoding_strength = finite_input(encoding_strength, "Episode encoding strength", intensity, 0.0, 3.0)
         self._ensure_signature_store()
         self._apply_decay()
 

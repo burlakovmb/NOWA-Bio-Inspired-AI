@@ -11,6 +11,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from error_guard import report_error
 from semantic_emotions import SemanticEmotionsLayer
 
 
@@ -18,6 +19,7 @@ def _clamp(value: float, min_v: float = 0.0, max_v: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Narrative number", "a number of the emotional memory: it counts as 0")
         v = 0.0
     return max(min_v, min(max_v, v))
 
@@ -130,6 +132,7 @@ class EmotionalMemoryNarrativesLayer:
         try:
             return list(getattr(semantic_emotions, "snapshot", lambda: [])())
         except Exception:
+            report_error("Narrative emotions", "the active emotions in the emotional memory")
             return []
 
     def _select_emotions(self, active: List[Dict[str, Any]]) -> tuple[List[str], float, float, bool]:
@@ -396,6 +399,7 @@ class EmotionalMemoryNarrativesLayer:
         try:
             end_ts = float(episode.get("end_ts", episode.get("last_ts", now_ts)))
         except Exception:
+            report_error("Narrative episode time", "the age of an emotional episode: it counts as new")
             end_ts = now_ts
         age = max(0.0, float(now_ts) - end_ts)
         if half_life <= 0.0:
@@ -426,6 +430,7 @@ class EmotionalMemoryNarrativesLayer:
             try:
                 mid_ts = (float(ep.get("start_ts", now_ts)) + float(ep.get("end_ts", now_ts))) / 2.0
             except Exception:
+                report_error("Narrative episode time", "the age of an emotional episode: it counts as new")
                 mid_ts = now_ts
             rel = (mid_ts - creation_ts) / float(agent_lifetime)
             rel = _clamp(rel, 0.0, 1.0)
@@ -468,6 +473,7 @@ class EmotionalMemoryNarrativesLayer:
             try:
                 mid_ts = (float(ep.get("start_ts", now_ts)) + float(ep.get("end_ts", now_ts))) / 2.0
             except Exception:
+                report_error("Narrative episode time", "the age of an emotional episode: it counts as new")
                 mid_ts = now_ts
             rel = (mid_ts - creation_ts) / float(agent_lifetime)
             rel = _clamp(rel, 0.0, 1.0)

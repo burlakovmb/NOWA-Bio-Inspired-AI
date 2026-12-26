@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import Any, Callable, Dict, List, Optional
 
+from error_guard import report_error
+
 from .hard_constraints import assert_stage2_invariant
 from .mcp_capability import CapabilityRisk, MCPCapability
 from .mcp_client import normalize_envelope
@@ -76,7 +78,7 @@ class ApprovalGate:
             try:
                 self.notification_channel(record)
             except Exception:
-                pass
+                report_error("Approval notice", "the notice that an action waits for approval")
         return record
 
     def decide(
@@ -144,13 +146,14 @@ class ApprovalGate:
 
     def _capability_for(self, proposed_action: ProposedAction) -> MCPCapability:
         looked_up = None
+        requires_approval = bool(proposed_action.requires_approval)
         if self.capability_lookup is not None:
             try:
                 looked_up = self.capability_lookup(proposed_action.tool_id)
             except Exception:
-                looked_up = None
+                report_error("Approval capability", "the risk of a tool in the registry: the action needs approval")
+                requires_approval = True  # an unread risk is not a low one
         risk = proposed_action.risk_level
-        requires_approval = bool(proposed_action.requires_approval)
         if looked_up is not None:
             looked_rank = _RISK_RANK.get(looked_up.risk_level, 0)
             proposed_rank = _RISK_RANK.get(risk, 0)

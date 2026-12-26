@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any, TYPE_CHECKING
 
-from call_compat import accepted_kwargs
+from call_compat import accepted_kwargs, accepts_call
+from error_guard import report_error
 
 from ._compat import apply_impulses, load_experience_types, outcome_impulse
 from .approval_gate import ApprovalStatus
@@ -14,8 +14,6 @@ if TYPE_CHECKING:
     from .approval_gate import ApprovalRecord
     from .generic_encoder import GenericEncoder
     from .proposed_action import ProposedAction
-
-_LOG = logging.getLogger(__name__)
 
 
 def approval_to_reward(record: "ApprovalRecord") -> float:
@@ -44,13 +42,10 @@ def apply_feedback_to_agent(
     tool_id = str(getattr(record.proposed_action, "tool_id", "") or "")
     encode_outcome = getattr(encoder, "encode_outcome", None)
     if callable(encode_outcome):
-        try:
-            tokens, impulse = encode_outcome(
-                execution_result.get("status", record.status.value),
-                execution_result,
-                tool_id=tool_id,
-            )
-        except TypeError:
+        status = execution_result.get("status", record.status.value)
+        if accepts_call(encode_outcome, status, execution_result, tool_id=tool_id):
+            tokens, impulse = encode_outcome(status, execution_result, tool_id=tool_id)
+        else:
             tokens, impulse = encode_outcome(
                 getattr(record.proposed_action, "intent_summary", tool_id),
                 execution_result,
@@ -84,7 +79,7 @@ def apply_feedback_to_agent(
         kwargs = {"consequence": consequence, "intensity": abs(reward), "reward": reward}
         stored = store_fn(path, **accepted_kwargs(store_fn, kwargs))
     except Exception:
-        _LOG.warning("feedback episode for %s was not stored", tool_id, exc_info=True)
+        report_error(f"Body feedback episode {tool_id}", "the episode of this outcome")
         return
 
     try:
@@ -93,7 +88,7 @@ def apply_feedback_to_agent(
             if callable(create_trace):
                 stored.emotional_trace = create_trace(intensity=min(1.0, abs(reward)))
     except Exception:
-        pass
+        report_error("Body feedback trace", "the emotional trace of this outcome")
 
 
 def _resolve_action_label(proposed_action: "ProposedAction") -> str:

@@ -69,7 +69,7 @@ Without errors nothing else changes. Only `None`, `NaN` and infinity from a `rew
 
 - The handlers of decision and affect outside learning: the choice pipeline in `Agent.step`, planning, the autonomous runtime, `evaluate_internal` in `src/autonomous_organism.py`. That is part 3. The value of an action in a choice and in planning is here only because it is read by the same function. The handler around the whole planning still swallows its error, in the strict mode too.
 - The tick of the swarm. It isolates a failing agent and names it in a `RuntimeWarning`, in the strict mode too.
-- Handlers that read optional or saved data, and those of the windows and of `storage.py`.
-- Other numbers that are not finite. They raise no exception, so no handler sees them.
-- `Agent._remember_bg_outcome` and `Agent._apply_outcome_to_habits` have such handlers, but nothing calls them.
+- Handlers that read optional data: done in [part 5](issue-15-silent-handlers.en.md). Those of `storage.py`: in [part 6](issue-15-host-side-errors.en.md). Those of the window `src/gui.py`: in [part 7](issue-15-window-errors.en.md).
+- Other numbers that are not finite. They raise no exception, so no handler sees them. Done in [part 4](issue-15-host-inputs.en.md).
+- `Agent._remember_bg_outcome` and `Agent._apply_outcome_to_habits` have such handlers, but nothing calls them. [Part 5](issue-15-silent-handlers.en.md) made them report.
 - In this part a swarm without `reward_fn` still gave every agent a known outcome of `0` on each tick. [Part 3](issue-15-decision-errors.en.md) makes it unknown.

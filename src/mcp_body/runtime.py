@@ -10,6 +10,9 @@ import inspect
 from datetime import datetime
 from typing import Any, Callable, Dict, List, Optional
 
+from call_compat import accepted_kwargs, accepts_call
+from error_guard import report_error
+
 from ._compat import apply_impulses
 from .approval_gate import ApprovalGate, ApprovalRecord, ApprovalStatus
 from .generic_encoder import GenericEncoder
@@ -75,6 +78,7 @@ class BusinessAgentRuntime:
                 try:
                     register(channel)
                 except Exception:
+                    report_error("Body organ", "a tool as an organ of the agent")
                     continue
         set_risk = getattr(self.agent, "set_organ_risk", None)
         if callable(set_risk):
@@ -83,6 +87,7 @@ class BusinessAgentRuntime:
                     risk = cap.risk_level.value if hasattr(cap.risk_level, "value") else str(cap.risk_level)
                     set_risk(cap.tool_id, risk)
                 except Exception:
+                    report_error("Body organ risk", "the risk of a tool in the choices of the agent")
                     continue
 
     def tick(
@@ -121,10 +126,7 @@ class BusinessAgentRuntime:
                     sleep_fn()
                     mark = getattr(scheduler, "mark_slept", None)
                     if callable(mark):
-                        try:
-                            mark(now=now)
-                        except TypeError:
-                            mark()
+                        mark(**accepted_kwargs(mark, {"now": now}))
                     result["slept"] = True
                     result["sleep_reason"] = reason
                 else:
@@ -273,13 +275,12 @@ class BusinessAgentRuntime:
         extra_events = self._classifier_event_names(observations)
         encode = getattr(self.encoder, "encode", None)
         if callable(encode):
-            try:
+            if accepts_call(encode, self.world_state, extra_events=extra_events):
                 tokens, impulses = encode(self.world_state, extra_events=extra_events)
-            except TypeError:
-                try:
-                    tokens, impulses = encode(self.world_state)
-                except TypeError:
-                    tokens, impulses = encode(self.world_state, getattr(self.world_state, "results", {}))
+            elif accepts_call(encode, self.world_state):
+                tokens, impulses = encode(self.world_state)
+            else:
+                tokens, impulses = encode(self.world_state, getattr(self.world_state, "results", {}))
         else:
             tokens, impulses = self._legacy_encode(observations)
         if extra_events:
@@ -298,6 +299,7 @@ class BusinessAgentRuntime:
             try:
                 names.extend(str(item) for item in (self.event_classifier(str(tool_id), payload) or []))
             except Exception:
+                report_error("Body event names", "the events the classifier of the host sees in a result")
                 continue
         return names
 
@@ -308,17 +310,8 @@ class BusinessAgentRuntime:
         if callable(encode_tool) and isinstance(tool_results, dict):
             for tool_id, result in tool_results.items():
                 payload = result if isinstance(result, dict) else {"value": result}
-                try:
-                    tokens.extend(
-                        encode_tool(
-                            str(tool_id),
-                            payload,
-                            event_classifier=self.event_classifier,
-                            world_state=self.world_state,
-                        )
-                    )
-                except TypeError:
-                    tokens.extend(encode_tool(str(tool_id), payload))
+                optional = {"event_classifier": self.event_classifier, "world_state": self.world_state}
+                tokens.extend(encode_tool(str(tool_id), payload, **accepted_kwargs(encode_tool, optional)))
         return tokens or ["quiet_period"], []
 
     def _overlay_classifier(self, observations: Dict[str, Any]) -> List[str]:
@@ -331,6 +324,7 @@ class BusinessAgentRuntime:
             try:
                 extra.extend(list(self.event_classifier(str(tool_id), payload) or []))
             except Exception:
+                report_error("Body classifier", "the events the classifier of the host sees in a result")
                 continue
         return extra
 
@@ -363,6 +357,9 @@ class BusinessAgentRuntime:
             try:
                 return dict(rank() or {})
             except Exception:
+                report_error(
+                    "Body affective weights", "the caution and novelty seeking in the choice of a value for a tool"
+                )
                 return {}
         return {}
 
@@ -376,7 +373,7 @@ class BusinessAgentRuntime:
                 if isinstance(axes, dict):
                     return {str(k): float(v) for k, v in axes.items() if isinstance(v, (int, float))}
             except Exception:
-                pass
+                report_error("Body affect", "the affect in this report")
         axes = getattr(space, "axes", None)
         if isinstance(axes, dict):
             return {str(k): float(v) for k, v in axes.items() if isinstance(v, (int, float))}
@@ -417,6 +414,7 @@ class BusinessAgentRuntime:
             else:
                 update(elapsed_seconds=float(self.simulated_tick_seconds))
         except Exception:
+            report_error("Body wakefulness", "the waking time of this cycle")
             return
 
     @staticmethod

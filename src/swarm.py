@@ -361,7 +361,7 @@ class SwarmEnvironment:
 
         if context_override and agent_id in context_override:
             values = context_override.get(agent_id) or []
-            return [str(item) for item in values]
+            return [values] if isinstance(values, str) else [str(item) for item in values]
 
         fn = self.config.context_events_fn
         if not callable(fn):
@@ -373,21 +373,19 @@ class SwarmEnvironment:
             (agent, incoming_signals),
             (agent, self),
             (agent,),
-            (agent_id,),
             (),
         )
-        for args in attempts:
-            try:
-                values = fn(*args)
-                if values is None:
-                    return self._default_context_events(agent_id, agent, incoming_signals)
-                if isinstance(values, str):
-                    return [values]
+        try:
+            args = next((form for form in attempts if accepts_call(fn, *form)), attempts[0])  # as in _resolve_reward
+            if len(args) == 1 and accepts_call(fn, agent_id=agent_id):  # its one parameter asks for the name
+                args = (agent_id,)
+            values = fn(*args)
+            if isinstance(values, str):
+                return [values]
+            if values is not None:
                 return [str(item) for item in values]
-            except TypeError:
-                continue
-            except Exception:
-                return self._default_context_events(agent_id, agent, incoming_signals)
+        except Exception:
+            report_error("Swarm context", "the events of the host in this tick for an agent")
         return self._default_context_events(agent_id, agent, incoming_signals)
 
     def _default_context_events(
@@ -520,7 +518,7 @@ class SwarmEnvironment:
             try:
                 setter(self)
             except Exception:
-                pass
+                report_error("Swarm environment", "the swarm as the environment of an agent")
 
         return assigned
 
@@ -588,6 +586,7 @@ class SwarmEnvironment:
                 distance = source.position.distance_to(other_slot.position)
             except Exception:
                 # Skip malformed positions rather than failing.
+                report_error("Swarm distance", "a neighbour: its position was not read")
                 continue
             if distance <= limit:
                 nearby.append((other_slot.agent, distance))
@@ -696,6 +695,7 @@ class SwarmEnvironment:
                     1.0,
                 )
         except Exception:
+            report_error("Swarm signal", "a social signal to an agent")
             return
 
     def _update_agent_vitality(self, agent: Any, resource_share: float) -> None:
@@ -720,7 +720,7 @@ class SwarmEnvironment:
                     resource_share=_clamp(_safe_float(resource_share, 0.0), 0.0, 1.0),
                 )
         except Exception:
-            pass
+            report_error("Swarm readiness", "the readiness of an agent to reproduce in this tick")
 
         mortality = self._get_agent_component(agent, "mortality_system")
         if mortality is None or not hasattr(mortality, "update"):
@@ -784,6 +784,7 @@ class SwarmEnvironment:
             self.total_deaths += 1
             return True
         except Exception:
+            report_error("Swarm death", "the death check of an agent: it stays in the swarm")
             return False
 
     def _build_reproduction_snapshot(self, agent: Any, genome_distance: Optional[float]) -> Dict[str, Any]:
@@ -825,6 +826,7 @@ class SwarmEnvironment:
                 if not bool(reproductive_a.is_ready()):
                     continue
             except Exception:
+                report_error("Swarm readiness check", "an agent in the search for pairs")
                 continue
 
             neighbors = self.get_agents_in_radius(agent_id, include_sleeping=False)
@@ -842,6 +844,7 @@ class SwarmEnvironment:
                     if not bool(reproductive_b.is_ready()):
                         continue
                 except Exception:
+                    report_error("Swarm readiness check", "an agent in the search for pairs")
                     continue
 
                 genome_a = getattr(agent_a, "genome", None)
@@ -851,6 +854,7 @@ class SwarmEnvironment:
                     try:
                         genome_distance = _clamp(_safe_float(genome_a.distance(genome_b), 0.3), 0.0, 1.0)
                     except Exception:
+                        report_error("Swarm kinship", "how close the genomes of a pair are")
                         genome_distance = None
 
                 snapshot_a = self._build_reproduction_snapshot(agent_a, genome_distance)
@@ -875,6 +879,7 @@ class SwarmEnvironment:
             genome_a = self.factory.extract_genome(parent_a)
             genome_b = self.factory.extract_genome(parent_b)
         except Exception:
+            report_error("Swarm birth genomes", "this birth: the genomes of the parents were not read")
             return None
 
         crossover_mode = str(getattr(self.config, "crossover_mode", "arithmetic") or "arithmetic").strip().lower()
@@ -885,13 +890,16 @@ class SwarmEnvironment:
         try:
             child_genome, _ = genome_a.crossover(genome_b, alpha=0.5, mode=crossover_mode, rng=self._rng)
         except Exception:
+            report_error("Swarm birth crossover", "the chosen crossover of this birth: the arithmetic one is used")
             try:
                 child_genome, _ = genome_a.crossover(genome_b, alpha=0.5, mode="arithmetic", rng=self._rng)
             except Exception:
+                report_error("Swarm birth arithmetic crossover", "this birth: the genomes were not crossed")
                 return None
         try:
             child_genome = child_genome.mutate(rate=mutation_rate, sigma_scale=sigma_scale, rng=self._rng)
         except Exception:
+            report_error("Swarm birth mutation", "this birth: the genome was not mutated")
             return None
 
         child_epigenome = None
@@ -901,6 +909,7 @@ class SwarmEnvironment:
             if epigenome_a is not None and epigenome_b is not None and hasattr(epigenome_a, "blend"):
                 child_epigenome = epigenome_a.blend(epigenome_b, alpha=0.5, rng=self._rng)
         except Exception:
+            report_error("Swarm birth epigenome", "what the child inherits from the experience of its parents")
             child_epigenome = None
 
         base_child_id = f"child_{self.global_step}_{self.total_births + self.births_this_step}"
@@ -919,21 +928,17 @@ class SwarmEnvironment:
                 agent_id=child_id,
             )
         except Exception:
+            report_error("Swarm birth agent", "this birth: the child was not built")
             return None
 
         # Library-level safety: ensure the child has parent metadata and
         # inherit sensible attributes when possible.
+        mother_id = str(getattr(parent_a, "agent_id", "") or "")
+        father_id = str(getattr(parent_b, "agent_id", "") or "")
         try:
-            mother_id = str(getattr(parent_a, "agent_id", "") or "")
-            father_id = str(getattr(parent_b, "agent_id", "") or "")
-            try:
-                child.parents = (mother_id or None, father_id or None)
-            except Exception:
-                # assignment may not be supported; ignore
-                pass
+            child.parents = (mother_id or None, father_id or None)
         except Exception:
-            mother_id = ""
-            father_id = ""
+            report_error("Swarm birth parents", "the parents in the record of a child")
 
         # Propagate generation if the attribute exists
         try:
@@ -942,7 +947,7 @@ class SwarmEnvironment:
             if hasattr(child, "generation"):
                 child.generation = max(pa_gen, pb_gen) + 1
         except Exception:
-            pass
+            report_error("Swarm birth generation", "the generation in the record of a child")
 
         # Update genome inheritance meta if available
         try:
@@ -953,21 +958,15 @@ class SwarmEnvironment:
                     "father_id": father_id,
                 })
         except Exception:
-            pass
+            report_error("Swarm birth inheritance record", "the parents in the genome record of a child")
 
-        # If the child supports NOWA-specific inheritance, invoke it safely.
-        try:
-            inherit_fn = getattr(child, "_inherit_nowa_from", None) or getattr(child, "_inherit_from", None)
-            if callable(inherit_fn):
-                try:
-                    inherit_fn(parent_a, parent_b)
-                except Exception:
-                    try:
-                        inherit_fn(parent_a, None)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+        # If the child supports NOWA-specific inheritance, invoke it once: a repeat would inherit twice.
+        inherit_fn = getattr(child, "_inherit_nowa_from", None) or getattr(child, "_inherit_from", None)
+        if callable(inherit_fn):
+            try:
+                inherit_fn(parent_a, parent_b)
+            except Exception:
+                report_error("Swarm birth inheritance", "the inheritance of this kind of agent: the built genome stays")
 
         position_a = self.get_position(self._agent_id(parent_a))
         position_b = self.get_position(self._agent_id(parent_b))
@@ -985,6 +984,7 @@ class SwarmEnvironment:
         try:
             self.add_agent(child, position=child_position)
         except Exception:
+            report_error("Swarm birth place", "this birth: the child was not added")
             return None
 
         for parent in (parent_a, parent_b):
@@ -993,14 +993,14 @@ class SwarmEnvironment:
                 if reproductive is not None and hasattr(reproductive, "register_reproduction"):
                     reproductive.register_reproduction(self.global_step)
             except Exception:
-                pass
+                report_error("Swarm birth readiness", "the rest of a parent after a birth")
             try:
                 energy_system = getattr(getattr(parent, "autonomous_runtime", None), "energy_system", None)
                 if energy_system is not None and hasattr(energy_system, "energy"):
                     current_energy = _clamp(_safe_float(getattr(energy_system, "energy", 0.0), 0.0), 0.0, 1.0)
                     energy_system.energy = _clamp(current_energy - REPRODUCTION_ENERGY_COST, 0.0, 1.0)
             except Exception:
-                pass
+                report_error("Swarm birth cost", "the energy a birth costs a parent")
 
         self.births_this_step += 1
         self.total_births += 1
@@ -1085,7 +1085,7 @@ class SwarmEnvironment:
         try:
             self._last_resource_share = self.ecology.consume(len(self._slots))
         except Exception:
-            self._last_resource_share = 1.0
+            report_error("Swarm resources", "the food of this tick: the share of the last one stays")
 
         for agent_id in sorted(list(self._slots)):
             slot = self._slots.get(agent_id)
@@ -1094,13 +1094,8 @@ class SwarmEnvironment:
             agent = slot.agent
             try:
                 self._update_agent_vitality(agent, self._last_resource_share)
-            except (TypeError, ValueError, AttributeError, ArithmeticError, RuntimeError) as exc:
-                _LOG.warning(
-                    "vitality update failed for agent %s: %s",
-                    agent_id,
-                    exc,
-                    exc_info=True,
-                )
+            except Exception:
+                report_error("Swarm vitality", "the life signs of an agent in this tick")
             self._check_mortality(agent)
 
         self._check_reproduction_pairs()
@@ -1132,6 +1127,7 @@ class SwarmEnvironment:
                 try:
                     distances.append(max(0.0, _safe_float(genomes[i].distance(genomes[j]), 0.0)))
                 except Exception:
+                    report_error("Swarm diversity", "a pair of genomes in the diversity")
                     continue
         if not distances:
             return 0.0

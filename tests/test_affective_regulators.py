@@ -167,6 +167,7 @@ class TestSelfModel:
         """Create mock agent for testing"""
         self.mock_agent = Mock()
         self.mock_agent.affect_state = AffectiveState()
+        self.mock_agent.affective_space.snapshot.return_value = {}
         self.mock_agent.get_state.return_value = {
             "hippocampus": {"active": 5},
             "cortex": {"patterns": 3},

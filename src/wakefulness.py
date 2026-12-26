@@ -18,6 +18,8 @@ import time
 import math
 from typing import Dict, Optional
 
+from error_guard import finite_input
+
 
 class WakefulnessState:
     """
@@ -75,7 +77,8 @@ class WakefulnessState:
                 0.0 = fully rested
                 1.0 = severe deprivation
         """
-        self._wakefulness = max(0.0, min(1.0, float(initial_wakefulness)))
+        self._wakefulness = 0.0
+        self.wakefulness = initial_wakefulness
         self.last_update_ts = time.time()
         self.accumulated_waking_time = 0.0  # Track for statistics
         self.total_sleep_time = 0.0  # Track for statistics
@@ -101,8 +104,8 @@ class WakefulnessState:
     
     @wakefulness.setter
     def wakefulness(self, value: float):
-        """Set wakefulness level (auto-clamped to [0.0, 1.0])"""
-        self._wakefulness = max(0.0, min(1.0, float(value)))
+        """Set wakefulness level (auto-clamped to [0.0, 1.0]). NaN leaves it as it is."""
+        self._wakefulness = self._clamp(float(finite_input(value, "Wakefulness", self._wakefulness, 0.0, 1.0)))
     
     def _clamp(self, value: float) -> float:
         """Clamp wakefulness to [0.0, 1.0]."""
@@ -129,7 +132,9 @@ class WakefulnessState:
             current_time = time.time()
             elapsed_seconds = max(0.0, current_time - self.last_update_ts)
             self.last_update_ts = current_time
-        
+        else:
+            elapsed_seconds = finite_input(elapsed_seconds, "Waking time", 0.0)
+
         if elapsed_seconds <= 0:
             return self._wakefulness
         
@@ -159,7 +164,9 @@ class WakefulnessState:
             current_time = time.time()
             elapsed_seconds = max(0.0, current_time - self.last_update_ts)
             self.last_update_ts = current_time
-        
+        else:
+            elapsed_seconds = finite_input(elapsed_seconds, "Sleeping time", 0.0)
+
         if elapsed_seconds <= 0:
             return self._wakefulness
         

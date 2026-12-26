@@ -104,9 +104,9 @@ An affect step, a memory decay or a sleep pressure that fails is lost for that t
 ## 6. Not in this part
 
 - `internal_affect_apply_failed`, `internal_decision_eval_failed` and `affect_regulation_failed`. These three errors are already in the failure log of the organism, and an existing test expects the tick to go on. They stay so in the strict mode too.
-- Small handlers around one number: of an episode, a save, the caller or a part of the agent (the uncertainty in planning, one intent or one sequence bias of an action), and those of optional parts, of snapshots for the windows, of `storage.py` and of the asynchronous environment.
-- Statistics: the history for the fitness, the counts of imagined paths.
-- The life cycle of the swarm (births, deaths, signals, context): `src/swarm.py`, near #24.
-- Inputs that are not finite numbers. They raise no exception.
+- Small handlers around one number: of an episode, the caller or a part of the agent (the uncertainty in planning, one intent or one sequence bias of an action), and the statistics: the history for the fitness, the counts of imagined paths. Done in [part 5](issue-15-silent-handlers.en.md).
+- Handlers around a number of a save, and those of optional parts, of snapshots for the windows, of `storage.py` and of the asynchronous environment. Done in [part 5](issue-15-silent-handlers.en.md), [part 6](issue-15-host-side-errors.en.md) and [part 7](issue-15-window-errors.en.md).
+- The life cycle of the swarm (births, deaths, signals, context): `src/swarm.py`, near #24. Done in part 6.
+- Inputs that are not finite numbers. They raise no exception. Done in [part 4](issue-15-host-inputs.en.md).
 - `NO_ACTION` in imagination. Its effect is asked for like that of any action, and a healthy agent expects a relief of the drive from it. If a selector raises for an action it does not know, this is an error of the expected effect.
 - The names of the neuromodulators in the prediction layer. It reads `DA` and `5-HT`, the snapshot gives `dopamine` and `serotonin`, so a healthy prediction does not see them either.

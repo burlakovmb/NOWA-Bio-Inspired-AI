@@ -4,6 +4,7 @@ import warnings
 from datetime import datetime
 
 from affect import AffectiveState
+from error_guard import report_error
 from forward_model import ForwardModel
 from genome import GENE_REGISTRY
 from state_codec import (
@@ -63,6 +64,22 @@ def write_agent_state(path, state) -> None:
     )
 
 
+def _drop_unknown_numbers(state) -> None:
+    """Take every field that is NaN out of a loaded state, as if an older save did not have it yet.
+
+    The right value is unknown, and the clamps of the core make the largest one of a NaN. Only dictionaries are
+    changed: an episode or a pattern keeps its NaN, and the sleep reads that as unknown.
+    """
+    if isinstance(state, dict):
+        for key in [key for key, value in state.items() if isinstance(value, float) and value != value]:
+            del state[key]
+        for value in state.values():
+            _drop_unknown_numbers(value)
+    elif isinstance(state, (list, tuple)):
+        for value in state:
+            _drop_unknown_numbers(value)
+
+
 def _bind_restored_two_tier(agent, sleep_manager) -> None:
     """Point sleep managers at the labile layer and plasticity now on ``agent``.
 
@@ -91,7 +108,7 @@ def _bind_restored_two_tier(agent, sleep_manager) -> None:
             if getattr(manager, "_host_agent", None) in (None, agent):
                 setattr(manager, "_host_agent", agent)
         except Exception:
-            pass
+            report_error("Load sleep binding", "the restored waking tags in the next sleep")
 
 def _nm_payload_has_interaction_matrix(nm_data) -> bool:
     """True when the save carries an instance interaction matrix."""
@@ -261,6 +278,7 @@ class AgentStorage:
             try:
                 agent_state["affect_state"] = affect_state.to_dict()
             except Exception:
+                report_error("Save affect", "the affect in this save, except its four main fields")
                 # Fallback to minimal fields
                 agent_state["affect_state"] = {
                     "valence": affect_state.valence,
@@ -275,14 +293,14 @@ class AgentStorage:
                 tl = temporal.get_levels()
                 # Save full T1 contents (deque -> list) for exact restoration
                 try:
-                    t1_list = [dict(item) for item in list(getattr(temporal, "t1", []))]
+                    tl["t1_full"] = [dict(item) for item in list(getattr(temporal, "t1", []))]
                 except Exception:
-                    t1_list = []
-                tl["t1_full"] = t1_list
+                    report_error("Save temporal window", "the recent window of the temporal levels in this save")
+                    tl["t1_full"] = []
                 tl["window_size"] = getattr(temporal, "window_size", None)
                 agent_state["temporal_levels"] = tl
             except Exception:
-                pass
+                report_error("Save temporal levels", "the temporal levels in this save")
 
         # Сохранить состояние sleep_manager если доступно
         if sleep_manager is not None:
@@ -381,128 +399,35 @@ class AgentStorage:
                     sleep_data["chain_memory"] = sleep_manager.chain_memory.to_dict()
                 agent_state["sleep_manager"] = sleep_data
             except Exception:
-                pass
+                report_error("Save sleep manager", "the parameters and the chains of the sleep in this save")
 
-        # Save neuromodulators state if provided
-        if neuromodulators is not None:
+        for key, component in (
+            ("neuromodulators", neuromodulators),
+            ("affective_persistence", affective_persistence),
+            ("affective_background", affective_background),
+            ("affective_space", affective_space),
+            ("semantic_emotions", semantic_emotions),
+            ("emotional_memory", emotional_memory),
+            ("emotional_expectations", emotional_expectations),
+            ("emotional_regulation", emotional_regulation),
+            ("conflict_arbitration", conflict_arbitration),
+            ("emotional_stability", emotional_stability),
+            ("value_layer", value_layer),
+        ):
+            if component is None:
+                continue
             try:
-                agent_state['neuromodulators'] = getattr(neuromodulators, 'to_dict', lambda: neuromodulators)()
+                agent_state[key] = component.to_dict() if hasattr(component, "to_dict") else component
             except Exception:
-                try:
-                    agent_state['neuromodulators'] = dict(neuromodulators)
-                except Exception:
-                    pass
-
-        # Save affective persistence traces if provided
-        if affective_persistence is not None:
-            try:
-                agent_state["affective_persistence"] = getattr(affective_persistence, "to_dict", lambda: affective_persistence)()
-            except Exception:
-                try:
-                    agent_state["affective_persistence"] = dict(affective_persistence)
-                except Exception:
-                    pass
-
-        # Save affective background field if provided
-        if affective_background is not None:
-            try:
-                agent_state["affective_background"] = getattr(affective_background, "to_dict", lambda: affective_background)()
-            except Exception:
-                try:
-                    agent_state["affective_background"] = dict(affective_background)
-                except Exception:
-                    pass
-
-        # Save affective space if provided
-        if affective_space is not None:
-            try:
-                agent_state["affective_space"] = getattr(affective_space, "to_dict", lambda: affective_space)()
-            except Exception:
-                try:
-                    agent_state["affective_space"] = dict(affective_space)
-                except Exception:
-                    pass
-
-        # Save semantic emotions layer if provided
-        if semantic_emotions is not None:
-            try:
-                agent_state["semantic_emotions"] = getattr(semantic_emotions, "to_dict", lambda: semantic_emotions)()
-            except Exception:
-                try:
-                    agent_state["semantic_emotions"] = list(semantic_emotions)
-                except Exception:
-                    pass
-
-        # Save emotional memory narratives if provided
-        if emotional_memory is not None:
-            try:
-                agent_state["emotional_memory"] = getattr(emotional_memory, "to_dict", lambda: emotional_memory)()
-            except Exception:
-                try:
-                    agent_state["emotional_memory"] = dict(emotional_memory)
-                except Exception:
-                    pass
-
-        # Save emotional expectations if provided
-        if emotional_expectations is not None:
-            try:
-                agent_state["emotional_expectations"] = getattr(emotional_expectations, "to_dict", lambda: emotional_expectations)()
-            except Exception:
-                try:
-                    agent_state["emotional_expectations"] = dict(emotional_expectations)
-                except Exception:
-                    pass
-
-        # Save emotional regulation if provided
-        if emotional_regulation is not None:
-            try:
-                agent_state["emotional_regulation"] = getattr(emotional_regulation, "to_dict", lambda: emotional_regulation)()
-            except Exception:
-                try:
-                    agent_state["emotional_regulation"] = dict(emotional_regulation)
-                except Exception:
-                    pass
-
-        # Save conflict arbitration layer (ACC-like) if provided
-        if conflict_arbitration is not None:
-            try:
-                agent_state["conflict_arbitration"] = getattr(
-                    conflict_arbitration,
-                    "to_dict",
-                    lambda: conflict_arbitration,
-                )()
-            except Exception:
-                try:
-                    agent_state["conflict_arbitration"] = dict(conflict_arbitration)
-                except Exception:
-                    pass
-
-        # Save emotional stability monitoring (Phase 4.5) if provided
-        if emotional_stability is not None:
-            try:
-                agent_state["emotional_stability"] = getattr(emotional_stability, "to_dict", lambda: emotional_stability)()
-            except Exception:
-                try:
-                    agent_state["emotional_stability"] = dict(emotional_stability)
-                except Exception:
-                    pass
-
-        # Save value layer (Phase 5.0) if provided
-        if value_layer is not None:
-            try:
-                agent_state["value_layer"] = getattr(value_layer, "to_dict", lambda: value_layer)()
-            except Exception:
-                try:
-                    agent_state["value_layer"] = dict(value_layer)
-                except Exception:
-                    pass
+                name = key.replace("_", " ")
+                report_error(f"Save {name}", f"the {name} in this save")
 
         # Сохранить веса селектора, если они есть (совместимость)
         if hasattr(selector, "weights"):
             try:
                 agent_state["selector_weights"] = dict(getattr(selector, "weights", {}))
             except Exception:
-                pass
+                report_error("Save selector weights", "the weights of the selector in this save")
 
         # Save agent lifetime data if provided
         if agent is not None:
@@ -523,6 +448,9 @@ class AgentStorage:
                     }
                 agent_state["bg_action_channels"] = channels_data
                 agent_state["bg_sleep_memories"] = dict(getattr(agent, "bg_sleep_memories", {}))
+            except Exception:
+                report_error("Save action channels", "the basal ganglia of the agent in this save")
+            try:
                 labile = getattr(agent, "labile", None)
                 if labile is not None and hasattr(labile, "to_dict"):
                     agent_state["labile_layer"] = labile.to_dict()
@@ -540,6 +468,9 @@ class AgentStorage:
                         for episode_id, slot in slots.items()
                         if isinstance(slot, tuple) and len(slot) == 2
                     }
+            except Exception:
+                report_error("Save waking tags", "the waking tags, which the next sleep consolidates, in this save")
+            try:
                 agent_state["agent_lifetime"] = {
                     "created_ts": getattr(agent, "created_ts", None),
                     "simulated_sleep_seconds": getattr(agent, "_simulated_sleep_seconds", 0.0),
@@ -548,9 +479,15 @@ class AgentStorage:
                 }
                 agent_state["last_episode_id"] = getattr(agent, "last_episode_id", None)
                 agent_state["awaited_episode_id"] = getattr(agent, "_awaited_episode_id", None)
+            except Exception:
+                report_error("Save lifetime", "the age of the agent in this save")
+            try:
                 forward_model = getattr(agent, "forward_model", None)
                 if forward_model is not None:
                     agent_state["forward_model"] = forward_model.to_dict()
+            except Exception:
+                report_error("Save forward model", "what the agent learned about its own acts in this save")
+            try:
                 agent_state["trajectory_seq"] = int(getattr(agent, "_trajectory_seq", 0))
                 agent_state["trajectory_step"] = int(getattr(agent, "_trajectory_step", 0))
                 agent_state["trajectory_id"] = getattr(agent, "_trajectory_id", None)
@@ -566,7 +503,9 @@ class AgentStorage:
                         except (TypeError, ValueError):
                             continue
                     agent_state["action_visit_counts"] = portable_visits
-
+            except Exception:
+                report_error("Save trajectory", "the current trajectory and the visit counts in this save")
+            try:
                 # Save runtime counters for demo persistence
                 agent_state["agent_runtime"] = {
                     "total_sim_time": float(getattr(agent, "total_sim_time", 0.0)),
@@ -576,7 +515,9 @@ class AgentStorage:
                     "last_chain_name": getattr(agent, "last_chain_name", None),
                     "current_action": getattr(agent, "current_action", None),
                 }
-
+            except Exception:
+                report_error("Save runtime counters", "the counters of the host in this save")
+            try:
                 # Save wakefulness state used by GUI fatigue panel and physiology logic.
                 wakefulness_data = {}
                 if hasattr(agent, "get_wakefulness_persistence_state"):
@@ -599,22 +540,29 @@ class AgentStorage:
                     }
                 if isinstance(wakefulness_data, dict) and wakefulness_data:
                     agent_state["wakefulness"] = dict(wakefulness_data)
-
+            except Exception:
+                report_error("Save wakefulness", "the sleep pressure in this save")
+            try:
                 # Save autonomous-organism runtime snapshot if it was initialized.
                 auto_state = {}
                 if hasattr(agent, "get_autonomous_state"):
                     auto_state = agent.get_autonomous_state() or {}
                 if isinstance(auto_state, dict) and auto_state:
                     agent_state["autonomous_runtime"] = dict(auto_state)
-
+            except Exception:
+                report_error("Save autonomy", "the autonomous life in this save")
+            try:
                 imagination = _imagination_persistence_state(agent)
                 if imagination:
                     agent_state["imagination"] = imagination
             except Exception:
-                pass
+                report_error("Save imagination", "the imagination in this save")
         
         if intent_memory is not None and callable(getattr(intent_memory, "to_dict", None)):
-            agent_state["intent_memory"] = intent_memory.to_dict()
+            try:
+                agent_state["intent_memory"] = intent_memory.to_dict()
+            except Exception:
+                report_error("Save habits", "the habits in this save")
 
         dump_state(
             filepath,
@@ -649,6 +597,8 @@ class AgentStorage:
         conflict_arbitration = _agent_component(agent, conflict_arbitration, "conflict_arbitration")
         intent_memory = _agent_component(agent, intent_memory, "intent_memory")
 
+        _drop_unknown_numbers(agent_state)
+
         # Восстановить данные
         hippocampus.experiences = agent_state["hippocampus_experiences"]
         decision = agent_state.get("hippocampus_decision")
@@ -663,7 +613,7 @@ class AgentStorage:
             try:
                 hippocampus._sync_episode_index()
             except Exception:
-                pass
+                report_error("Load episode index", "the search of the restored episodes by their number")
         saved_seq = agent_state.get("hippocampus_episode_seq", 0)
         try:
             saved_seq = int(saved_seq)
@@ -674,6 +624,7 @@ class AgentStorage:
             try:
                 highest = int(hippocampus._highest_episode_seq())
             except Exception:
+                report_error("Load episode counter", "the last episode number: a new episode may repeat one")
                 highest = 0
         if hasattr(hippocampus, "_episode_seq"):
             hippocampus._episode_seq = max(saved_seq, highest, int(getattr(hippocampus, "_episode_seq", 0)))
@@ -714,15 +665,21 @@ class AgentStorage:
                     try:
                         selector.action_metadata[str(action)] = selector._default_action_metadata(str(action))
                     except Exception:
-                        pass
-            for action_name, metadata in dict(agent_state.get("selector_action_metadata", {}) or {}).items():
+                        report_error("Load default action metadata", "the default metadata of an action")
+            saved_metadata = agent_state.get("selector_action_metadata") or {}
+            try:
+                saved_metadata = dict(saved_metadata)
+            except (TypeError, ValueError):
+                report_error("Load action metadata", "the saved metadata of the actions")
+                saved_metadata = {}
+            for action_name, metadata in saved_metadata.items():
                 try:
                     if hasattr(selector, "set_action_metadata"):
                         selector.set_action_metadata(str(action_name), dict(metadata or {}))
                     else:
                         selector.action_metadata[str(action_name)] = dict(metadata or {})
                 except Exception:
-                    pass
+                    report_error("Load action metadata", "the saved metadata of an action")
         
         # Восстановить аффективное состояние если оно сохранено
         if affect_state is not None and "affect_state" in agent_state:
@@ -739,18 +696,20 @@ class AgentStorage:
                 affect_state.aversion = reconstructed.aversion
                 affect_state.timestamp = reconstructed.timestamp
             except Exception:
-                # Fallback to minimal fields
-                affect_state.valence = affect_data.get("valence", 0.0)
-                affect_state.arousal = affect_data.get("arousal", 0.0)
-                affect_state.threat = affect_data.get("threat", 0.0)
-                affect_state.curiosity = affect_data.get("curiosity", 0.0)
+                report_error("Load affect", "the saved affect, except its four main fields")
+                # Fallback to minimal fields. Affect data that is no dictionary leaves the live affect as it is.
+                if isinstance(affect_data, dict):
+                    affect_state.valence = affect_data.get("valence", 0.0)
+                    affect_state.arousal = affect_data.get("arousal", 0.0)
+                    affect_state.threat = affect_data.get("threat", 0.0)
+                    affect_state.curiosity = affect_data.get("curiosity", 0.0)
         
         # Restore selector weights if available
         if hasattr(selector, "weights") and "selector_weights" in agent_state:
             try:
                 selector.weights = dict(agent_state["selector_weights"])
             except Exception:
-                pass
+                report_error("Load selector weights", "the saved weights of the selector")
 
         # Restore temporal levels if provided
         if temporal is not None and "temporal_levels" in agent_state:
@@ -772,7 +731,7 @@ class AgentStorage:
                     if t1_mean:
                         temporal.t1 = deque([dict(t1_mean) for _ in range(window_size)], maxlen=window_size)
             except Exception:
-                pass
+                report_error("Load temporal levels", "a part of the saved temporal levels")
 
         # Restore sleep_manager state if provided
         if sleep_manager is not None and "sleep_manager" in agent_state:
@@ -869,54 +828,41 @@ class AgentStorage:
                 if hasattr(sleep_manager, 'chain_memory') and "chain_memory" in sleep_data:
                     sleep_manager.chain_memory.from_dict(sleep_data["chain_memory"])
             except Exception:
-                pass
+                report_error("Load sleep manager", "a part of the saved parameters and chains of the sleep")
 
         # Restore neuromodulators if provided
         if "neuromodulators" in agent_state:
-            try:
-                nm_data = agent_state["neuromodulators"]
-                if neuromodulators is not None:
-                    try:
-                        preserved_matrix = _live_instance_interaction_matrix(
-                            neuromodulators, nm_data
-                        )
+            nm_data = agent_state["neuromodulators"]
+            if neuromodulators is not None:
+                try:
+                    if hasattr(neuromodulators, "from_dict"):
+                        preserved_matrix = _live_instance_interaction_matrix(neuromodulators, nm_data)
                         restored = type(neuromodulators).from_dict(nm_data)
-                        if preserved_matrix is not None:
-                            restored_field = getattr(restored, "interaction_field", None)
-                            if restored_field is not None:
-                                restored_field.INTERACTION_MATRIX = preserved_matrix
-                        for attr_name, attr_value in vars(restored).items():
-                            try:
-                                setattr(neuromodulators, attr_name, attr_value)
-                            except Exception:
-                                pass
-                    except Exception:
-                        try:
-                            for k, v in dict(nm_data).items():
-                                try:
-                                    setattr(neuromodulators, k, v)
-                                except Exception:
-                                    pass
-                        except Exception:
-                            pass
-                # If caller provided sleep_manager or other place to attach, try to set.
-                # Agent.__init__ shares one object between the agent and its sleep
-                # manager; that object is already restored above and is kept.
-                if (
-                    sleep_manager is not None
-                    and hasattr(sleep_manager, 'neuromodulators')
-                    and sleep_manager.neuromodulators is not neuromodulators
-                ):
-                    try:
+                        restored_field = getattr(restored, "interaction_field", None)
+                        if preserved_matrix is not None and restored_field is not None:
+                            restored_field.INTERACTION_MATRIX = preserved_matrix
+                        nm_values = vars(restored)
+                    else:
+                        nm_values = dict(nm_data)
+                    for attr_name, attr_value in nm_values.items():
+                        setattr(neuromodulators, attr_name, attr_value)
+                except Exception:
+                    report_error("Load neuromodulators", "a part of the saved neuromodulators")
+            # If caller provided sleep_manager or other place to attach, try to set.
+            # Agent.__init__ shares one object between the agent and its sleep
+            # manager; that object is already restored above and is kept.
+            if (
+                sleep_manager is not None
+                and hasattr(sleep_manager, 'neuromodulators')
+                and sleep_manager.neuromodulators is not neuromodulators
+            ):
+                try:
+                    if hasattr(sleep_manager.neuromodulators, "from_dict"):
                         sleep_manager.neuromodulators = type(sleep_manager.neuromodulators).from_dict(nm_data)
-                    except Exception:
-                        try:
-                            sleep_manager.neuromodulators = nm_data
-                        except Exception:
-                            pass
-                # Also try to attach to hippocampus/cortex if they expect it
-            except Exception:
-                pass
+                    else:
+                        sleep_manager.neuromodulators = nm_data
+                except Exception:
+                    report_error("Load sleep neuromodulators", "the saved neuromodulators in the sleep manager")
 
         # Restore affective persistence if provided
         if affective_persistence is not None and "affective_persistence" in agent_state:
@@ -931,12 +877,9 @@ class AgentStorage:
                     affective_persistence.accumulation_gain = restored.accumulation_gain
                     affective_persistence.min_intensity = restored.min_intensity
                 else:
-                    try:
-                        affective_persistence.update(ap_data)
-                    except Exception:
-                        pass
+                    affective_persistence.update(ap_data)
             except Exception:
-                pass
+                report_error("Load affective persistence", "the saved affective traces")
 
         # Restore affective background if provided
         if affective_background is not None and "affective_background" in agent_state:
@@ -953,12 +896,9 @@ class AgentStorage:
                     affective_background.k_comp = restored.k_comp
                     affective_background.noise_scale = restored.noise_scale
                 else:
-                    try:
-                        affective_background.update(ab_data)
-                    except Exception:
-                        pass
+                    affective_background.update(ab_data)
             except Exception:
-                pass
+                report_error("Load affective background", "the saved affective background")
 
         # Restore affective space if provided
         if affective_space is not None and "affective_space" in agent_state:
@@ -1041,12 +981,9 @@ class AgentStorage:
                     )
                     affective_space.timestamp = restored.timestamp
                 else:
-                    try:
-                        affective_space.update(as_data)
-                    except Exception:
-                        pass
+                    affective_space.update(as_data)
             except Exception:
-                pass
+                report_error("Load affective space", "a part of the saved affective space")
 
         # Canon wins: loaded affect_state is a projection of A(t), never the reverse.
         if affective_space is not None and affect_state is not None and "affective_space" in agent_state:
@@ -1061,12 +998,12 @@ class AgentStorage:
                 if hasattr(affect_state, "curiosity"):
                     affect_state.curiosity = max(0.0, min(1.0, float(axes.get("curiosity", getattr(affect_state, "curiosity", 0.0)))))
             except Exception:
-                pass
+                report_error("Load older affect fields", "the restored affect in the older affect fields")
         if agent is not None and hasattr(agent, "_project_legacy_affect_from_affective_space"):
             try:
                 agent._project_legacy_affect_from_affective_space(blend=1.0)
             except Exception:
-                pass
+                report_error("Load affect projection", "the restored affect in the older affect fields")
 
         # Restore semantic emotions if provided
         if semantic_emotions is not None and "semantic_emotions" in agent_state:
@@ -1081,12 +1018,9 @@ class AgentStorage:
                     semantic_emotions.focus_high_threshold = getattr(restored, "focus_high_threshold", getattr(semantic_emotions, "focus_high_threshold", 0.6))
                     semantic_emotions.last_update_ts = getattr(restored, "last_update_ts", getattr(semantic_emotions, "last_update_ts", None))
                 else:
-                    try:
-                        semantic_emotions.active_emotions = list(se_data)
-                    except Exception:
-                        pass
+                    semantic_emotions.active_emotions = list(se_data)
             except Exception:
-                pass
+                report_error("Load semantic emotions", "the saved semantic emotions")
 
         # Restore emotional memory narratives if provided
         if emotional_memory is not None and "emotional_memory" in agent_state:
@@ -1100,12 +1034,9 @@ class AgentStorage:
                     emotional_memory.character_traits = list(getattr(restored, "character_traits", []))
                     emotional_memory.last_update_ts = getattr(restored, "last_update_ts", getattr(emotional_memory, "last_update_ts", None))
                 else:
-                    try:
-                        emotional_memory.update(em_data)
-                    except Exception:
-                        pass
+                    emotional_memory.update(em_data)
             except Exception:
-                pass
+                report_error("Load emotional memory", "the saved emotional memory")
 
         # Restore emotional expectations if provided
         if emotional_expectations is not None and "emotional_expectations" in agent_state:
@@ -1118,12 +1049,9 @@ class AgentStorage:
                     emotional_expectations.global_outlook = getattr(restored, "global_outlook", "stabilizing")
                     emotional_expectations.last_update_ts = getattr(restored, "last_update_ts", getattr(emotional_expectations, "last_update_ts", None))
                 else:
-                    try:
-                        emotional_expectations.update(ee_data)
-                    except Exception:
-                        pass
+                    emotional_expectations.update(ee_data)
             except Exception:
-                pass
+                report_error("Load emotional expectations", "the saved emotional expectations")
 
         # Restore emotional regulation if provided
         if emotional_regulation is not None and "emotional_regulation" in agent_state:
@@ -1163,12 +1091,9 @@ class AgentStorage:
                         if hasattr(restored, attr_name):
                             setattr(emotional_regulation, attr_name, getattr(restored, attr_name))
                 else:
-                    try:
-                        emotional_regulation.update(er_data)
-                    except Exception:
-                        pass
+                    emotional_regulation.update(er_data)
             except Exception:
-                pass
+                report_error("Load emotional regulation", "the saved emotional regulation")
 
         # Restore conflict arbitration layer (ACC-like) if provided
         if conflict_arbitration is not None and "conflict_arbitration" in agent_state:
@@ -1177,17 +1102,11 @@ class AgentStorage:
                 if hasattr(conflict_arbitration, "from_dict"):
                     restored = type(conflict_arbitration).from_dict(ca_data)
                     for attr_name, attr_value in vars(restored).items():
-                        try:
-                            setattr(conflict_arbitration, attr_name, attr_value)
-                        except Exception:
-                            pass
+                        setattr(conflict_arbitration, attr_name, attr_value)
                 else:
-                    try:
-                        conflict_arbitration.update(ca_data)
-                    except Exception:
-                        pass
+                    conflict_arbitration.update(ca_data)
             except Exception:
-                pass
+                report_error("Load conflict arbitration", "the saved conflict arbitration")
 
         if isinstance(agent_state.get("intent_memory"), dict) and intent_memory is not None:
             try:
@@ -1204,7 +1123,7 @@ class AgentStorage:
                     if sleep_manager is not None:
                         sleep_manager.intent_memory = intent_memory
             except Exception:
-                pass
+                report_error("Load habits", "the saved habits")
 
         # Restore emotional stability monitoring (Phase 4.5) if provided
         if emotional_stability is not None and "emotional_stability" in agent_state:
@@ -1237,12 +1156,9 @@ class AgentStorage:
                         if hasattr(restored, attr_name):
                             setattr(emotional_stability, attr_name, getattr(restored, attr_name))
                 else:
-                    try:
-                        emotional_stability.update(es_data)
-                    except Exception:
-                        pass
+                    emotional_stability.update(es_data)
             except Exception:
-                pass
+                report_error("Load emotional stability", "the saved stability index")
 
         # Restore value layer (Phase 5.0) if provided
         if value_layer is not None and "value_layer" in agent_state:
@@ -1330,12 +1246,9 @@ class AgentStorage:
                         if hasattr(restored, attr_name):
                             setattr(value_layer, attr_name, getattr(restored, attr_name))
                 else:
-                    try:
-                        value_layer.update(vl_data)
-                    except Exception:
-                        pass
+                    value_layer.update(vl_data)
             except Exception:
-                pass
+                report_error("Load value layer", "the saved values: the agent does not know what it learned")
 
         # Restore BG channels and pending sleep memories if provided
         if agent is not None and "bg_action_channels" in agent_state:
@@ -1360,18 +1273,15 @@ class AgentStorage:
                     restored_channels[ch.action_id] = ch
                 agent.bg_action_channels = restored_channels
                 if sleep_manager is not None:
-                    try:
-                        sleep_manager.bg_action_channels = agent.bg_action_channels
-                    except Exception:
-                        pass
+                    sleep_manager.bg_action_channels = agent.bg_action_channels
             except Exception:
-                pass
+                report_error("Load action channels", "the saved basal ganglia")
 
         if agent is not None and "bg_sleep_memories" in agent_state:
             try:
                 agent.bg_sleep_memories = dict(agent_state.get("bg_sleep_memories", {}))
             except Exception:
-                pass
+                report_error("Load sleep memories", "the saved outcomes for the next sleep")
 
         if agent is not None:
             try:
@@ -1396,7 +1306,7 @@ class AgentStorage:
                         if isinstance(slot, (list, tuple)) and len(slot) == 2
                     }
             except Exception:
-                pass
+                report_error("Load waking tags", "a part of the saved waking tags, which the next sleep consolidates")
             _bind_restored_two_tier(agent, sleep_manager)
 
         # Restore agent lifetime if provided
@@ -1412,7 +1322,7 @@ class AgentStorage:
                 if "expected_lifetime_steps" in life and life.get("expected_lifetime_steps") is not None:
                     agent.expected_lifetime_steps = int(life.get("expected_lifetime_steps"))
             except Exception:
-                pass
+                report_error("Load lifetime", "a part of the saved age of the agent")
 
         if agent is not None and "last_episode_id" in agent_state:
             agent.last_episode_id = agent_state.get("last_episode_id")
@@ -1435,7 +1345,10 @@ class AgentStorage:
             restored_visits = {}
             for key, count in agent_state.get("action_visit_counts", {}).items():
                 if isinstance(key, tuple) and len(key) == 2:
-                    restored_visits[(str(key[0]), str(key[1]))] = int(count)
+                    try:
+                        restored_visits[(str(key[0]), str(key[1]))] = int(count)
+                    except (TypeError, ValueError):
+                        report_error("Load visit counts", "how often the agent took an action in a state")
             agent._action_visit_counts = restored_visits
 
         # Restore runtime counters if provided
@@ -1455,7 +1368,7 @@ class AgentStorage:
                 if hasattr(agent, "current_action"):
                     agent.current_action = runtime.get("current_action", agent.current_action)
             except Exception:
-                pass
+                report_error("Load runtime counters", "a part of the saved counters of the host")
 
         # Restore wakefulness runtime state if provided
         if agent is not None and "wakefulness" in agent_state:
@@ -1503,13 +1416,13 @@ class AgentStorage:
                     if "recovery_rate" in wake_data and hasattr(wake, "recovery_rate"):
                         wake.recovery_rate = max(0.0, float(wake_data["recovery_rate"]))
             except Exception:
-                pass
+                report_error("Load wakefulness", "a part of the saved sleep pressure")
 
         if agent is not None and isinstance(agent_state.get("imagination"), dict):
             try:
                 _restore_imagination_persistence_state(agent, agent_state.get("imagination"))
             except Exception:
-                pass
+                report_error("Load imagination", "the saved imagination")
 
         # Restore autonomous runtime state if provided
         if agent is not None and "autonomous_runtime" in agent_state:
@@ -1518,7 +1431,7 @@ class AgentStorage:
                 if hasattr(agent, "restore_autonomous_state"):
                     agent.restore_autonomous_state(auto_data, force_recreate=True)
             except Exception:
-                pass
+                report_error("Load autonomy", "the saved autonomous life")
 
         return agent_state.get("timestamp")
     

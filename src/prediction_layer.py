@@ -67,7 +67,7 @@ class PredictionLayer:
                 if discount <= 0:
                     discount = 1.0
         except Exception:
-            discount = 1.0
+            report_error("Prediction discount", "the temporal discount of the prediction")
 
         # Aggregate occurrences of actions with a simple recency weighting
         action_scores = {}

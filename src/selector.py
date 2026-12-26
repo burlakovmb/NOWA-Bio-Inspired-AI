@@ -20,6 +20,7 @@ def _clamp(value: Any, lo: float = 0.0, hi: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Selector number", f"a number of the selector: {lo} is used")
         v = lo
     if v < lo:
         return lo
@@ -327,7 +328,7 @@ class ActionSelector:
                 action_names = tuple(found)
                 try:
                     exp._recall_actions = action_names
-                except Exception:
+                except AttributeError:  # an episode without this field is read again on the next choice
                     pass
             for action_name in action_names:
                 if action_name not in sums:
@@ -375,7 +376,7 @@ class ActionSelector:
                 if abs(float(affect_modifier) - 1.0) < 1e-12:
                     affect_modifier = max(0.1, min(2.0, fallback))
             except Exception:
-                pass
+                report_error("Selector affect", "the affect in this direct choice")
 
         pressure = self.compute_pressures(
             hippocampal_exps=hippocampal_exps,
