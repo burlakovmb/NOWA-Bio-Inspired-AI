@@ -41,8 +41,8 @@ def test_crumb_and_drop_floors_still_charge_missing_resource_penalties() -> None
         water=0.016,
     )
     agent.colony = [agent]
-    agent.hunger = 0.20
-    agent.thirst = 0.20
+    agent.hunger = HUNGER_NEED_THRESHOLD
+    agent.thirst = THIRST_NEED_THRESHOLD
     agent.energy = 0.80
     agent.current_action = "explore"
     agent.is_sleeping = False
@@ -57,6 +57,30 @@ def test_crumb_and_drop_floors_still_charge_missing_resource_penalties() -> None
     assert 0.046 <= FOOD_BITE_STOCK_FLOOR
     assert 0.016 <= WATER_SIP_STOCK_FLOOR
     assert agent.energy == pytest.approx(0.80 - food_penalty - water_penalty)
+
+
+def test_sated_animal_skips_empty_resource_penalties_at_the_floors() -> None:
+    agent = _quiet("F", 115)
+    agent.resources = SharedResources(
+        food_pellets=0.046,
+        hay=0.046,
+        water=0.016,
+    )
+    agent.colony = [agent]
+    agent.hunger = 0.20
+    agent.thirst = 0.20
+    agent.energy = 0.80
+    agent.current_action = "explore"
+    agent.is_sleeping = False
+
+    agent._resource_metabolism_step(1.0)
+
+    assert agent.resources.food_pellets == pytest.approx(0.046)
+    assert agent.resources.hay == pytest.approx(0.046)
+    assert agent.resources.water == pytest.approx(0.016)
+    assert agent.energy == pytest.approx(0.80)
+    assert agent.hunger < HUNGER_NEED_THRESHOLD
+    assert agent.thirst < THIRST_NEED_THRESHOLD
 
 
 def test_dry_waterer_does_not_waive_thirst_cost_for_a_failed_drink() -> None:

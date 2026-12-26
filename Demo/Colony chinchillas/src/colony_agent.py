@@ -4159,10 +4159,17 @@ class ChinchillaAgent(Agent):
 
         # Bowls lose food and water only in _try_acquire_resource, when the
         # animal eats at that bowl or drinks at the waterer. An empty bowl
-        # still costs energy and affect; being awake does not sip the stock.
+        # costs energy and affect only when this animal is already hungry or
+        # thirsty. Being awake does not sip the stock.
         pellets = max(0.0, float(self.resources.food_pellets))
         hay = max(0.0, float(self.resources.hay))
-        if pellets <= FOOD_BITE_STOCK_FLOOR and hay <= FOOD_BITE_STOCK_FLOOR:
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        if (
+            hunger >= HUNGER_NEED_THRESHOLD
+            and pellets <= FOOD_BITE_STOCK_FLOOR
+            and hay <= FOOD_BITE_STOCK_FLOOR
+        ):
             self._apply_affect_impulse(stress=0.02, valence=-0.02, intensity=0.5)
             # Apply direct energy penalty when food is unavailable so that
             # resource scarcity affects physiology (can lead to death).
@@ -4172,7 +4179,7 @@ class ChinchillaAgent(Agent):
             except Exception:
                 pass
 
-        if float(self.resources.water) <= WATER_SIP_STOCK_FLOOR:
+        if thirst >= THIRST_NEED_THRESHOLD and float(self.resources.water) <= WATER_SIP_STOCK_FLOOR:
             self._apply_affect_impulse(stress=0.02, intensity=0.4)
             try:
                 penalty = WATER_MISSING_ENERGY_PENALTY_PER_S * float(RESOURCE_CONSUMPTION_MULTIPLIER)
