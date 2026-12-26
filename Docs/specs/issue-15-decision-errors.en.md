@@ -107,6 +107,6 @@ An affect step, a memory decay or a sleep pressure that fails is lost for that t
 - Small handlers around one number: of an episode, a save, the caller or a part of the agent (the uncertainty in planning, one intent or one sequence bias of an action), and those of optional parts, of snapshots for the windows, of `storage.py` and of the asynchronous environment.
 - Statistics: the history for the fitness, the counts of imagined paths.
 - The life cycle of the swarm (births, deaths, signals, context): `src/swarm.py`, near #24.
-- Inputs that are not finite numbers. They raise no exception.
+- Inputs that are not finite numbers. They raise no exception. Done in [part 4](issue-15-host-inputs.en.md).
 - `NO_ACTION` in imagination. Its effect is asked for like that of any action, and a healthy agent expects a relief of the drive from it. If a selector raises for an action it does not know, this is an error of the expected effect.
 - The names of the neuromodulators in the prediction layer. It reads `DA` and `5-HT`, the snapshot gives `dopamine` and `serotonin`, so a healthy prediction does not see them either.

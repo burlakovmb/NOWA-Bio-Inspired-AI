@@ -375,7 +375,7 @@ class ActionSelector:
                 if abs(float(affect_modifier) - 1.0) < 1e-12:
                     affect_modifier = max(0.1, min(2.0, fallback))
             except Exception:
-                pass
+                report_error("Selector affect", "the affect in this direct choice")
 
         pressure = self.compute_pressures(
             hippocampal_exps=hippocampal_exps,
