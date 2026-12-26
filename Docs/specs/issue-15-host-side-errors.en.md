@@ -59,7 +59,7 @@ They are the same as before. Now each leaves a record in the log.
 
 ## 5. Not included
 
-- The window `src/gui.py`. It is a separate part.
+- The window `src/gui.py`: [part 7](issue-15-window-errors.en.md).
 - Repairing a `NaN` in old saves. The right value is unknown, and of the 810 kinds of numbers in a save 366 do not recover from a `NaN` by themselves. So loading only warns.
 - The handlers that already warn: `warnings.warn` in `src/agent_factory.py` and `src/swarm.py`, a log record with the traceback in `src/hippocampus_seeder.py`.
 - The own handlers of the projects in `Demo/`.

@@ -54,7 +54,7 @@ English: [issue-15-silent-handlers.en.md](issue-15-silent-handlers.en.md)
 
 ## 5. Что не вошло
 
-- `src/storage.py`, рой, завод агентов, приспособленность и тело инструментов (`src/mcp_body/`), окно `src/gui.py`. Всё, кроме окна, сделано в [части 6](issue-15-host-side-errors.ru.md).
+- `src/storage.py`, рой, завод агентов, приспособленность и тело инструментов (`src/mcp_body/`), окно `src/gui.py`. Окно сделано в [части 7](issue-15-window-errors.ru.md), остальное в [части 6](issue-15-host-side-errors.ru.md).
 - `affect_regulation_failed` в автономной жизни: ошибка уже в журнале сбоев организма. Две соседние, `internal_affect_apply_failed` и `internal_decision_eval_failed`, пишутся туда же, а без журнала — в `nowa.errors`.
 - `src/data_loader.py`: имя файла и ошибка печатаются в консоль.
 - Узкие обработчики `except (TypeError, ValueError)` вокруг одного преобразования.

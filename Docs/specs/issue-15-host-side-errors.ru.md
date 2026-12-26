@@ -59,7 +59,7 @@ English: [issue-15-host-side-errors.en.md](issue-15-host-side-errors.en.md)
 
 ## 5. Что не вошло
 
-- Окно `src/gui.py`. Это отдельная часть.
+- Окно `src/gui.py`: [часть 7](issue-15-window-errors.ru.md).
 - Починка `NaN` в старых сохранениях. Верное значение неизвестно, а из 810 видов чисел в сохранении 366 с `NaN` сами не восстанавливаются. Поэтому загрузка только предупреждает.
 - Обработчики, которые уже предупреждают: `warnings.warn` в `src/agent_factory.py` и `src/swarm.py`, запись с трассировкой в `src/hippocampus_seeder.py`.
 - Собственные обработчики проектов в `Demo/`.

@@ -58,8 +58,6 @@ SEEN_ELSEWHERE = {
     "hippocampus_seeder.py": 2,  # a warning with the traceback: one seed episode, the others go in
     "mcp_body/approval_gate.py": 1,  # the outcome "error" of the tool, which the agent learns from
 }
-# Outside of this change: storage, factory, swarm, fitness, tool body and the desktop window.
-LATER = {"gui.py", "gui_i18n.py"}
 
 
 def _is_broad(handler):
@@ -83,7 +81,7 @@ def _silent_handlers(source):
 MODULES = sorted(path.relative_to(SRC).as_posix() for path in SRC.rglob("*.py"))
 
 
-@pytest.mark.parametrize("module", [module for module in MODULES if module not in LATER])
+@pytest.mark.parametrize("module", MODULES)
 def test_no_broad_handler_is_silent(module):
     silent = _silent_handlers((SRC / module).read_text(encoding="utf-8"))
     assert len(silent) == SEEN_ELSEWHERE.get(module, 0), f"{module}: silent broad handlers at lines {silent}"

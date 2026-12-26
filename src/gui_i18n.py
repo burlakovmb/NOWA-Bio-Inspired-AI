@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 
+from error_guard import report_error
 from nowa_i18n import get_language, reset_language, resolve_lang, set_language
 
 SUPPORTED = ("en", "ru")
@@ -687,6 +688,7 @@ def tr(text: str, **kwargs: object) -> str:
         try:
             return translated.format(**kwargs)
         except Exception:
+            report_error("Window phrase", "the values in a phrase of the window")
             return translated
     return translated
 
