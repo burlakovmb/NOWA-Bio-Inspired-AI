@@ -226,10 +226,25 @@ def test_choose_social_offer_checks_preconditions_and_preserves_affinity_over_19
     male._perceive()
     assert male._choose_social_offer()[0] != "mount_display"
 
-    # Restore female stress, but deplete food so resource_blocks_reproduction triggers.
+    # Empty bowls alone do not block a sated pair.
     female.affective_space.axes["stress"] = 0.05
     resources.food_pellets = 0.05
     resources.hay = 0.05
+    resources.water = 0.02
+    male.hunger = 0.15
+    male.thirst = 0.15
+    female.hunger = 0.15
+    female.thirst = 0.15
+    male.energy = 0.90
+    female.energy = 0.90
+    male._perceive()
+    assert male._choose_social_offer()[0] == "mount_display"
+
+    # Critical hunger of the initiator blocks mating even when bowls are full.
+    resources.food_pellets = 1.0
+    resources.hay = 1.0
+    resources.water = 1.0
+    male.hunger = 0.60
     male._perceive()
     assert male._choose_social_offer()[0] != "mount_display"
 
