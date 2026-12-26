@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Callable, Dict, List, Mapping, Sequence
+
+from error_guard import report_error
 
 FITNESS_VERSION = "1.0"
 
@@ -84,7 +86,16 @@ def _as_list(value: Any) -> List[Any]:
     try:
         return list(value)
     except Exception:
+        report_error("Fitness history", "a history of an agent in its fitness")
         return []
+
+
+def _part(name: str, evaluate: Callable[..., float], *args: Any) -> float:
+    try:
+        return evaluate(*args)
+    except Exception:
+        report_error(f"Fitness {name}", f"the {name} of an agent: it counts as 0")
+        return 0.0
 
 
 @dataclass(frozen=True)
@@ -143,56 +154,19 @@ class FitnessEvaluator:
         self.weights = normalized
 
     def evaluate(self, agent: Any) -> FitnessVector:
-        try:
-            lived_steps = max(0, _safe_int(getattr(agent, "lived_steps", 0), 0))
-        except Exception:
-            lived_steps = 0
+        lived_steps = max(0, _safe_int(getattr(agent, "lived_steps", 0), 0))
 
-        try:
-            longevity = self._evaluate_longevity(agent, lived_steps)
-        except Exception:
-            longevity = 0.0
+        longevity = _part("longevity", self._evaluate_longevity, agent, lived_steps)
+        affective_range = _part("affective_range", self._evaluate_affective_range, agent)
+        prediction_skill = _part("prediction_skill", self._evaluate_prediction_skill, agent)
+        stress_resilience = _part("stress_resilience", self._evaluate_stress_resilience, agent)
+        behavioral_diversity = _part("behavioral_diversity", self._evaluate_behavioral_diversity, agent)
+        learning_efficiency = _part("learning_efficiency", self._evaluate_learning_efficiency, agent)
+        memory_quality = _part("memory_quality", self._evaluate_memory_quality, agent)
+        agent_id = str(getattr(agent, "agent_id", "") or "")
 
-        try:
-            affective_range = self._evaluate_affective_range(agent)
-        except Exception:
-            affective_range = 0.0
-
-        try:
-            prediction_skill = self._evaluate_prediction_skill(agent)
-        except Exception:
-            prediction_skill = 0.0
-
-        try:
-            stress_resilience = self._evaluate_stress_resilience(agent)
-        except Exception:
-            stress_resilience = 0.0
-
-        try:
-            behavioral_diversity = self._evaluate_behavioral_diversity(agent)
-        except Exception:
-            behavioral_diversity = 0.0
-
-        try:
-            learning_efficiency = self._evaluate_learning_efficiency(agent)
-        except Exception:
-            learning_efficiency = 0.0
-
-        try:
-            memory_quality = self._evaluate_memory_quality(agent)
-        except Exception:
-            memory_quality = 0.0
-
-        try:
-            agent_id = str(getattr(agent, "agent_id", "") or "")
-        except Exception:
-            agent_id = ""
-
-        try:
-            genome = getattr(agent, "genome", None)
-            generation = max(0, _safe_int(getattr(genome, "generation", 0), 0))
-        except Exception:
-            generation = 0
+        genome = getattr(agent, "genome", None)
+        generation = max(0, _safe_int(getattr(genome, "generation", 0), 0))
 
         return FitnessVector(
             longevity=longevity,

@@ -54,7 +54,7 @@ To change the first two to "unknown" means to change the formulas that read them
 
 ## 5. Not in this part
 
-- `src/storage.py`, the swarm, the agent factory, the fitness and the tool body (`src/mcp_body/`), the window `src/gui.py`. These are separate parts.
+- `src/storage.py`, the swarm, the agent factory, the fitness and the tool body (`src/mcp_body/`), the window `src/gui.py`. All but the window is done in [part 6](issue-15-host-side-errors.en.md).
 - `affect_regulation_failed` in the autonomous life: the error is already in the failure journal of the organism. The two next to it, `internal_affect_apply_failed` and `internal_decision_eval_failed`, go to the same place, and without a journal to `nowa.errors`.
 - `src/data_loader.py`: the name of the file and the error are printed to the console.
 - Narrow handlers `except (TypeError, ValueError)` around one conversion.

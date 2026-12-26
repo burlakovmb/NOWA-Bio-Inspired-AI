@@ -89,6 +89,6 @@ Seven handlers in the same functions report their errors now:
 - Finite numbers outside the range. A novelty of `5` acts as before, so an infinite novelty is weaker than that. Limiting it would change the hosts that send such numbers.
 - What a context is made of. `None` as the `context_events` of `step` breaks the step off after its age has grown, and a string is read letter by letter.
 - `sleep(cycles=0)`. The tests of #40 use it as a night without cycles, so it stays as it is.
-- Agents that were saved with a `NaN` inside: loading does not clean them. Only a level of wakefulness that is `NaN` is left out, the agent keeps the one it has.
+- Agents that were saved with a `NaN` inside: loading does not clean them. Only a level of wakefulness that is `NaN` is left out, the agent keeps the one it has. After [part 6](issue-15-host-side-errors.en.md) it warns about it.
 - The small handlers of [section 6 of part 3](issue-15-decision-errors.en.md#6-not-in-this-part). Done in part 5.
 - The side findings of part 3: #148, #149, #150, #151, #152.

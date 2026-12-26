@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
+from error_guard import report_error
+
 from ._compat import clamp, is_number, safe_float
 from .field_lexicon import (
     ROLE_COST,
@@ -116,10 +118,7 @@ def _row_role_value(row: Dict[str, Any], role: str, aliases: Optional[dict]) -> 
 
 def _experience_tokens(hippocampus: Any) -> List[Tuple[str, float]]:
     """Read-only (path tokens, reward) pairs. Never calls activate()."""
-    try:
-        raw = getattr(hippocampus, "experiences", None)
-    except Exception:
-        return []
+    raw = getattr(hippocampus, "experiences", None)
     if not isinstance(raw, (list, tuple)):
         return []
     out: List[Tuple[str, float]] = []
@@ -165,6 +164,7 @@ def _tokens_from_events(events: Any) -> List[str]:
     try:
         iterator = list(events)
     except Exception:
+        report_error("Body event tokens", "the events in the choice of a value for a tool")
         return []
     tokens: List[str] = []
     for event in iterator:
@@ -206,10 +206,7 @@ def _seen_ids_for_tool(hippocampus: Any, tool_id: str) -> set:
             if part and part not in ("action", "entity", "mcp") and part != tool_id:
                 seen.add(part)
     # Also scan whole experiences for entity tokens alongside this action.
-    try:
-        raw = getattr(hippocampus, "experiences", None) or []
-    except Exception:
-        raw = []
+    raw = getattr(hippocampus, "experiences", None) or []
     for exp in raw:
         tokens = _tokens_from_experience(exp)
         joined = " ".join(tokens)
@@ -224,10 +221,7 @@ def _seen_ids_for_tool(hippocampus: Any, tool_id: str) -> set:
 
 def _past_reward(hippocampus: Any, tool_id: str, entity_id: str) -> float:
     rewards: List[float] = []
-    try:
-        raw = getattr(hippocampus, "experiences", None) or []
-    except Exception:
-        raw = []
+    raw = getattr(hippocampus, "experiences", None) or []
     for exp in raw:
         tokens = _tokens_from_experience(exp)
         if not _action_mentions_id(tokens, tool_id, entity_id) and str(entity_id) not in tokens:
@@ -306,6 +300,7 @@ class SchemaBinder:
                 field_aliases,
             )
         except Exception:
+            report_error("Body binding", "this tool call: its parameters were not chosen")
             return None
 
     def _bind(

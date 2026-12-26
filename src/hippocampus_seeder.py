@@ -19,7 +19,7 @@ def load_experience_types() -> Tuple[Type[Any], Type[Any], Any]:
     try:
         from experience import Event, EventType, Path
         return Path, Event, EventType
-    except Exception:
+    except ImportError:
         from mcp_body._compat import load_experience_types as _compat_load
         return _compat_load()
 

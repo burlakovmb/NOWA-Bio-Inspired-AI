@@ -14,6 +14,9 @@ import sys
 from pathlib import Path as _FsPath
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Type
 
+from call_compat import accepted_kwargs, accepts_call
+from error_guard import report_error
+
 # Spec §6.6 — used only when the canonical AffectiveSpace cannot be imported.
 FALLBACK_OUTCOME_VECTORS: Dict[str, Dict[str, float]] = {
     "accepted": {"valence": 0.4, "stress": -0.1, "trust": 0.2, "arousal": 0.1},
@@ -150,7 +153,7 @@ def load_experience_types() -> Tuple[Type[Any], Type[Any], Any]:
     try:
         from experience import Event, EventType, Path
         return Path, Event, EventType
-    except Exception:
+    except ImportError:
         return _FallbackPath, _FallbackEvent, _FallbackEventTypes
 
 
@@ -166,7 +169,7 @@ def load_affective_types() -> Tuple[Optional[Any], Optional[Any]]:
     try:
         from affective_space import AffectiveSpace, EmotionalImpulse
         return AffectiveSpace, EmotionalImpulse
-    except Exception:
+    except ImportError:
         return None, None
 
 
@@ -189,7 +192,9 @@ def outcome_impulse(status: Any, magnitude: float = 1.0) -> Any:
         try:
             return affective_space_cls.outcome_impulse(key, gain)
         except Exception:
-            pass
+            report_error(
+                "Body outcome impulse", "the impulse of the core for this outcome: the table of the body is used"
+            )
     vector = FALLBACK_OUTCOME_VECTORS.get(key) or FALLBACK_OUTCOME_VECTORS["unknown"]
     return {axis: clamp(value * gain, -1.0, 1.0) for axis, value in vector.items()}
 
@@ -209,6 +214,7 @@ def impulse_to_vector(impulse: Any) -> Dict[str, float]:
         try:
             return dict(to_core())
         except Exception:
+            report_error("Body impulse vector", "an impulse of the body")
             return {}
     vector = getattr(impulse, "vector", None)
     if isinstance(vector, dict):
@@ -218,7 +224,7 @@ def impulse_to_vector(impulse: Any) -> Dict[str, float]:
 
 
 def apply_impulses(affective_space: Any, impulses: Any, source: str = "external") -> bool:
-    """Push impulses into A(t) with ``time_elapsed=0``. Never raises. Returns success."""
+    """Push impulses into A(t) with ``time_elapsed=0``. Returns success. An error inside A(t) is reported."""
     if affective_space is None or not impulses:
         return False
     step_fn = getattr(affective_space, "step", None)
@@ -230,27 +236,19 @@ def apply_impulses(affective_space: Any, impulses: Any, source: str = "external"
         "memory": "recall_impulses",
         "internal": "internal_impulses",
     }.get(str(source).lower(), "external_impulses")
+    typed = {kwarg: list(payload), "time_elapsed": 0.0}
     try:
-        step_fn(**{kwarg: list(payload), "time_elapsed": 0.0})
-        return True
-    except TypeError:
-        pass
-    except Exception:
-        return False
-    merged: Dict[str, float] = {}
-    for item in payload:
-        for axis, value in impulse_to_vector(item).items():
-            merged[axis] = clamp(merged.get(axis, 0.0) + safe_float(value), -1.0, 1.0)
-    if not merged:
-        return False
-    try:
-        step_fn(inputs=merged, time_elapsed=0.0)
-        return True
-    except TypeError:
-        try:
-            step_fn(inputs=merged)
+        if accepts_call(step_fn, **typed):
+            step_fn(**typed)
             return True
-        except Exception:
+        merged: Dict[str, float] = {}
+        for item in payload:
+            for axis, value in impulse_to_vector(item).items():
+                merged[axis] = clamp(merged.get(axis, 0.0) + safe_float(value), -1.0, 1.0)
+        if not merged:
             return False
+        step_fn(**accepted_kwargs(step_fn, {"inputs": merged, "time_elapsed": 0.0}))
+        return True
     except Exception:
+        report_error("Body impulse", "the affect of this outcome")
         return False

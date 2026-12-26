@@ -9,11 +9,14 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import os
 import tempfile
 from datetime import date, datetime
 from enum import Enum
 from typing import Any, Dict, FrozenSet, Iterable, Tuple, Type
+
+from error_guard import log_input
 
 
 AGENT_STATE_FORMAT = "nowa-agent-state"
@@ -391,6 +394,7 @@ def _encode_leaf(obj: Any) -> Any:
         return obj
     if isinstance(obj, float):
         if obj != obj:
+            log_input("Saved number", obj, "the same, and the agent may keep it after loading")
             return {_TAG: "float", "value": "nan"}
         if obj == float("inf"):
             return {_TAG: "float", "value": "inf"}
@@ -436,7 +440,8 @@ def _decode_enum(node: Dict[str, Any]) -> Enum:
 def _decode_float(node: Dict[str, Any]) -> float:
     token = str(node.get("value") or "")
     if token == "nan":
-        return float("nan")
+        log_input("Loaded number", math.nan, "the same, and the agent may keep it")
+        return math.nan
     if token == "inf":
         return float("inf")
     if token == "-inf":

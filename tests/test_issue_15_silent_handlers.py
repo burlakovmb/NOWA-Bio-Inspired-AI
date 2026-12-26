@@ -54,14 +54,12 @@ SEEN_ELSEWHERE = {
     "autonomous_organism.py": 1,  # the failure journal of the autonomous life
     "data_loader.py": 3,  # printed with the name of the file
     "agent_factory.py": 3,  # warnings.warn
+    "swarm.py": 2,  # warnings.warn: one agent, the others go on
+    "hippocampus_seeder.py": 2,  # a warning with the traceback: one seed episode, the others go in
     "mcp_body/approval_gate.py": 1,  # the outcome "error" of the tool, which the agent learns from
 }
 # Outside of this change: storage, factory, swarm, fitness, tool body and the desktop window.
-LATER = {
-    "storage.py", "agent_factory.py", "swarm.py", "fitness.py", "population_observer.py", "hippocampus_seeder.py",
-    "mcp_body/_compat.py", "mcp_body/approval_gate.py", "mcp_body/feedback.py", "mcp_body/mcp_http.py",
-    "mcp_body/runtime.py", "mcp_body/schema_binder.py", "mcp_body/world_state.py", "gui.py", "gui_i18n.py",
-}
+LATER = {"gui.py", "gui_i18n.py"}
 
 
 def _is_broad(handler):

@@ -8,6 +8,7 @@ password is valid (1C often publishes a user with no password).
 from __future__ import annotations
 
 import base64
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -222,7 +223,7 @@ class HttpMCPClient:
             raw = b""
             try:
                 raw = exc.read() or b""
-            except Exception:
+            except (OSError, http.client.HTTPException):  # the status alone names the failure
                 raw = b""
             if int(exc.code) == 401:
                 raise HttpMCPError(
