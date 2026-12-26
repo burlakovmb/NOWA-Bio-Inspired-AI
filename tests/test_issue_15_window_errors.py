@@ -286,12 +286,40 @@ def test_a_rating_that_is_lost_is_not_called_saved(production):
     assert not any("Оценка сохранена" in line for line in window.chat_history)
 
 
-def test_a_rating_with_nothing_to_rate_is_no_error(production, caplog):
+def test_a_rating_with_nothing_to_rate_is_no_error_and_is_not_called_saved(production, caplog):
     window = Window()
     window.agent.apply_feedback_to_last_experience = lambda **kwargs: {"updated": False}
     window.submit_feedback()
-    assert any("Оценка сохранена" in line for line in window.chat_history)
+    assert any("Оценка не записана в память" in line for line in window.chat_history)
     assert _reported_places(caplog) == []
+
+
+def test_a_rating_the_agent_could_not_write_is_not_called_saved(production, caplog):
+    window = Window()
+    window.process_input("привет")
+    window.agent.labile.apply_outcome = _broken
+    window.submit_feedback()
+    assert any("Оценка не записана в память" in line for line in window.chat_history)
+    assert _reported_places(caplog) != []
+
+
+def test_an_error_inside_the_nap_is_told(production, caplog, at_once):
+    window = Window()
+    window.agent.sleep = _broken
+    window.take_sleep(1.0)
+    assert "Ошибка: inside" in window.chat_history
+    assert _reported_places(caplog) == ["Window nap"]
+
+
+@pytest.mark.parametrize("kind", [tk.Entry, tk.Spinbox])
+def test_everything_in_a_field_is_selected(kind):
+    """The number of cycles in the sleep dialog is a Spinbox, and it is neither an Entry nor a Text."""
+    field, bound, selected = kind.__new__(kind), {}, []
+    field.bind = lambda keys, action, add=None: bound.setdefault(keys, action)
+    field.selection_range = lambda *span: selected.append(span)
+    Window()._bind_clipboard_shortcuts(field)
+    assert bound["<Control-a>"](None) == "break"
+    assert selected == [(0, tk.END)]
 
 
 @pytest.mark.parametrize("strict", [True, False], ids=["strict", "production"])
@@ -405,29 +433,45 @@ def _environment(**parameters):
 
 @pytest.mark.parametrize("typed, answer", [
     ({}, (0.0, 0.5, 0.02)), ({"reward": 1}, (1.0, 1.0, 0.02)), ({"reward": -7}, (-1.0, 0.0, 0.02)),
+    ({"reward": -math.inf}, (-1.0, 0.0, 0.02)),
     ({"reward": "0.5", "success_probability": 0.1, "latency": -1}, (0.5, 0.1, 0.0)),
 ])
 def test_the_environment_of_the_window_answers_as_before(typed, answer):
     assert _environment(**typed) == answer
 
 
-@pytest.mark.parametrize("typed, answer", [
-    ({"reward": math.nan}, (0.0, 0.5, 0.02)),  # was the largest reward
-    ({"success_probability": math.nan}, (0.0, 0.5, 0.02)), ({"latency": math.nan}, (0.0, 0.5, 0.02)),
-    ({"reward": -math.inf}, (-1.0, 0.0, 0.02)),
-])
-def test_a_nan_typed_as_a_reward_is_no_reward(production, caplog, typed, answer):
-    assert _environment(**typed) == answer
+@pytest.mark.parametrize("typed", [{"success_probability": math.nan}, {"latency": math.nan}])
+def test_a_nan_typed_as_another_number_is_the_usual_one(production, caplog, typed):
+    assert _environment(**typed) == (0.0, 0.5, 0.02)
     assert len(caplog.records) == 1
+
+
+def test_a_nan_typed_as_a_reward_teaches_nothing(production, at_once):
+    """It was the largest reward. A 0 in its place would be a lesson too: that the action brings nothing."""
+    window = _typed(**{**ACTION, "action_params": '{"reward": NaN}'})
+    window.execute_external_action_from_ui()
+    assert window.chat_history[0].startswith("[ВНЕШН] действие=wave -> награда=?, успех=0.50")
+    window.agent.sleep(cycles=1)
+    assert window.agent.external_interaction_layer.strategy_logits == {}
 
 
 def test_text_typed_as_a_reward_fails_the_action_and_teaches_nothing(production, at_once):
     """It was a neutral reward of 0, and the agent learned from it."""
     window = _typed(**{**ACTION, "action_params": '{"reward": "много"}'})
-    before = window.agent.value_layer.to_dict()
     window.execute_external_action_from_ui()
     assert window.chat_history[0].startswith("[ВНЕШН] ошибка действия: could not convert string to float")
-    assert window.agent.value_layer.to_dict() == before
+    window.agent.sleep(cycles=1)
+    assert window.agent.external_interaction_layer.strategy_logits == {}
+
+
+def test_a_nan_typed_as_a_belief_is_as_likely_as_not(production, at_once):
+    """It was a certain belief."""
+    window, beliefs = _typed(**{**ACTION, "expected_prior": "nan"}), []
+    build = window.agent.external_interaction_layer.build_action
+    window.agent.external_interaction_layer.build_action = lambda **kwargs: (
+        beliefs.append(kwargs["expected_outcome"].prior) or build(**kwargs))
+    window.execute_external_action_from_ui()
+    assert beliefs == [0.5]
 
 
 def test_a_new_agent_starts_with_the_habits_of_the_dataset():
@@ -454,12 +498,25 @@ def test_a_phrase_without_its_values_is_told(production, caplog):
 # --- the real window
 
 
+CLIPBOARD = """
+    set ::clip ""
+    proc clipboard {what args} {
+        switch $what {
+            clear {set ::clip ""}
+            append {append ::clip [lindex $args end]}
+            get {if {$::clip eq ""} {error "CLIPBOARD selection doesn't exist"}; return $::clip}
+        }
+    }
+"""
+
+
 @pytest.fixture
 def screen(tmp_path, monkeypatch):
     try:
         root = tk.Tk()
     except tk.TclError as error:
         pytest.skip(f"Tk has no display here: {error}")
+    root.tk.eval(CLIPBOARD)  # the real one belongs to the user, and to every program that runs meanwhile
     monkeypatch.chdir(tmp_path)  # saves go there
     failed = []
     root.report_callback_exception = lambda kind, error, trace: failed.append(error)
@@ -572,30 +629,32 @@ def test_a_save_comes_back_through_the_window(screen, boxes):
     assert len(window.hippocampus.experiences) == 1
 
 
-def test_the_clipboard_of_the_window(screen):
-    window = screen
+@pytest.mark.parametrize("kind", [tk.Entry, tk.Spinbox])
+def test_the_clipboard_of_the_window(screen, kind):
+    window, pressed = screen, {}
     _live(window, 0.2)
-    field = window.input_field
+    assert window.input_field.bind("<Control-c>")
+    field = kind(window.root)
+    field.pack()
+    # Tk gives a key only to the program in front, so the test calls what is bound to it.
+    field.bind = lambda keys, action, add=None: pressed.setdefault(keys, action)
+    window._bind_clipboard_shortcuts(field)
+    field.delete(0, tk.END)
     field.insert(0, "слово")
-    field.focus_force()
-    for keys in ("<Control-a>", "<Control-c>"):
-        field.event_generate(keys)
-    window.root.update()
+    pressed["<Control-a>"](None)
+    pressed["<Control-c>"](None)
     assert window.root.clipboard_get() == "слово"
-    field.event_generate("<Control-x>")
-    window.root.update()
+    pressed["<Control-x>"](None)
     assert field.get() == ""
-    field.event_generate("<Control-v>")
-    window.root.update()
+    pressed["<Control-v>"](None)
     assert field.get() == "слово"
     field.selection_clear()
-    for keys in ("<Control-c>", "<Control-x>"):  # nothing is selected: no error
-        field.event_generate(keys)
+    pressed["<Control-c>"](None)  # nothing is selected: no error
+    pressed["<Control-x>"](None)
     window.root.clipboard_clear()
+    pressed["<Control-v>"](None)  # nothing to paste: no error
     window.root.update()
-    field.event_generate("<Control-v>")  # nothing to paste: no error
-    window.root.update()
-    assert window.failed == []
+    assert field.get() == "слово" and window.failed == []
 
 
 def test_a_window_closed_by_the_user_is_no_error(screen):

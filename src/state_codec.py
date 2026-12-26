@@ -394,7 +394,7 @@ def _encode_leaf(obj: Any) -> Any:
         return obj
     if isinstance(obj, float):
         if obj != obj:
-            log_input("Saved number", obj, "the same, and the agent may keep it after loading")
+            log_input("Saved number", obj, "the same, and loading decides what it means")
             return {_TAG: "float", "value": "nan"}
         if obj == float("inf"):
             return {_TAG: "float", "value": "inf"}
@@ -440,7 +440,7 @@ def _decode_enum(node: Dict[str, Any]) -> Enum:
 def _decode_float(node: Dict[str, Any]) -> float:
     token = str(node.get("value") or "")
     if token == "nan":
-        log_input("Loaded number", math.nan, "the same, and the agent may keep it")
+        log_input("Loaded number", math.nan, "a field of the agent counts as not saved, an episode keeps it")
         return math.nan
     if token == "inf":
         return float("inf")

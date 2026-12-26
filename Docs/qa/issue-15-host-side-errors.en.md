@@ -43,5 +43,5 @@ With a fixed clock, identifiers and `PYTHONHASHSEED`, an agent lived 180 steps a
 
 ## 5. Not checked
 
-- Windows. The suite ran on Linux only.
+- Windows in this part alone. All three parts together ran there: [section 3 of part 7](issue-15-window-errors.en.md#3-the-three-parts-together-after-the-review).
 - Real tool servers. Stand-ins took their place.

@@ -32,6 +32,17 @@ def _to_float(value: Any, default: float = 0.0) -> float:
         return float(default)
 
 
+def _known(value: Any, low: float, place: str, used: str) -> Optional[float]:
+    """The number from `low` to 1, or None for what is unknown. A value that is no number is reported."""
+    if value is None:
+        return None
+    number = _to_float(value, math.nan)
+    if math.isnan(number):
+        report_input(place, value, used)
+        return None
+    return _clamp(number, low, 1.0)
+
+
 def _clamp(value: Any, low: float, high: float) -> float:
     v = _to_float(value, low)
     if v < low:
@@ -72,6 +83,11 @@ class Hypothesis:
     posterior: float = 0.5
     metadata: Dict[str, Any] = field(default_factory=dict)
 
+    def __post_init__(self) -> None:
+        # A belief that was not read is as likely as not.
+        self.prior = finite_input(_to_float(self.prior, 0.5), "Hypothesis prior", 0.5, 0.0, 1.0)
+        self.posterior = finite_input(_to_float(self.posterior, 0.5), "Hypothesis posterior", 0.5, 0.0, 1.0)
+
     def recalibrate(
         self,
         evidence_likelihood: float,
@@ -82,12 +98,14 @@ class Hypothesis:
         Bayesian update:
             P(H|E) = P(E|H) * P(H) / P(E)
 
-        Supports explicit P(E|~H) and optional evidence base-rate P(E). Evidence that is NaN changes no belief.
+        Supports explicit P(E|~H) and optional evidence base-rate P(E). Evidence that was not read changes no belief.
         """
         for evidence in (evidence_likelihood, evidence_likelihood_not_h, evidence_base_rate):
-            if isinstance(evidence, float) and math.isnan(evidence):
+            if evidence is not None and math.isnan(_to_float(evidence, math.nan)):
                 report_input("Hypothesis evidence", evidence, "the belief as it was")
                 return self.posterior
+        if evidence_likelihood is None:  # nothing was observed
+            return self.posterior
         prior = _clamp(self.prior, 1e-6, 1.0 - 1e-6)
         like_h = _clamp(evidence_likelihood, 1e-6, 1.0 - 1e-6)
 
@@ -101,6 +119,7 @@ class Hypothesis:
                 like_not_h = _clamp(inferred, 1e-6, 1.0 - 1e-6)
             else:
                 from_meta = self.metadata.get("likelihood_not_h", self.likelihood_not_h)
+                from_meta = finite_input(_to_float(from_meta, 0.5), "Hypothesis likelihood", 0.5, 0.0, 1.0)
                 like_not_h = _clamp(from_meta, 1e-6, 1.0 - 1e-6)
         else:
             like_not_h = _clamp(evidence_likelihood_not_h, 1e-6, 1.0 - 1e-6)
@@ -132,7 +151,8 @@ class Observation:
     uncertainty: float
 
     def __post_init__(self) -> None:
-        self.timestamp = _to_float(self.timestamp, time.time())
+        now = time.time()
+        self.timestamp = finite_input(_to_float(self.timestamp, now), "Observation time", now)
         self.source = str(self.source or "unknown")
         self.payload = dict(self.payload or {})
         # Unknown is not certain.
@@ -153,15 +173,16 @@ class ExternalAction:
 
 @dataclass
 class Feedback:
-    reward: float
+    reward: Optional[float]  # None is unknown, as in Agent.step
     signal: Dict[str, Any] = field(default_factory=dict)
-    success_probability: float = 0.0
+    success_probability: Optional[float] = None
     latency: float = 0.0
 
     def __post_init__(self) -> None:
-        self.reward = _clamp(self.reward, -1.0, 1.0)
+        self.reward = _known(self.reward, -1.0, "External feedback reward", "no lesson")
         self.signal = dict(self.signal or {})
-        self.success_probability = _clamp(self.success_probability, 0.0, 1.0)
+        self.success_probability = _known(
+            self.success_probability, 0.0, "External feedback success", "the belief as it was")
         self.latency = max(0.0, _to_float(self.latency, 0.0))
 
 
@@ -258,10 +279,9 @@ class ExternalInteractionLayer:
         started_at = time.perf_counter()
         if environment_interface is None or not hasattr(environment_interface, "execute"):
             elapsed = time.perf_counter() - started_at
-            return Feedback(
-                reward=0.0,
+            return Feedback(  # nothing was done, so nothing is known
+                reward=None,
                 signal={"error": "environment_interface_missing", "action_type": action.action_type},
-                success_probability=0.0,
                 latency=elapsed,
             )
 
@@ -548,6 +568,7 @@ class ExternalInteractionLayer:
         - drive update with decay, saturation and competition
         - strategy logits update + softmax normalization + weight decay
           with drive->policy coupling term
+        - an unknown reward changes no drive and no strategy
         -         Bayesian hypothesis recalibration
         """
         from learning_guard import assert_learning_allowed
@@ -561,11 +582,13 @@ class ExternalInteractionLayer:
                 "skipped": True,
             }
         fb = self._coerce_feedback(feedback)
-        reward_signal = _clamp(fb.reward, -1.0, 1.0)
+        reward_known = fb.reward is not None
+        reward_signal = fb.reward if reward_known else 0.0
         alpha_v = max(0.0, _to_float(alpha, 0.1))
         lr_v = max(0.0, _to_float(learning_rate, 0.05))
         predicted = {
-            str(key): _to_float(value, 0.0) for key, value in dict(predicted_reward or {}).items()
+            str(key): finite_input(_to_float(value, 0.0), "Predicted reward", 0.0)
+            for key, value in dict(predicted_reward or {}).items()
         }
         drive_decay_v = _clamp(
             self.drive_decay if drive_decay is None else drive_decay,
@@ -604,7 +627,7 @@ class ExternalInteractionLayer:
         drive_updates: Dict[str, float] = {}
         drive_entries = self._collect_drive_entries(drives)
         drive_levels = self._extract_drive_levels(drive_entries)
-        if drive_entries:
+        if drive_entries and reward_known:
             raw_drive_updates: Dict[str, float] = {}
             for key, entry in drive_entries.items():
                 current = _clamp(entry.get("current", 0.0), 0.0, 1.0)
@@ -642,7 +665,7 @@ class ExternalInteractionLayer:
         strategy_drive_signal: Dict[str, float] = {}
         strategy_source = strategies if strategies is not None else self.strategy_weights
         strategy_entries = self._collect_strategy_entries(strategy_source)
-        if strategy_entries:
+        if strategy_entries and reward_known:
             strategy_drive_signal = self._compute_strategy_drive_signals(
                 strategy_keys=list(strategy_entries.keys()),
                 drive_levels=drive_levels,
@@ -706,22 +729,17 @@ class ExternalInteractionLayer:
         if isinstance(value, Mapping):
             signal = value.get("signal", {})
             return Feedback(
-                reward=_to_float(value.get("reward", 0.0), 0.0),
+                reward=value.get("reward"),
                 signal=dict(signal or {}) if isinstance(signal, Mapping) else {"raw_signal": signal},
-                success_probability=_to_float(
-                    value.get("success_probability", value.get("success", 0.0)),
-                    0.0,
-                ),
+                success_probability=value.get("success_probability", value.get("success")),
                 latency=_to_float(value.get("latency", 0.0), 0.0),
             )
         if hasattr(value, "__dict__"):
             attrs = dict(value.__dict__)
             return self._coerce_feedback(attrs)
         return Feedback(
-            reward=0.0,
+            reward=None,
             signal={"raw_feedback": value},
-            success_probability=0.0,
-            latency=0.0,
         )
 
 

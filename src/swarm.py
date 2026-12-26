@@ -361,7 +361,7 @@ class SwarmEnvironment:
 
         if context_override and agent_id in context_override:
             values = context_override.get(agent_id) or []
-            return [str(item) for item in values]
+            return [values] if isinstance(values, str) else [str(item) for item in values]
 
         fn = self.config.context_events_fn
         if not callable(fn):
@@ -373,11 +373,12 @@ class SwarmEnvironment:
             (agent, incoming_signals),
             (agent, self),
             (agent,),
-            (agent_id,),
             (),
         )
         try:
             args = next((form for form in attempts if accepts_call(fn, *form)), attempts[0])  # as in _resolve_reward
+            if len(args) == 1 and accepts_call(fn, agent_id=agent_id):  # its one parameter asks for the name
+                args = (agent_id,)
             values = fn(*args)
             if isinstance(values, str):
                 return [values]

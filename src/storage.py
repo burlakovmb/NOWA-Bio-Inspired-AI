@@ -64,6 +64,22 @@ def write_agent_state(path, state) -> None:
     )
 
 
+def _drop_unknown_numbers(state) -> None:
+    """Take every field that is NaN out of a loaded state, as if an older save did not have it yet.
+
+    The right value is unknown, and the clamps of the core make the largest one of a NaN. Only dictionaries are
+    changed: an episode or a pattern keeps its NaN, and the sleep reads that as unknown.
+    """
+    if isinstance(state, dict):
+        for key in [key for key, value in state.items() if isinstance(value, float) and value != value]:
+            del state[key]
+        for value in state.values():
+            _drop_unknown_numbers(value)
+    elif isinstance(state, (list, tuple)):
+        for value in state:
+            _drop_unknown_numbers(value)
+
+
 def _bind_restored_two_tier(agent, sleep_manager) -> None:
     """Point sleep managers at the labile layer and plasticity now on ``agent``.
 
@@ -543,7 +559,10 @@ class AgentStorage:
                 report_error("Save imagination", "the imagination in this save")
         
         if intent_memory is not None and callable(getattr(intent_memory, "to_dict", None)):
-            agent_state["intent_memory"] = intent_memory.to_dict()
+            try:
+                agent_state["intent_memory"] = intent_memory.to_dict()
+            except Exception:
+                report_error("Save habits", "the habits in this save")
 
         dump_state(
             filepath,
@@ -577,6 +596,8 @@ class AgentStorage:
         value_layer = _agent_component(agent, value_layer, "value_layer")
         conflict_arbitration = _agent_component(agent, conflict_arbitration, "conflict_arbitration")
         intent_memory = _agent_component(agent, intent_memory, "intent_memory")
+
+        _drop_unknown_numbers(agent_state)
 
         # Восстановить данные
         hippocampus.experiences = agent_state["hippocampus_experiences"]
@@ -645,7 +666,13 @@ class AgentStorage:
                         selector.action_metadata[str(action)] = selector._default_action_metadata(str(action))
                     except Exception:
                         report_error("Load default action metadata", "the default metadata of an action")
-            for action_name, metadata in dict(agent_state.get("selector_action_metadata", {}) or {}).items():
+            saved_metadata = agent_state.get("selector_action_metadata") or {}
+            try:
+                saved_metadata = dict(saved_metadata)
+            except (TypeError, ValueError):
+                report_error("Load action metadata", "the saved metadata of the actions")
+                saved_metadata = {}
+            for action_name, metadata in saved_metadata.items():
                 try:
                     if hasattr(selector, "set_action_metadata"):
                         selector.set_action_metadata(str(action_name), dict(metadata or {}))
@@ -670,11 +697,12 @@ class AgentStorage:
                 affect_state.timestamp = reconstructed.timestamp
             except Exception:
                 report_error("Load affect", "the saved affect, except its four main fields")
-                # Fallback to minimal fields
-                affect_state.valence = affect_data.get("valence", 0.0)
-                affect_state.arousal = affect_data.get("arousal", 0.0)
-                affect_state.threat = affect_data.get("threat", 0.0)
-                affect_state.curiosity = affect_data.get("curiosity", 0.0)
+                # Fallback to minimal fields. Affect data that is no dictionary leaves the live affect as it is.
+                if isinstance(affect_data, dict):
+                    affect_state.valence = affect_data.get("valence", 0.0)
+                    affect_state.arousal = affect_data.get("arousal", 0.0)
+                    affect_state.threat = affect_data.get("threat", 0.0)
+                    affect_state.curiosity = affect_data.get("curiosity", 0.0)
         
         # Restore selector weights if available
         if hasattr(selector, "weights") and "selector_weights" in agent_state:
@@ -1317,7 +1345,10 @@ class AgentStorage:
             restored_visits = {}
             for key, count in agent_state.get("action_visit_counts", {}).items():
                 if isinstance(key, tuple) and len(key) == 2:
-                    restored_visits[(str(key[0]), str(key[1]))] = int(count)
+                    try:
+                        restored_visits[(str(key[0]), str(key[1]))] = int(count)
+                    except (TypeError, ValueError):
+                        report_error("Load visit counts", "how often the agent took an action in a state")
             agent._action_visit_counts = restored_visits
 
         # Restore runtime counters if provided

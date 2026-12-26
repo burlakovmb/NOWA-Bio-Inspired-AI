@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import numbers
 import random
 import time
 from types import SimpleNamespace
@@ -22,9 +23,10 @@ from agent import Agent
 from basal_ganglia import ActionChannel, BasalGangliaGate
 from cortex import CortexMemory
 from experience import Event, EventType, Path
-from external_interaction_layer import AsyncInteractionScheduler, ExternalInteractionLayer, Hypothesis, Observation
+from external_interaction_layer import AsyncInteractionScheduler, ExternalInteractionLayer, Feedback, Hypothesis, Observation
 from hippocampus import NOWAHippocampus
 from intent_memory import IntentMemory
+from learning_guard import learning_allowed
 from neuromodulators import NeuromodulatorState
 from prediction_layer import PredictionLayer
 from selector import ActionSelector
@@ -464,3 +466,160 @@ def test_the_warning_names_the_input_and_what_is_used_instead(production, caplog
     assert _warnings(caplog) == [
         "Step novelty is nan, not a finite number; used: 0.0 (reported once)"
     ]
+
+
+# --- the context -----------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize(
+    "given, sensed",
+    [(lambda: None, []), (lambda: "food", ["food"]), (lambda: iter(["x", "y"]), ["x", "y"])],
+    ids=["None is nothing sensed", "a string is one event", "an iterator is read once"],
+)
+def test_a_context_means_the_same_in_every_call(clock, given, sensed):
+    left, right = _lived(), _lived()
+    for agent, context in ((left, given), (right, lambda: list(sensed))):
+        agent.step(context(), reward=1.0, dt=1.0)
+        action = agent.step(context(), decision_only=True, dt=1.0)
+        agent.commit_executed_transition(action, context_events=context(), dt=1.0)
+        assert agent.apply_feedback_to_last_experience(1, context_events=context(), action_id=action)["updated"]
+    assert left.hippocampus.experiences[-2].path.signature()[:-1] == tuple(sensed)
+    assert _state(left) == _state(right)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda agent: agent.step(5, reward=1.0, dt=1.0),
+        lambda agent: agent.step(5, decision_only=True, dt=1.0),
+        lambda agent: agent.commit_executed_transition("a", reward=1.0, context_events=5, dt=1.0),
+        lambda agent: agent.apply_feedback_to_last_experience(1, context_events=5, action_id="a"),
+    ],
+    ids=["step", "decision", "commit", "feedback"],
+)
+def test_what_is_no_context_raises_before_anything_changes(clock, call):
+    agent = _lived()
+    before = _state(agent)
+    with pytest.raises(TypeError):
+        call(agent)
+    assert _state(agent) == before
+
+
+def test_a_rating_after_a_context_that_raised_finds_no_earlier_episode(clock):
+    agent = _lived()
+    with pytest.raises(TypeError):
+        agent.step(5, reward=1.0, dt=1.0)
+    assert agent.last_episode_id is None
+
+
+# --- an external action ----------------------------------------------------------------------------------------------
+
+class _World:
+    def __init__(self, **answer):
+        self.answer, self.done = {"reward": 0.5, "success_probability": 0.5, **answer}, 0
+
+    def execute(self, action):
+        self.done += 1
+        return self.answer
+
+
+def _act(answer, **kwargs):
+    agent, belief = _lived(), Hypothesis(name="h", prior=0.4, posterior=0.4)
+    agent.set_environment_interface(_World(**answer))
+    asyncio.run(agent.execute_external_action("a", expected_outcome=belief, **kwargs))
+    agent.sleep(cycles=1)
+    return bool(agent.external_interaction_layer.strategy_logits), belief.posterior
+
+
+@pytest.mark.parametrize("unread", [None, "x", NAN])
+def test_an_unread_answer_of_the_world_is_no_lesson(production, unread):
+    """An unread reward was a lesson that the action brings 0, an unread success a sure failure."""
+    assert _act({"reward": unread}) == (False, 0.4)
+    assert _act({"success_probability": unread}) == (True, 0.4)
+    assert _act({})[0] is True
+
+
+@pytest.mark.parametrize("world", [
+    None, _World(reward=None, success_probability=None), SimpleNamespace(execute=lambda action: None),
+    SimpleNamespace(execute=lambda action: {"signal": {"seen": 1}}),
+], ids=["no environment", "says None", "says nothing", "names no reward"])
+def test_an_action_without_a_known_result_is_no_lesson_and_no_error(caplog, world):
+    """The lesson was that the action brings 0 and surely fails, also where no environment could do it."""
+    agent, belief = _lived(), Hypothesis(name="h", prior=0.4, posterior=0.4)
+    agent.set_environment_interface(world)
+    result = asyncio.run(agent.execute_external_action("a", expected_outcome=belief))
+    assert result["learning_updates"][0]["queued_for_sleep"] is False
+    agent.sleep(cycles=1)
+    assert (agent.external_interaction_layer.strategy_logits, belief.posterior) == ({}, 0.4)
+    assert _warnings(caplog) == []
+
+
+def test_a_known_success_revises_the_belief_without_a_known_reward(caplog):
+    drives, strategies = {"hunger": 0.7}, {"a": 0.6, "b": 0.4}
+    layer, belief = ExternalInteractionLayer(), Hypothesis(name="h", prior=0.4, posterior=0.4)
+    with learning_allowed():
+        updates = layer.apply_learning_hooks(
+            {"success_probability": 0.9}, drives=drives, strategies=strategies, hypothesis=belief)
+    assert (updates["reward_signal"], updates["drive_updates"], updates["strategy_updates"]) == (0.0, {}, {})
+    assert (drives, strategies) == ({"hunger": 0.7}, {"a": 0.6, "b": 0.4})
+    assert updates["hypothesis_posterior"] == belief.posterior > 0.4
+    assert _act({"reward": None, "success_probability": 0.9}) == (False, belief.posterior)
+    assert _warnings(caplog) == []
+
+
+@pytest.mark.parametrize("unread", [None, "x", NAN])
+def test_a_number_that_was_not_read_is_no_extreme(production, unread):
+    feedback = Feedback(reward=unread, success_probability=unread)
+    assert (feedback.reward, feedback.success_probability) == (None, None)  # was -1 and 0
+    assert Observation(timestamp=unread, source="s", payload={}, uncertainty=0.0).timestamp > 0.0
+
+    belief = Hypothesis(name="h", prior=unread, posterior=unread)
+    assert (belief.prior, belief.posterior) == (0.5, 0.5)
+    assert belief.recalibrate(unread) == 0.5
+    belief.metadata["likelihood_not_h"] = unread
+    assert belief.recalibrate(0.9) == Hypothesis(name="h").recalibrate(0.9)
+
+
+def test_an_unknown_prediction_is_no_prediction(production):
+    """One NaN made every strategy NaN, for good."""
+    learned = []
+    for expected in (NAN, None):
+        layer = ExternalInteractionLayer()
+        with learning_allowed():
+            for predicted in ({"a": expected}, {"a": 0.2}):
+                layer.apply_learning_hooks(
+                    {"reward": 0.5}, strategies={"a": 0.6, "b": 0.4}, predicted_reward=predicted)
+        learned.append(layer.strategy_logits)
+    assert learned[0] == learned[1] and all(map(math.isfinite, learned[0].values()))
+
+
+def test_a_delay_that_is_no_number_raises_before_the_action_is_done():
+    agent, world = _lived(), _World()
+    agent.set_environment_interface(world)
+    with pytest.raises(ValueError):
+        asyncio.run(agent.execute_external_action("a", delay_feedback_steps=NAN))
+    assert world.done == 0
+
+
+# --- numbers of another library --------------------------------------------------------------------------------------
+
+@numbers.Real.register
+class _Single:
+    """A real number that is no ``float``, like ``float32`` of numpy."""
+
+    def __init__(self, value):
+        self.value = value
+
+    def __float__(self):
+        return self.value
+
+
+def test_nan_of_another_number_type_is_no_signal_too(production):
+    memory = NOWAHippocampus()
+    assert memory.store(Path([Event("ctx")]), reward=_Single(NAN)).reward == 0.0
+
+    belief = Hypothesis(name="h", prior=0.4, posterior=0.4)
+    assert belief.recalibrate(_Single(NAN)) == 0.4
+
+    agent = _lived()
+    feedback = SimpleNamespace(reward=_Single(NAN))
+    assert agent._apply_external_feedback_learning(feedback)["queued_for_sleep"] is False

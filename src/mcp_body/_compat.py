@@ -247,7 +247,7 @@ def apply_impulses(affective_space: Any, impulses: Any, source: str = "external"
                 merged[axis] = clamp(merged.get(axis, 0.0) + safe_float(value), -1.0, 1.0)
         if not merged:
             return False
-        step_fn(**accepted_kwargs(step_fn, {"inputs": merged, "time_elapsed": 0.0}))
+        step_fn(**{**accepted_kwargs(step_fn, {"time_elapsed": 0.0}), "inputs": merged})
         return True
     except Exception:
         report_error("Body impulse", "the affect of this outcome")

@@ -32,8 +32,9 @@ These handlers hid two real losses:
 ## 3. What changed in the behavior
 
 - A new agent in the window starts with the habits of `datasets/habits.json`. They are written inside `initializing()`, as in the projects of `Demo/`.
-- After a rating that was not saved the chat shows the error and not that the rating was saved.
-- **The reward of an external action.** Text in place of a number cancels the action, and the chat says why. Before, it was a reward of `0`, and the agent learned from it. `NaN` means that there is no reward; before, it became the largest reward, `1`.
+- After a rating that was not saved the chat says so. That is also so when the agent caught the error itself or the episode is already gone.
+- **The reward of an external action.** Text in place of a number cancels the action, and the chat says why. Before, it was a reward of `0`, and the agent learned from it. `NaN` means that the reward is unknown, and the agent learns nothing; before, it became the largest reward, `1`. The chat shows an unknown reward as `?`. A typed belief of `NaN` is `0.5` and no longer certain.
+- Copy, cut and select all work in the number fields too, such as the cycles of a sleep.
 - An error of the autonomous life goes to the log once and is not printed every second.
 - The buttons of the external actions come back after any error in a background thread.
 

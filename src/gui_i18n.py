@@ -546,6 +546,11 @@ _add("Загружено {n} опытов из директории!", "Loaded {
 _add("Сначала отправьте сообщение агенту", "Send the agent a message first")
 _add("Агент спит {hours:.1f} часа(ов) ({minutes} минут)...", "The agent sleeps {hours:.1f} h ({minutes} min)...", "Агент спит {hours:.1f} ч ({minutes} мин)...")
 _add("Ошибка: {error}", "Error: {error}", "Ошибка: {error}")
+_add(
+    "Оценка не записана в память: эпизода уже нет или его не удалось изменить.",
+    "The rating is not in the memory: the episode is gone or could not be changed.",
+    "Оценка не записана в память: эпизода уже нет или его не удалось изменить.",
+)
 _add("[SYSTEM] Агент проснулся после {hours:.1f}ч сна.", "[SYSTEM] The agent woke after {hours:.1f}h of sleep.", "[SYSTEM] Агент проснулся после {hours:.1f} ч сна.")
 _add("Вы: {user_input}", "You: {user_input}", "Вы: {user_input}")
 _add("Ваша оценка: {rating}", "Your rating: {rating}", "Ваша оценка: {rating}")

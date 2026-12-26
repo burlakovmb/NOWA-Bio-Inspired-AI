@@ -429,7 +429,8 @@ class Agent:
         5. Update affective state based on signals
         
         Args:
-            context_events: List of context event names
+            context_events: List of context event names. None is an empty one,
+                a string is a single event.
             consequence: Optional consequence event
             intensity: Emotional intensity of this experience (0-2)
             reward: Outcome signal (-1.0 to +1.0). None means the outcome is
@@ -462,6 +463,7 @@ class Agent:
         if not decision_only:
             # If this step fails, a rating that follows must not reach the episode of an earlier step.
             self.last_episode_id = None
+        context_events = self._read_context(context_events)
         intensity, novelty, conflict = self._read_step_inputs(intensity, novelty, conflict)
         physiological_bias = self._read_bias(physiological_bias)
         self.lived_steps += 1
@@ -1049,6 +1051,13 @@ class Agent:
                 report_error("Step bias", "the pressure the body adds to an action")
         return read
 
+    @staticmethod
+    def _read_context(context_events) -> list:
+        """The events of a context. ``None`` is nothing sensed, a bare string is one event and not its letters."""
+        if context_events is None:
+            return []
+        return [context_events] if isinstance(context_events, str) else list(context_events)
+
     def _coerce_step_reward(self, reward):
         """Return (reward, outcome_known).
 
@@ -1125,13 +1134,13 @@ class Agent:
         when it sensed ``context_events``. The previous episode keeps it.
         """
         self.last_episode_id = None  # see step
+        context_events = self._read_context(context_events)
         intensity, novelty, conflict = self._read_step_inputs(intensity, novelty, conflict)
         if dt is not None:
             self._advance_host_clock(dt, wall_fallback=False)
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
         self._sensed_contact = str(contact_id or "")
-        context_events = list(context_events or [])
         path = Path()
         for item in context_events:
             path = path.add_event(Event(item, event_type=EventType.CONTEXT))
@@ -3574,6 +3583,7 @@ class Agent:
                 "importance": 0.0,
             }
         rating, reward_signal = parsed
+        context_events = self._read_context(context_events)
 
         result = {
             "updated": False,
@@ -4835,6 +4845,7 @@ class Agent:
 
         ActionSelector remains proposer; EnvironmentInterface executes.
         """
+        delay_steps = int(delay_feedback_steps)  # a delay that is no number raises before the action is done
         action = self.create_external_action(
             action_type=action_type,
             parameters=parameters,
@@ -4846,10 +4857,10 @@ class Agent:
             environment_interface=self.environment_interface,
         )
 
-        if int(delay_feedback_steps) > 0:
+        if delay_steps > 0:
             delayed = self.external_scheduler.queue_feedback(
                 feedback=feedback,
-                delay_steps=int(delay_feedback_steps),
+                delay_steps=delay_steps,
                 current_step=int(self.lived_steps),
                 hypothesis=action.expected_outcome,
                 predicted_reward=predicted_reward,
@@ -4989,10 +5000,10 @@ class Agent:
         hypothesis: Optional[Hypothesis] = None,
     ) -> dict:
         """Queue external strategy learning for the next sleep. Waking does not write it."""
-        reward = getattr(feedback, "reward", 0.0)
-        if isinstance(reward, float) and math.isnan(reward):
-            report_input("External feedback reward", reward, "no lesson")
-            return {"queued_for_sleep": False, "reward_signal": 0.0, "strategy_updates": {}}
+        feedback = self.external_interaction_layer._coerce_feedback(feedback)
+        reward_known = feedback.reward is not None
+        if not reward_known and (hypothesis is None or feedback.success_probability is None):
+            return {"queued_for_sleep": False, "reward_signal": 0.0, "strategy_updates": {}}  # nothing to learn from
         pending = getattr(self, "_pending_external_learning", None)
         if not isinstance(pending, list):
             pending = []
@@ -5006,7 +5017,7 @@ class Agent:
         )
         return {
             "queued_for_sleep": True,
-            "reward_signal": float(getattr(feedback, "reward", 0.0) or 0.0),
+            "reward_signal": feedback.reward if reward_known else 0.0,
             "strategy_updates": {},
         }
 

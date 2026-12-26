@@ -51,7 +51,7 @@ The Warriner demo also runs without the core, on its own stand-ins. They take ev
 
 ## 4. Not in this part
 
-- The broad `except Exception` handlers in `src/agent.py` and `src/sleep.py`, and the strict mode proposed in the issue.
-- `SwarmEnvironment._resolve_reward` still tries `reward_fn` with fewer and fewer arguments; if every try fails, the reward is `0.0`. It hides every other error too, so it belongs with the handlers above. The same goes for `evaluate_internal` in `src/autonomous_organism.py`.
+- The broad `except Exception` handlers in `src/agent.py` and `src/sleep.py`, and the strict mode proposed in the issue. Done in [part 2](issue-15-learning-errors.en.md), [part 3](issue-15-decision-errors.en.md) and [part 5](issue-15-silent-handlers.en.md).
+- `SwarmEnvironment._resolve_reward` still tries `reward_fn` with fewer and fewer arguments; if every try fails, the reward is `0.0`. It hides every other error too, so it belongs with the handlers above. The same goes for `evaluate_internal` in `src/autonomous_organism.py`. Both done in part 3.
 - The remaining `except TypeError` retries do not call `Agent.step`, `store`, `reinforce`, `process` or `choose`. They are around encoders, factories, callbacks, `mark_slept`, affect input (`apply_impulses`, `AffectiveSpace.step`), `recall` in `src/autonomous_organism.py`, `get_age_fraction` in the colony observer and `PressureKnob.update_waking` in the Virtual company lab. None are left in `src/` after [part 6](issue-15-host-side-errors.en.md).
 - `Agent._apply_outcome_to_habits` has the same retry, but nothing calls it. Gone in [part 5](issue-15-silent-handlers.en.md).

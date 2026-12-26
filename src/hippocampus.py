@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import hashlib
 import math
+import numbers
 import sys
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -1222,7 +1223,7 @@ class NOWAHippocampus:
         reward: float = 0.0,
         encoding_strength: float = None,
     ) -> Experience:
-        if isinstance(reward, float):
+        if isinstance(reward, numbers.Real):  # also a float32 of numpy, which is no float
             reward = finite_input(reward, "Episode reward", 0.0, -1.0, 1.0)
         intensity = finite_input(intensity, "Episode intensity", 1.0, 0.0, 2.0)
         if encoding_strength is not None:

@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import scrolledtext, messagebox, ttk, filedialog
 import asyncio
 import json
+import math
 import threading
 import time
 
@@ -66,9 +67,10 @@ class GUIEnvironmentInterface:
     def execute(self, action):
         params = dict(getattr(action, "parameters", {}) or {})
         # The user types these. Text that is not a number fails the action, and the chat shows why.
-        reward = finite_input(params.get("reward", 0.0), "Window action reward", 0.0, -1.0, 1.0)
-        reward = max(-1.0, min(1.0, reward))
-        likely = 0.5 + 0.5 * reward
+        reward, likely = float(params.get("reward", 0.0)), 0.5
+        if not math.isnan(reward):  # NaN goes on to the agent: the reward is unknown, and it learns nothing
+            reward = max(-1.0, min(1.0, reward))
+            likely = 0.5 + 0.5 * reward
         success_probability = finite_input(
             params.get("success_probability", likely), "Window action success", likely, 0.0, 1.0
         )
@@ -1643,7 +1645,7 @@ class NOWAGUI:
                 except tk.TclError:
                     try:
                         sel = None
-                        if isinstance(widget, tk.Entry):
+                        if isinstance(widget, (tk.Entry, tk.Spinbox)):
                             sel = widget.selection_get()
                         else:
                             sel = widget.get("sel.first", "sel.last")
@@ -1659,7 +1661,7 @@ class NOWAGUI:
                     txt = self.root.clipboard_get()
                     if txt is None:
                         return "break"
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         widget.insert(tk.INSERT, txt)
                     else:
                         widget.insert(tk.INSERT, txt)
@@ -1672,7 +1674,7 @@ class NOWAGUI:
                     widget.event_generate("<<Cut>>")
                 except tk.TclError:
                     try:
-                        if isinstance(widget, tk.Entry):
+                        if isinstance(widget, (tk.Entry, tk.Spinbox)):
                             sel = widget.selection_get()
                             self.root.clipboard_clear()
                             self.root.clipboard_append(sel)
@@ -1694,8 +1696,8 @@ class NOWAGUI:
 
             def _select_all(event):
                 try:
-                    if isinstance(widget, tk.Entry):
-                        widget.select_range(0, tk.END)
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
+                        widget.selection_range(0, tk.END)
                     else:
                         widget.tag_add(tk.SEL, "1.0", tk.END)
                         widget.mark_set(tk.INSERT, "1.0")
@@ -1750,7 +1752,7 @@ class NOWAGUI:
 
             def _copy():
                 try:
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         sel = widget.selection_get()
                     else:
                         sel = widget.get("sel.first", "sel.last")
@@ -1762,7 +1764,7 @@ class NOWAGUI:
             def _paste():
                 try:
                     txt = self.root.clipboard_get()
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         widget.insert(tk.INSERT, txt)
                     else:
                         widget.insert(tk.INSERT, txt)
@@ -1771,7 +1773,7 @@ class NOWAGUI:
 
             def _cut():
                 try:
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         sel = widget.selection_get()
                         self.root.clipboard_clear()
                         self.root.clipboard_append(sel)
@@ -1793,8 +1795,8 @@ class NOWAGUI:
 
             def _select_all():
                 try:
-                    if isinstance(widget, tk.Entry):
-                        widget.select_range(0, tk.END)
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
+                        widget.selection_range(0, tk.END)
                     else:
                         widget.tag_add(tk.SEL, "1.0", tk.END)
                         widget.mark_set(tk.INSERT, "1.0")
@@ -2442,7 +2444,12 @@ class NOWAGUI:
             
             # Execute sleep in background thread
             def sleep_thread():
-                self.agent.sleep(cycles=int(hours * 2))  # ~2 cycles per hour
+                try:
+                    self.agent.sleep(cycles=int(hours * 2))  # ~2 cycles per hour
+                except Exception as e:
+                    report_error("Window nap", "this sleep")
+                    self.add_to_chat(tr("Ошибка: {error}", error=e), "error")
+                    return
                 self.add_to_chat(
                     tr("[SYSTEM] Агент проснулся после {hours:.1f}ч сна.", hours=hours),
                     "system",
@@ -2535,11 +2542,9 @@ class NOWAGUI:
             realizations = load_realizations_from_datasets()
             for real in realizations:
                 self.realization_memory.store(real)
-            print(f"[GUI] Загружено {len(realizations)} реализаций")
             
             # Load habits (context -> action mapping for IntentMemory)
             habits = load_habits_from_datasets()
-            print(f"[GUI] Загружено {len(habits)} привычек")
             with initializing():  # habits are written awake only while an agent is being set up
                 for habit in habits:
                     context = habit.get("context", [])
@@ -2551,6 +2556,9 @@ class NOWAGUI:
                     for _ in range(int(strength)):
                         self.intent_memory.record_trace(context, action)
                     
+            # Last: a console that cannot show these letters raises here.
+            print(f"[GUI] Загружено {len(realizations)} реализаций")
+            print(f"[GUI] Загружено {len(habits)} привычек")
             print(f"[GUI] IntentMemory инициализирована с привычками")
             
         except Exception:
@@ -2692,7 +2700,8 @@ class NOWAGUI:
                 self.external_predicted_reward_var.get()
             )
             prior = float(self.external_expected_prior_var.get())
-            prior = max(0.0, min(1.0, prior))
+            if not math.isnan(prior):  # NaN goes on to the agent: the belief is unknown, not certain
+                prior = max(0.0, min(1.0, prior))
             expected_outcome = {
                 "name": f"{action_type}_expected",
                 "prior": prior,
@@ -2727,21 +2736,18 @@ class NOWAGUI:
             if result is not None:
                 feedback = result.get("feedback", None)
                 queued = bool(result.get("queued", False))
-                if feedback is not None:
-                    reward = float(getattr(feedback, "reward", 0.0))
-                    success = float(getattr(feedback, "success_probability", 0.0))
-                    latency = float(getattr(feedback, "latency", 0.0))
-                else:
-                    reward = 0.0
-                    success = 0.0
-                    latency = 0.0
+                reward = getattr(feedback, "reward", None)
+                reward = "?" if reward is None else f"{reward:+.2f}"
+                success = getattr(feedback, "success_probability", None)
+                success = "?" if success is None else f"{success:.2f}"
+                latency = float(getattr(feedback, "latency", 0.0))
                 mode = "отложено" if queued else "применено"
                 self.add_to_chat(
-                    f"[ВНЕШН] действие={action_type} -> награда={reward:+.2f}, успех={success:.2f}, задержка={latency:.3f}s ({mode})",
+                    f"[ВНЕШН] действие={action_type} -> награда={reward}, успех={success}, задержка={latency:.3f}s ({mode})",
                     "system",
                 )
                 self.external_last_feedback_label.config(
-                    text=f"обратная связь: награда={reward:+.2f}, p={success:.2f}, задержка={delay_steps}"
+                    text=f"обратная связь: награда={reward}, p={success}, задержка={delay_steps}"
                 )
             else:
                 self.add_to_chat(f"[ВНЕШН] ошибка действия: {error_text}", "error")
@@ -2815,7 +2821,7 @@ class NOWAGUI:
                 "system",
             )
         else:
-            self.add_to_chat("💾 Оценка сохранена. Используйте 🌙 Сон для консолидации.", "system")
+            self.add_to_chat(tr("Оценка не записана в память: эпизода уже нет или его не удалось изменить."), "error")
         self.feedback_var.set(0)
         
         # Update affective display after feedback

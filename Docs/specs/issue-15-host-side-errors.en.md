@@ -30,19 +30,23 @@ Healthy work does not change: the save file is the same to the byte (section 3 o
 
 - Every part is saved on its own. Before, nine parts (the basal ganglia, the waking tags, the age, the model of its own acts, the trajectory, the counters, the sleep pressure, the autonomous life and the imagination) shared one `try`: an error in one silently took all the following ones out of the save.
 - A damaged part does not stop the others when loading, as before. Now the log names it. An older save that does not have the part yet is no error and leaves no record.
-- A `NaN` in a save is visible now: one record when saving and one when loading. The value stays, and the strict mode does not refuse the save: the agent of the user is in the file.
+- A save whose episodes, patterns, list of actions or model of the own acts are malformed is still refused as a whole, before anything is loaded.
+- A `NaN` in a save is visible now: one record when saving and one when loading. The strict mode does not refuse the save: the agent of the user is in the file.
+- A field of the agent that is `NaN` counts as not saved, as in an older save that does not have the field. Before, the clamps made the largest value of it: a cortisol that was `NaN` came back as `1`. An episode and a cortical pattern keep their `NaN`; the sleep reads it as unknown.
 
 **Swarm**
 
 - An error in the resources leaves the share of the last tick. Before, the share became `1.0`: a broken ecology fed everyone in full.
 - The own inheritance of a child is called once. Before, it was called again without the father after an error, and whatever the first call had done was inherited twice.
 - Every step of a birth reports its own error.
+- `context_events_fn` is called once, in the form it takes. A function of one parameter gets the agent, and one whose parameter is named `agent_id` gets its name. Before, the second form was found by a repeated call after a `TypeError`.
+- A single string in `context_override` is one event and not its letters.
 - An agent that fails in its tick is still skipped with `warnings.warn`. The others live on.
 
 **Tool body**
 
 - `ApprovalGate`: if the risk of a tool cannot be read from the registry, the action waits for a person. Before, the risk named by the proposer was taken, and the action could run at once. A tool that is simply not in the registry passes as before.
-- `apply_impulses` applies an impulse once. Before, a `TypeError` inside the affect sent the same impulse up to two more times.
+- `apply_impulses` applies an impulse once. Before, a `TypeError` inside the affect sent the same impulse up to two more times. An affect that takes no impulse at all is named in the log.
 - The encoder of the host and the sleep scheduler are called once, in the form they take.
 
 ## 4. Fallback values worth knowing
@@ -60,6 +64,6 @@ They are the same as before. Now each leaves a record in the log.
 ## 5. Not included
 
 - The window `src/gui.py`: [part 7](issue-15-window-errors.en.md).
-- Repairing a `NaN` in old saves. The right value is unknown, and of the 810 kinds of numbers in a save 366 do not recover from a `NaN` by themselves. So loading only warns.
+- Repairing a `NaN` inside an episode or a cortical pattern of an old save. The right value is unknown, so loading only warns.
 - The handlers that already warn: `warnings.warn` in `src/agent_factory.py` and `src/swarm.py`, a log record with the traceback in `src/hippocampus_seeder.py`.
 - The own handlers of the projects in `Demo/`.

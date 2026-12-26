@@ -26,8 +26,21 @@ The source check of part 5 now reads all of `src/` without exceptions.
 - **Without a screen.** Stand-ins take the place of the widgets, the agent is real. 42 parts that the window reads break one at a time: the layers of the affect, the values, the memory, the levels of time, the autonomous life. In the strict mode the error comes out, in production the log has the name of the place. These tests run on GitHub too.
 - **With a screen**, on the virtual display Xvfb, Tk 9.0. In the strict mode: a message, a rating, the inspector, the windows of the sleep, the datasets and the failures, a change of the language, saving and loading, the clipboard, closed windows. Where there is no display, these tests are skipped.
 
-## 3. Not checked
+## 3. The three parts together, after the review
 
-- Windows and macOS.
+Sections 1 and 2 are about each part as it was written. A review then found what the last commit corrects: the context of a step, the result of an external action, a `NaN` in a save, the context function of a swarm, a rating the agent could not write, the number fields of the window. The specs describe the corrected behaviour. This is the corrected code on `main` `70721c5` with #158:
+
+| Check | Result |
+| --- | --- |
+| Full suite, Windows, CPython 3.12.10, real window included | 4121 passed, 5 skipped, 3 failed. The same 3 fail on `main` there: two need `setarch` of Linux, the third is `test_variance_gate_follows_real_reward_history_per_state` |
+| Full suite, Linux | The CI of the pull request |
+| The four test files of parts 4–7 | `host_inputs` 266, `silent_handlers` 201, `host_side_errors` 215, `window_errors` 140 passed |
+| Deliberate defects in the code of the three parts and in the corrections | 59 of 59 caught |
+| `tools/bench_issue_125.py` against `main`: the colony, `room`, `pain`, `life`, also with `--learn-by-agency`, `forage` | The same output, the colony with the digest `ce7fb3dcf75e1744` and the same log of transitions |
+| The save of a healthy agent against #158, 180 steps and 3 nights, and once more after loading | The same but for the memory addresses that a save contains |
+
+## 4. Not checked
+
+- macOS.
 - How the window looks: it was checked that it works, not how it looks. The texts and the layout did not change.
 - Nine places, mostly at the start of the window and in the dialogs that choose a file: only the source check sees their call of `report_error`.

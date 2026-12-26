@@ -312,6 +312,7 @@ def test_an_error_inside_the_context_of_the_host_is_not_called_again(production,
 @pytest.mark.parametrize("context, seen", [
     (lambda agent, signals, swarm, step: ["rain"], ["rain"]),
     (lambda agent: "rain", ["rain"]),
+    (lambda agent_id: ["cage:" + agent_id], ["cage:a0"]),
     (lambda: ("rain", "wind"), ["rain", "wind"]),
 ])
 def test_the_context_of_the_host_is_asked_in_the_form_it_takes(context, seen):
@@ -487,6 +488,13 @@ def test_an_affect_gets_the_impulse_in_the_form_it_takes(step, given):
     assert seen == [given]
 
 
+def test_an_affect_that_takes_no_impulse_is_told_and_not_stepped_without_it(production, caplog):
+    stepped = []
+    space = SimpleNamespace(step=lambda vector=None: stepped.append(vector))
+    assert apply_impulses(space, [{"valence": 0.5}]) is False
+    assert stepped == [] and _reported_places(caplog) == ["Body impulse"]
+
+
 def test_an_error_inside_the_encoder_is_not_answered_with_a_poorer_call():
     calls = []
 
@@ -628,6 +636,7 @@ SAVED = {
     "Save wakefulness": (_set("get_wakefulness_persistence_state"), {"wakefulness"}),
     "Save autonomy": (_set("get_autonomous_state"), {"autonomous_runtime"}),
     "Save imagination": (_set("imagination_value_blend", Unreadable()), {"imagination"}),
+    "Save habits": (_set("intent_memory.to_dict"), {"intent_memory"}),
 }
 
 
@@ -661,7 +670,8 @@ LOADED = {
     "emotional_regulation": "emotional regulation", "conflict_arbitration": "conflict arbitration",
     "emotional_stability": "emotional stability", "value_layer": "value layer",
     "bg_action_channels": "action channels", "bg_sleep_memories": "sleep memories", "host_clock_s": "waking tags",
-    "agent_lifetime": "lifetime", "wakefulness": "wakefulness",
+    "agent_lifetime": "lifetime", "wakefulness": "wakefulness", "affect_state": "affect",
+    "selector_action_metadata": "action metadata",
 }
 
 
@@ -693,6 +703,17 @@ def test_a_damaged_part_of_a_save_does_not_take_the_others_along(monkeypatch, ca
     loaded.sleep(cycles=1)
 
 
+def test_a_damaged_count_is_lost_alone(production, caplog, tmp_path):
+    agent = _lived()
+    path = _save(agent, tmp_path)
+    counts = {("damaged", "a"): "x", **agent._action_visit_counts}
+    write_agent_state(path, {**read_agent_state(path), "action_visit_counts": counts})
+    loaded = _load(path, tmp_path)
+    assert loaded._action_visit_counts == agent._action_visit_counts != {}
+    assert _rest(loaded) == _rest(agent)
+    assert _reported_places(caplog) == ["Load visit counts"]
+
+
 @pytest.mark.parametrize("missing", [*LOADED, "labile_layer", "imagination", "autonomous_runtime", "intent_memory"])
 def test_an_older_save_without_a_field_is_no_error(caplog, tmp_path, missing):
     path = _save(_lived(), tmp_path)
@@ -722,8 +743,31 @@ def test_a_component_without_to_dict_is_saved_as_it_is(tmp_path):
     assert (state["neuromodulators"], state["semantic_emotions"]) == ({"dopamine": 0.3}, [{"emotion": "joy"}])
 
 
+@pytest.mark.parametrize("part, field", [
+    ("neuromodulators", "cortisol"), ("emotional_regulation", "depressive_bias"), ("affect_state", "threat"),
+])
+def test_a_field_that_is_nan_in_a_save_counts_as_not_saved(tmp_path, part, field):
+    """The clamps of the core made the largest value of it: the agent woke up with a cortisol of 1."""
+    path = _save(_lived(), tmp_path)
+    loaded = []
+    for change in (lambda values: values.update({field: math.nan}), lambda values: values.pop(field)):
+        state = read_agent_state(path)
+        assert math.isfinite(state[part][field])
+        change(state[part])
+        write_agent_state(str(tmp_path / "changed.nowa"), state)
+        loaded.append(getattr(_load(str(tmp_path / "changed.nowa"), tmp_path), part).to_dict()[field])
+    assert loaded[0] == loaded[1] < 1.0
+
+
+def test_an_episode_keeps_its_nan_and_the_agent_sleeps_with_it(tmp_path):
+    agent = _lived()
+    agent.hippocampus.experiences[0].replay_salience = math.nan
+    loaded = _load(_save(agent, tmp_path), tmp_path)
+    assert math.isnan(loaded.hippocampus.experiences[0].replay_salience)
+
+
 def test_a_nan_in_a_save_is_told_when_it_is_written_and_when_it_is_read(caplog, monkeypatch, tmp_path):
-    """The load does not repair it, and the strict mode does not refuse the save: an agent of the user is in it."""
+    """The strict mode does not refuse the save: an agent of the user is in it."""
     path = str(tmp_path / "state.nowa")
     monkeypatch.setattr(error_guard, "_REPORTED", set())
     write_agent_state(path, {"level": math.nan, "never": -math.inf})
@@ -826,3 +870,9 @@ def test_an_agent_that_refuses_the_swarm_is_added_and_told(production, caplog):
     swarm.add_agent(agent, position=Position3D(50, 50, 0))
     assert len(_agents(swarm)) == 3
     assert _reported_places(caplog) == ["Swarm environment"]
+
+
+def test_a_context_the_host_gives_as_one_string_is_one_event():
+    swarm = _swarm()
+    assert swarm._resolve_context_events("a0", None, {"a0": "food"}) == ["food"]
+    assert swarm._resolve_context_events("a0", None, {"a0": ["food", "wheel"]}) == ["food", "wheel"]

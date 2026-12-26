@@ -46,5 +46,5 @@ The modules of the mind had 175 silent broad handlers, 4 are left: one writes to
 
 ## 5. Not checked
 
-- Windows. The suite ran on Linux only.
+- Windows in this part alone. All three parts together ran there: [section 3 of part 7](issue-15-window-errors.en.md#3-the-three-parts-together-after-the-review).
 - Each of the 171 places by itself. The report of an error is the same everywhere and is tested, and a test on the source code checks that the call is there.

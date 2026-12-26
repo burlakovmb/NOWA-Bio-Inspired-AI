@@ -321,6 +321,12 @@ def test_a_wrong_number_of_an_episode_raises_in_strict_mode():
         SleepManager._episode_number(SimpleNamespace(reward=NAN), "reward", 0.0)
 
 
+def test_the_rating_of_an_episode_stands_before_its_reward():
+    outcome = _sleeper()._episode_observed_outcome
+    assert outcome(SimpleNamespace(feedback_rating=1, reward=-0.3)) == 0.5  # from -2 to 2
+    assert outcome(SimpleNamespace(feedback_rating=None, reward=-0.3)) == -0.3
+
+
 def test_an_unknown_reward_does_not_take_the_salience_away():
     assert _sleeper()._episode_salience(SimpleNamespace(replay_salience=0.7, reward=None)) == 0.7
 

@@ -2,7 +2,7 @@
 
 Русская версия: [issue-15-host-inputs.ru.md](issue-15-host-inputs.ru.md)
 
-The last part of #15: "validate inputs at the API boundary". Baseline: [part 3](issue-15-decision-errors.en.md).
+Part 4 of #15: "validate inputs at the API boundary". [Part 7](issue-15-window-errors.en.md) added the context of a step and the answer of the world to an external action. Baseline: [part 3](issue-15-decision-errors.en.md).
 
 Code: `src/error_guard.py`, `src/agent.py`, `src/wakefulness.py`, `src/affective_space.py`, `src/neuromodulators.py`, `src/basal_ganglia.py`, `src/hippocampus.py`, `src/external_interaction_layer.py`; for section 5 also `src/selector.py`, `src/prediction_layer.py`, `src/sleep.py`. Tests: `tests/test_issue_15_host_inputs.py`. Results: [QA report](../qa/issue-15-host-inputs.en.md).
 
@@ -54,18 +54,23 @@ Two inputs are not reported. The strength of an impulse or a trace that is `NaN`
 | Reward in the neuromodulator signals | `0` | No phasic dopamine |
 | Reward of an episode in a direct `hippocampus.store` | `0` | An event without an outcome |
 | The outcome in `record_action_outcome` | Not counted | An unknown outcome is no success and no failure |
-| The rating of an external action | No lesson | The same |
+| The reward of an external action, also text, `None` or not named | No change of the strategies and the drives | The same |
 | Time (`dt`) | `0` | No time has passed |
 | The duration of a sleep | The usual one: 30 minutes per cycle | A night of the usual length |
 | The level of wakefulness | The one before | A state stays until something changes it |
 | The uncertainty of an observation, also when it is no number | `1.0` | Unknown is not certain |
-| Evidence for a hypothesis | The belief stays | No evidence, no revision |
+| Evidence for a hypothesis, the success of an external action; also text, `None` or not named | The belief stays | No evidence, no revision |
+| The prior of a hypothesis, also `None` or text | `0.5` | As likely as not |
+| The predicted reward of an external action, also `None` or text | `0` | Nothing was expected |
+| The context of a step that is `None` | Empty | Nothing was sensed |
 
 ## 4. The order
 
-- `step` and `commit_executed_transition` read the intensity, the novelty and the conflict first. If they are no numbers, the age, the clocks and the memory stay as they were.
+- `step` and `commit_executed_transition` read the context, the intensity, the novelty and the conflict first. If the context is no list of events or the others are no numbers, the age, the clocks and the memory stay as they were.
 - A rating that comes after such a step does not reach the episode of an earlier one: `last_episode_id` is cleared before the inputs are read.
 - `sleep` reads the number of cycles and the duration before the night begins. The number of cycles is a whole number. With `NaN` or a fraction the night does not begin, as before, but now the agent does not age from it.
+- A context that is a single string is one event, as in the swarm, and not its letters.
+- `execute_external_action` reads the delay of the feedback before the action is done.
 
 ## 5. Handlers that were still silent
 
@@ -87,8 +92,7 @@ Seven handlers in the same functions report their errors now:
 - `NaN` as the `intensity` or `encoding_strength` of a direct `hippocampus.store`. `tests/test_issue17_hippocampus_differential.py` compares this case with the old implementation. `step` and `commit_executed_transition` do not let a `NaN` through to it. Done in [part 5](issue-15-silent-handlers.en.md).
 - A direct write to `TemporalLevels.log`. Done there too.
 - Finite numbers outside the range. A novelty of `5` acts as before, so an infinite novelty is weaker than that. Limiting it would change the hosts that send such numbers.
-- What a context is made of. `None` as the `context_events` of `step` breaks the step off after its age has grown, and a string is read letter by letter.
 - `sleep(cycles=0)`. The tests of #40 use it as a night without cycles, so it stays as it is.
-- Agents that were saved with a `NaN` inside: loading does not clean them. Only a level of wakefulness that is `NaN` is left out, the agent keeps the one it has. After [part 6](issue-15-host-side-errors.en.md) it warns about it.
+- Agents that were saved with a `NaN` inside. Since [part 6](issue-15-host-side-errors.en.md) the log names it, and a field that is `NaN` counts as not saved. An episode and a cortical pattern keep theirs.
 - The small handlers of [section 6 of part 3](issue-15-decision-errors.en.md#6-not-in-this-part). Done in part 5.
 - The side findings of part 3: #148, #149, #150, #151, #152.
