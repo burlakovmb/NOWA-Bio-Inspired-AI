@@ -127,13 +127,50 @@ def test_tc12_low_food_blocks_reproduction_and_population_growth() -> None:
     assert female.heat_cycle is not None
     female.heat_cycle.phase = "estrus"
     female.heat_cycle.value = 0.9
+    female.hunger = 0.15
+    female.thirst = 0.15
+    male.hunger = 0.15
+    male.thirst = 0.15
+    female.energy = 0.9
+    male.energy = 0.9
+    female.affective_space.axes["stress"] = 0.1
+    male.affective_space.axes["stress"] = 0.1
 
-    response = male.send_social_offer("mount_display", female)
-    runner.run_for(30.0, dt=1.0)
+    # Empty or low bowls alone do not block a sated pair.
+    sated = male.send_social_offer("mount_display", female)
+    assert sated is not None
+    assert sated.accepted is True
+    assert female.is_pregnant is True
 
-    assert response is not None
-    assert response.accepted is False
-    assert female.is_pregnant is False
+    hungry_runner = SimulationRunner()
+    hungry_runner._refill_enabled = False
+    hungry_runner.resources.food_pellets = 0.1
+    hungry_runner.resources.hay = 0.1
+    hungry_female = ChinchillaAgent(sex="F", is_mature=True, position="floor")
+    hungry_male = ChinchillaAgent(sex="M", is_mature=True, position="floor")
+    hungry_runner.add_agent(hungry_female)
+    hungry_runner.add_agent(hungry_male)
+    _set_known(hungry_female, hungry_male, affinity=0.7)
+    _set_known(hungry_male, hungry_female, affinity=0.7)
+    assert hungry_female.heat_cycle is not None
+    hungry_female.heat_cycle.phase = "estrus"
+    hungry_female.heat_cycle.value = 0.9
+    hungry_female.hunger = 0.15
+    hungry_female.thirst = 0.15
+    hungry_male.hunger = 0.60
+    hungry_male.thirst = 0.15
+    hungry_female.energy = 0.9
+    hungry_male.energy = 0.9
+    hungry_female.affective_space.axes["stress"] = 0.1
+    hungry_male.affective_space.axes["stress"] = 0.1
+
+    blocked = hungry_male.send_social_offer("mount_display", hungry_female)
+    hungry_runner.run_for(30.0, dt=1.0)
+
+    assert blocked is not None
+    assert blocked.accepted is False
+    assert hungry_female.is_pregnant is False
+    assert len(hungry_runner.agents) == 2
     assert len(runner.agents) == 2
 
 
