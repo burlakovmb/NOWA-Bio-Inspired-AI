@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from colony_agent import ChinchillaAgent
+from colony_agent import ChinchillaAgent, prune_scent_marks
 from colony_renderer import RenderSnapshot, build_snapshot
 from colony_swarm_bridge import ColonySwarmBridge
 from config_colony import REFILL_DAY_S
@@ -46,6 +46,7 @@ class SimulationRunner:
         self.agents: list[ChinchillaAgent] = []
         self.resources = SharedResources()
         self.sim_time = 0.0
+        self.scent_marks: list[dict] = []
         self._refill_enabled = True
         # Default True keeps the historical colony: mating can add offspring.
         # False blocks conception, drops pending pups, and holds the living
@@ -78,6 +79,7 @@ class SimulationRunner:
     def add_agent(self, agent: ChinchillaAgent) -> None:
         agent.colony = self.agents
         agent.resources = self.resources
+        agent._scent_marks = self.scent_marks
         agent.allow_births = bool(self.allow_births)
         agent_id = str(getattr(agent, "agent_id", "") or "")
         if agent_id and any(
@@ -170,7 +172,8 @@ class SimulationRunner:
 
         # One snapshot per tick (issue #28): every animal perceives the colony as it stood at the start of the tick,
         # through the zone adjacency matrix, so what it perceives does not depend on the turn order.
-        snapshot = ZoneSnapshot(self.agents)
+        prune_scent_marks(self.scent_marks, self.sim_time)
+        snapshot = ZoneSnapshot(self.agents, scent_marks=self.scent_marks)
         for agent in snapshot.order:
             agent._zone_snapshot = snapshot
         try:
