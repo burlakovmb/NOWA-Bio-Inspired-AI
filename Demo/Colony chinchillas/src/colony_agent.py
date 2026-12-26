@@ -509,7 +509,8 @@ class ChinchillaAgent(Agent):
         self._scent_marks = None
 
         self.is_mature: bool = (age >= MATURITY_AGE_S) if is_mature is None else is_mature
-        self.heat_cycle: HeatCycle | None = HeatCycle() if sex == "F" and self.is_mature else None
+        # Mature females get a seeded cycle after ``self._rng`` exists.
+        self.heat_cycle: HeatCycle | None = None
         self.is_pregnant: bool = False
         self.gestation_timer: float = 0.0
         self.pending_offspring_list: list[ChinchillaAgent] = []
@@ -566,6 +567,8 @@ class ChinchillaAgent(Agent):
         self._food_source_preference: str = self._rng.choice(["food_pellets", "hay"])
         self.hunger: float = _clamp(0.2 + (self._rng.random() * 0.12), 0.0, 1.0)
         self.thirst: float = _clamp(0.18 + (self._rng.random() * 0.12), 0.0, 1.0)
+        if self.sex == "F" and self.is_mature:
+            self.heat_cycle = self._make_initial_heat_cycle()
         self.scent_signature: str = hashlib.sha1(self.agent_id.encode()).hexdigest()[:8]
         self._last_position_change_time: float = 0.0
         # Walk to a bowl or the waterer. Not saved: a loaded agent starts without one.
@@ -4049,7 +4052,7 @@ class ChinchillaAgent(Agent):
         if not self.is_mature and self.age >= MATURITY_AGE_S:
             self.is_mature = True
             if self.sex == "F" and self.heat_cycle is None:
-                self.heat_cycle = HeatCycle()
+                self.heat_cycle = self._make_initial_heat_cycle()
 
         if self.sex == "F" and self.heat_cycle is not None and not self.is_pregnant:
             self.heat_cycle.update(dt)
@@ -4367,7 +4370,90 @@ class ChinchillaAgent(Agent):
                 relationship_type="kin",
                 familiarity=0.8,
             )
+        self._link_birth_kinship(offspring, father)
         return offspring
+
+    def _make_initial_heat_cycle(self) -> HeatCycle:
+        """Seed a mature female cycle from this agent's RNG; ``HeatCycle()`` stays at 0."""
+        cycle = HeatCycle()
+        cycle._elapsed = float(self._rng.uniform(0.0, cycle.cycle_length_s))
+        cycle.update(0.0)
+        return cycle
+
+    def _agent_is_living(self, agent: "ChinchillaAgent") -> bool:
+        mortality = getattr(agent, "mortality_system", None)
+        is_dead = getattr(mortality, "is_dead", None)
+        if callable(is_dead) and is_dead():
+            return False
+        if getattr(agent, "is_alive", True) is False:
+            return False
+        return True
+
+    def _parent_id_tuple(self, parents: object) -> tuple[str, ...]:
+        ids: list[str] = []
+        if not isinstance(parents, (tuple, list)):
+            return ()
+        for raw in parents:
+            value = str(raw or "").strip()
+            if value:
+                ids.append(value)
+        return tuple(ids)
+
+    def _share_a_parent(
+        self,
+        left: tuple[str | None, str | None] | tuple[str, ...],
+        right: tuple[str | None, str | None] | tuple[str, ...],
+    ) -> bool:
+        left_ids = self._parent_id_tuple(left)
+        right_ids = self._parent_id_tuple(right)
+        for parent_id in left_ids:
+            if parent_id in right_ids:
+                return True
+        return False
+
+    def _mark_kin_pair(self, left: "ChinchillaAgent", right: "ChinchillaAgent") -> None:
+        if left.agent_id == right.agent_id:
+            return
+        known_lr = left._ensure_known(right.agent_id, right.get_public_state())
+        known_lr.relationship_type = "kin"
+        known_rl = right._ensure_known(left.agent_id, left.get_public_state())
+        known_rl.relationship_type = "kin"
+
+    def _link_birth_kinship(
+        self,
+        offspring: "ChinchillaAgent",
+        father: "ChinchillaAgent" | None,
+    ) -> None:
+        """Mark living siblings and grandparents as kin, in colony then litter order."""
+        seen_ids: list[str] = [offspring.agent_id]
+        candidates: list[ChinchillaAgent] = []
+        for agent in self.colony:
+            candidates.append(agent)
+        for agent in self.pending_offspring_list:
+            candidates.append(agent)
+        for other in candidates:
+            other_id = str(getattr(other, "agent_id", "") or "")
+            if not other_id or other_id in seen_ids:
+                continue
+            seen_ids.append(other_id)
+            if not self._agent_is_living(other):
+                continue
+            if self._share_a_parent(offspring.parents, getattr(other, "parents", (None, None))):
+                self._mark_kin_pair(offspring, other)
+
+        grandparent_ids: list[str] = []
+        for parent_id in self._parent_id_tuple(self.parents):
+            if parent_id not in grandparent_ids:
+                grandparent_ids.append(parent_id)
+        if father is not None:
+            for parent_id in self._parent_id_tuple(getattr(father, "parents", (None, None))):
+                if parent_id not in grandparent_ids:
+                    grandparent_ids.append(parent_id)
+        for grandparent_id in grandparent_ids:
+            grandparent = self._find_agent_by_id(grandparent_id)
+            if grandparent is None or not self._agent_is_living(grandparent):
+                continue
+            self._mark_kin_pair(offspring, grandparent)
 
     def _inherit_nowa_from(
         self,

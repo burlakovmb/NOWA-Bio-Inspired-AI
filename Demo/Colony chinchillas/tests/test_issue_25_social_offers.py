@@ -11,6 +11,7 @@ import pytest
 from agent_knowledge import KnownAgent
 from colony_agent import ChinchillaAgent
 from config_colony import MATURITY_AGE_S, OFFER_COOLDOWNS, OFFER_TIMEOUT_S
+from heat_cycle import HeatCycle
 from shared_resources import SharedResources
 from simulation_runner import SimulationRunner
 
@@ -105,6 +106,7 @@ def test_female_busy_in_allogroom_keeps_male_affinity_and_mates_when_free(
     male.replaced_policy_action = "socialize"
     female.replaced_policy_action = "socialize"
     assert female.heat_cycle is not None
+    female.heat_cycle = HeatCycle()
     female.heat_cycle.update(450.0)
     assert female.heat_cycle.phase == "estrus"
     male.reproductive_system.reproductive_drive = 0.90
