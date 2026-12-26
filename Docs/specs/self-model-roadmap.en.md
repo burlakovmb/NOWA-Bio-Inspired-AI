@@ -2,9 +2,9 @@
 
 Русская версия: [self-model-roadmap.ru.md](self-model-roadmap.ru.md)
 
-This is the specification that phase 0 of #125 asks for, together with phase 1 and the learning part of phase 2 (section 11). The rest is described in the issue; only its inputs are fixed here.
+This is the specification that phase 0 of #125 asks for, together with phase 1, the learning part of phase 2 (section 11) and the bench of phase 4 (section 12). The rest is described in the issue; only its inputs are fixed here.
 
-Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`. Bench: `tools/bench_issue_125.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md).
+Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`. Bench: `tools/bench_issue_125.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md), [phase 4](../qa/issue-125-mirror-analog.en.md).
 
 ---
 
@@ -92,6 +92,8 @@ The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. 
 | 2 | Episodes are attributed in the right direction where the bench knows the cause | See the QA report of phase 2 |
 | 2 | With the setting off the behaviour is that of phase 1 | See the QA report of phase 2 |
 | 2 | With the setting on: less blame for the thunder, a dangerous act is avoided no worse, the colony is no worse. The exceptions are in section 10 | See the QA report of phase 2 |
+| 4 | An own cue gets another reaction than a cue of another animal with the same statistics, on several seeds, with phases 1 and 2 on; with them off there is no difference | See the QA report of phase 4 |
+| 4 | No code path reads a hidden mark "this is mine" | See the QA report of phase 4 |
 
 ## 9. Decisions of the owner
 
@@ -140,3 +142,36 @@ The act is the executed one, in the context of its episode, also when the rating
 - Recall and the cortex are not scaled either. Scaling the recall gave nothing in five small worlds and made one worse.
 - Judging every outcome again at night was tried. The shared error of the night puts half of a new pain on the place. An act that had turned bad was then kept for days.
 - The average of the other acts instead of the least was tried. It gains more where food also comes by itself. But acts already given up for their pain then speak for the next one that turns bad, and the runs of the colony scatter more.
+
+## 12. Phase 4: an analog of the mirror test
+
+A mirror test asks whether an animal takes what it perceives for itself. Chinchillas live by sound and smell, so here it is asked with sounds and traces. There is no mirror and no rule "this is you".
+
+**State.** A bench and tests: `tools/bench_issue_125_mirror.py`, `Demo/Colony chinchillas/tests/test_issue_125_mirror.py`. Nothing changes in `src/` or in the demo, and the test cues exist only in the bench. Decision 8 of the owner, which tests there are and whether the cues may stay in the demo, is still open.
+
+**Two tests**, in a free colony of six animals:
+
+| Test | Own cue | The cue it is compared with |
+| --- | --- | --- |
+| Contingency | A sound that comes when the animal sets out to eat, to drink, to run in the wheel or to take a dust bath | A sound that comes when its partner does. Both are heard equally well, and the names are drawn anew for every animal |
+| Trace | The scent signature the animal leaves where it begins to rest, to groom itself or to take a dust bath | The signature of each other animal. The animals learn from the traces they meet. For the comparison no trace is laid: the bench reads how new each signature would be at that place and moment |
+
+A cue is sensed from the next tick on, by the animal that made it too. A trace lasts for 60 s and is smelled in its own zone only, as the scent marks of the colony are (#121). The bench has traces of its own: the marks of #121 are no cues of a context, so the forward model does not learn them, and no animal smells its own.
+
+**The reaction.** Phase 1 records the attribution, but no reaction reads it. That is the gap this phase met, and it is filled in the test animal only (`Listener`): a cue that has just come is as new as a stranger, novelty `0.4`, less the share the animal takes for its own.
+
+- For a sound the share is the attribution for the act just done.
+- A trace may be older than this act. For it the share is the largest attribution over the acts the animal knows: could any act of mine have left it?
+
+The weakening is given. What is learned is which cue is weakened. The animal gets the names of the cues and never compares them with its own signature.
+
+**Biology.** A cricket does not hear its own song as loudly as another's: a copy of the command inhibits its hearing ([Poulet, Hedwig 2006](https://doi.org/10.1126/science.1120847)). One's own touch tickles less than another's ([Blakemore, Wolpert, Frith 1998](https://doi.org/10.1038/2870)). Dogs investigate their own scent otherwise than a changed or a foreign one ([Horowitz 2017](https://doi.org/10.1016/j.beproc.2017.08.001)).
+
+**Limits.**
+
+- It is a test of telling own from other, not of consciousness, and not of the mark test on a body.
+- The difference shows in the novelty signal. Noradrenaline falls for both sounds, more for the own one, but ends up nearly equal for them. Whether the animal then chooses another act was not measured.
+- Without the forward model there is nothing to weaken a cue by, so "off" gives equal novelty by construction. The controls that could have failed are the shuffled acts, the exchanged signatures and the own sound without the own act. The attribution does not read the setting of phase 2, so the share of phase 2 in the result is not separated.
+- The partner's sound is claimed too, by about a quarter to a third.
+- A cue is told apart only if it depends on the act. A sound of every change of the zone was tried first. The animals change the zone in almost every bout, so the sound came after every act, and the partner's sound was weakened more than the own one.
+- A strange scent is weakened too, by a half. For a trace the largest of many small attributions is taken, and it is seldom zero.
