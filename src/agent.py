@@ -16,11 +16,12 @@ and the basal-ganglia outcome cache.
 
 import hashlib
 import math
+import operator
 import random
 import time
 from typing import Any, Dict, Mapping, Optional, Tuple
 from call_compat import accepted_kwargs
-from error_guard import report_error
+from error_guard import finite_input, log_input, report_error, report_input
 from experience import Event, Path, EventType
 from affect import AffectiveState
 from temporal import TemporalLevels
@@ -253,7 +254,7 @@ class Agent:
                 setattr(self.sleep_manager, "affective_background", self.affective_background)
                 setattr(self.sleep_manager, "_host_agent", self)
             except Exception:
-                pass
+                report_error("Agent sleep organs", "an organ the sleep reads")
             # A caller-supplied SleepManager(rng=...) keeps its generator.
             # The default one is replaced by a child of this agent's RNG.
             if rng_seed is not None and not getattr(self.sleep_manager, "_rng_supplied", False):
@@ -465,6 +466,8 @@ class Agent:
         if not decision_only:
             # If this step fails, a rating that follows must not reach the episode of an earlier step.
             self.last_episode_id = None
+        intensity, novelty, conflict = self._read_step_inputs(intensity, novelty, conflict)
+        physiological_bias = self._read_bias(physiological_bias)
         self.lived_steps += 1
         try:
             if hasattr(self, "external_interaction_layer") and self.external_interaction_layer is not None:
@@ -978,18 +981,9 @@ class Agent:
             novelty=float(novelty),
             conflict=float(conflict),
         )
-        if physiological_bias:
-            for bias_key, bias_value in dict(physiological_bias).items():
-                bias_name = str(bias_key)
-                if bias_name not in pressure_vector:
-                    continue
-                try:
-                    bias_delta = float(bias_value)
-                except (TypeError, ValueError):
-                    continue
-                if not math.isfinite(bias_delta):
-                    continue
-                pressure_vector[bias_name] = float(pressure_vector.get(bias_name, 0.0)) + bias_delta
+        for bias_name, bias_delta in physiological_bias.items():
+            if bias_name in pressure_vector:
+                pressure_vector[bias_name] = float(pressure_vector[bias_name]) + bias_delta
         # Stash counts on self so monkeypatched pipeline wrappers keep their
         # original signature. The real pipeline reads this attribute.
         self._pending_visit_counts = self._visit_counts_for(
@@ -1039,11 +1033,35 @@ class Agent:
             override_source=None,
         )
 
+    def _read_step_inputs(self, intensity, novelty, conflict) -> tuple:
+        """The signals of a step, read before the step changes anything.
+
+        NaN was not measured: no novelty, no conflict, an intensity of 1.0 that modulates nothing. An infinite signal
+        is the largest one. What is not a number raises here. A finite number is passed on as it is.
+        """
+        return (
+            finite_input(intensity, "Step intensity", 1.0, 0.0, 2.0),
+            finite_input(novelty, "Step novelty", 0.0, 0.0, 1.0),
+            finite_input(conflict, "Step conflict", 0.0, 0.0, 1.0),
+        )
+
+    @staticmethod
+    def _read_bias(bias) -> dict:
+        """The pressures a body adds to a choice. One that is not a finite number adds nothing."""
+        read = {}
+        for name, value in dict(bias or {}).items():
+            try:
+                read[str(name)] = float(finite_input(value, "Step bias", 0.0))
+            except (TypeError, ValueError):
+                report_error("Step bias", "the pressure the body adds to an action")
+        return read
+
     def _coerce_step_reward(self, reward):
         """Return (reward, outcome_known).
 
         Shared non-finite rule with feedback: ``None``, non-numeric values
         and NaN are unknown (no labile tag, no episode outcome). ±inf is ±1.
+        A non-numeric value is logged, because the host gets no answer about it.
         Finite rewards are kept on the host's scale. Feedback then maps a
         finite value through the rating scale [-2, 2] / 2, keeping fractions.
         """
@@ -1052,6 +1070,7 @@ class Agent:
         try:
             reward = float(reward)
         except (TypeError, ValueError):
+            log_input("Step reward", reward, "an unknown outcome")
             return 0.0, False
         if math.isnan(reward):
             return 0.0, False
@@ -1112,12 +1131,13 @@ class Agent:
         ``contact_id`` names another agent that this one perceived in contact
         when it sensed ``context_events``. The previous episode keeps it.
         """
+        self.last_episode_id = None  # see step
+        intensity, novelty, conflict = self._read_step_inputs(intensity, novelty, conflict)
         if dt is not None:
             self._advance_host_clock(dt, wall_fallback=False)
         reward, outcome_known = self._coerce_step_reward(reward)
         self._transition_terminal = bool(terminal)
         self._sensed_contact = str(contact_id or "")
-        self.last_episode_id = None  # see step
         context_events = list(context_events or [])
         path = Path()
         for item in context_events:
@@ -3119,7 +3139,7 @@ class Agent:
         if isinstance(pfc_pressure, dict):
             for aid, pressure in pfc_pressure.items():
                 if aid in pressure_vector:
-                    pressure_vector[aid] += float(pressure)
+                    pressure_vector[aid] += float(finite_input(pressure, "Choice pressure", 0.0))
 
         cer_modulation = {}
         try:
@@ -3146,7 +3166,9 @@ class Agent:
             outcome: РїРѕР»РѕР¶РёС‚РµР»СЊРЅРѕРµ (СѓСЃРїРµС…) РёР»Рё РѕС‚СЂРёС†Р°С‚РµР»СЊРЅРѕРµ (РѕС€РёР±РєР°) Р·РЅР°С‡РµРЅРёРµ
         """
         if action_id in self.bg_action_channels:
-            self.bg_action_channels[action_id].record_outcome(outcome)
+            outcome, known = self._coerce_step_reward(float(outcome))  # NaN is unknown and counts as neither
+            if known:
+                self.bg_action_channels[action_id].record_outcome(outcome)
         # Outcomes for sleep come from hippocampal episodes (decision 5).
         # ``bg_sleep_memories`` is no longer a learning source.
 
@@ -4031,6 +4053,13 @@ class Agent:
         """
         if not self.sleep_manager:
             return {"error": "Sleep manager not configured"}
+        # Read before anything changes: a night that breaks off here has not aged the agent.
+        cycles = operator.index(cycles)
+        usual_duration = cycles * 30 * 60  # 30 minutes per cycle
+        if sleep_duration_seconds is None:
+            sleep_duration_seconds = usual_duration
+        else:
+            sleep_duration_seconds = finite_input(sleep_duration_seconds, "Sleep duration", usual_duration)
 
         from learning_guard import learning_allowed
 
@@ -4061,18 +4090,11 @@ class Agent:
                 setattr(self.sleep_manager, "plasticity", self.plasticity)
             setattr(self.sleep_manager, "_host_agent", self)
         except Exception:
-            pass
-
-        # Compute sleep duration if not provided
-        if sleep_duration_seconds is None:
-            sleep_duration_seconds = cycles * 30 * 60  # 30 minutes per cycle
+            report_error("Sleep organs", "the current organs in this sleep: it reads those it had")
 
         # Account for simulated sleep time in lifetime (deep_sleep runs fast).
-        try:
-            self._simulated_sleep_seconds += float(sleep_duration_seconds)
-        except Exception:
-            pass
-        
+        self._simulated_sleep_seconds += float(sleep_duration_seconds)
+
         # Update wakefulness during sleep
         self.wakefulness.update_sleeping(sleep_duration_seconds)
 
@@ -4710,7 +4732,7 @@ class Agent:
         Args:
             level: Target wakefulness level [0.0 .. 1.0]
         """
-        self.wakefulness.wakefulness = max(0.0, min(1.0, level))
+        self.wakefulness.wakefulness = level
         self.wakefulness.last_update_ts = time.time()
 
     def set_environment_interface(self, environment_interface) -> None:
@@ -4964,10 +4986,9 @@ class Agent:
         """Move the host clock. ``dt`` is host seconds and does not read the wall clock."""
         if not wall_fallback:
             try:
-                elapsed = float(dt)
+                elapsed = max(0.0, float(finite_input(dt, "Host time", 0.0)))
             except (TypeError, ValueError):
-                elapsed = 0.0
-            if not math.isfinite(elapsed) or elapsed < 0.0:
+                report_error("Host time", "the time of this call: the clock of the host stands")
                 elapsed = 0.0
             self._host_clock_s = float(getattr(self, "_host_clock_s", 0.0)) + elapsed
             return elapsed
@@ -5018,6 +5039,10 @@ class Agent:
         hypothesis: Optional[Hypothesis] = None,
     ) -> dict:
         """Queue external strategy learning for the next sleep. Waking does not write it."""
+        reward = getattr(feedback, "reward", 0.0)
+        if isinstance(reward, float) and math.isnan(reward):
+            report_input("External feedback reward", reward, "no lesson")
+            return {"queued_for_sleep": False, "reward_signal": 0.0, "strategy_updates": {}}
         pending = getattr(self, "_pending_external_learning", None)
         if not isinstance(pending, list):
             pending = []
@@ -5257,7 +5282,7 @@ class Agent:
             return {}
 
         try:
-            dt_v = max(0.01, float(dt))
+            dt_v = max(0.01, float(finite_input(dt, "Autonomy tick time", 0.0)))
             tick = runtime.organism_step(dt_v)
             # Autonomous life loop should also advance physiological wakefulness.
             try:
@@ -5329,7 +5354,7 @@ class Agent:
 
         try:
             wake_value = state.get("wakefulness", state.get("current", 0.0))
-            wakefulness.wakefulness = max(0.0, min(1.0, float(wake_value)))
+            wakefulness.wakefulness = wake_value
             wakefulness.last_update_ts = float(state.get("last_update_ts", time.time()))
 
             awake_seconds = state.get("accumulated_waking_time", None)

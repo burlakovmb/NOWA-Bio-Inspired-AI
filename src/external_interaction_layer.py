@@ -18,6 +18,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, MutableMapping, Optional
 
+from error_guard import finite_input, report_input
+
 
 def _to_float(value: Any, default: float = 0.0) -> float:
     try:
@@ -76,8 +78,12 @@ class Hypothesis:
         Bayesian update:
             P(H|E) = P(E|H) * P(H) / P(E)
 
-        Supports explicit P(E|~H) and optional evidence base-rate P(E).
+        Supports explicit P(E|~H) and optional evidence base-rate P(E). Evidence that is NaN changes no belief.
         """
+        for evidence in (evidence_likelihood, evidence_likelihood_not_h, evidence_base_rate):
+            if isinstance(evidence, float) and math.isnan(evidence):
+                report_input("Hypothesis evidence", evidence, "the belief as it was")
+                return self.posterior
         prior = _clamp(self.prior, 1e-6, 1.0 - 1e-6)
         like_h = _clamp(evidence_likelihood, 1e-6, 1.0 - 1e-6)
 
@@ -125,7 +131,9 @@ class Observation:
         self.timestamp = _to_float(self.timestamp, time.time())
         self.source = str(self.source or "unknown")
         self.payload = dict(self.payload or {})
-        self.uncertainty = _clamp(self.uncertainty, 0.0, 1.0)
+        # Unknown is not certain.
+        uncertainty = finite_input(_to_float(self.uncertainty, math.nan), "Observation uncertainty", 1.0, 0.0, 1.0)
+        self.uncertainty = _clamp(uncertainty, 0.0, 1.0)
 
 
 @dataclass
@@ -764,7 +772,7 @@ class AsyncInteractionScheduler:
                     timestamp=result.get("timestamp", time.time()),
                     source=result.get("source", "environment"),
                     payload=dict(result.get("payload", {}) or {}),
-                    uncertainty=_to_float(result.get("uncertainty", 0.0), 0.0),
+                    uncertainty=result.get("uncertainty", 0.0),
                 )
             )
         return self.layer.ingest_observation(

@@ -578,7 +578,7 @@ def test_an_agent_without_the_model_lives_sleeps_and_saves(tmp_path):
 
 @pytest.mark.parametrize("seed", [0, 1])
 def test_shuffled_acts_give_no_attribution(seed, monkeypatch):
-    for name in ("learn_change", "learn_outcome", "attribution"):
+    for name in ("learn_change", "learn_outcome", "attribution", "agency"):
         monkeypatch.setattr(ForwardModel, name, getattr(ForwardModel, name))  # restored after the test
     bench.shuffle_efference_copy(seed)
     row = bench.room(seed)

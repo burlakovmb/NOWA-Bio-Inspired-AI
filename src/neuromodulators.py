@@ -2,6 +2,8 @@ import math
 import time
 from typing import Dict, Optional, Tuple
 
+from error_guard import finite_input
+
 
 def _interaction_matrix_payload(matrix) -> Dict[str, Dict[str, float]]:
     """Deep copy of an interaction matrix as nested modulator weights.
@@ -666,7 +668,17 @@ class NeuromodulatorState:
             affective_conflict: Optional ACC affective conflict channel [0.0 to 1.0]
             dt: Simulated seconds. ACC smoothing and cortisol clearance
                 both use it. At 1 the cortisol step is the legacy map.
+
+        NaN is no signal and takes no time. An infinite signal is the largest one.
         """
+        reward = finite_input(reward, "Neuromodulator reward", 0.0, -1.0, 1.0)
+        novelty = finite_input(novelty, "Neuromodulator novelty", 0.0, 0.0, 1.0)
+        conflict = finite_input(conflict, "Neuromodulator conflict", 0.0, 0.0, 1.0)
+        dt = finite_input(dt, "Neuromodulator time", 0.0)
+        if cognitive_conflict is not None:
+            cognitive_conflict = finite_input(cognitive_conflict, "Neuromodulator conflict", 0.0, 0.0, 1.0)
+        if affective_conflict is not None:
+            affective_conflict = finite_input(affective_conflict, "Neuromodulator conflict", 0.0, 0.0, 1.0)
         combined_conflict_v, cognitive_conflict_v, affective_conflict_v = self._split_conflict_components(
             conflict=conflict,
             cognitive_conflict=cognitive_conflict,
