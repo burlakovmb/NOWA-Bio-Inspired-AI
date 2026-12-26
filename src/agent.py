@@ -61,6 +61,7 @@ try:
         SpeechGovernor as _SpeechGovernor,
     )
 except Exception:
+    report_error("Autonomy module", "the autonomous life of every agent")
     _AutonomousOrganismAgent = None
     _DriveSystem = None
     _EnergySystem = None
@@ -189,7 +190,7 @@ class Agent:
             try:
                 setattr(self.selector, "rng", _fork_rng(self._rng, _SELECTOR_RNG_SALT))
             except Exception:
-                pass
+                report_error("Agent selector seed", "the seed of the selector: its choices do not repeat")
         else:
             self._action_rng = None
         # Phase 3.5: Affective persistence layer (durable traces)
@@ -230,12 +231,7 @@ class Agent:
         self.bg_action_channels: dict = {}  # {action_id: ActionChannel}
         self.organ_risks: dict = {}  # tool_id -> risk string; mind does not import MCP
         self.bg_sleep_memories: dict = {}  # {action_id: [(outcome, da, cort, serotonin), ...]} for learning
-        selector_actions = getattr(self.selector, "actions", [])
-        try:
-            action_iterable = list(selector_actions) if isinstance(selector_actions, (list, tuple, set)) else []
-        except Exception:
-            action_iterable = []
-        for action_name in action_iterable:
+        for action_name in self._selector_actions():
             self.register_action_channel(str(action_name))
         # If sleep manager provided, attach temporal and affect_state for consolidation
         if self.sleep_manager is not None:
@@ -265,7 +261,7 @@ class Agent:
                         _fork_rng(self._rng, _SLEEP_RNG_SALT),
                     )
                 except Exception:
-                    pass
+                    report_error("Agent sleep seed", "the seed of the sleep: its replays do not repeat")
         for slow_layer in (
             self.affective_background,
             self.semantic_emotions,
@@ -276,7 +272,7 @@ class Agent:
             try:
                 setattr(slow_layer, "_stable_owner", self)
             except Exception:
-                pass
+                report_error("Agent slow layer owner", "the guard of a slow layer against a waking change")
         self._last_step_time = None
         # Last action chosen by the decision pipeline, for diagnostics and for
         # hosts that call step(decision_only=True) and read the choice back.
@@ -473,7 +469,7 @@ class Agent:
             if hasattr(self, "external_interaction_layer") and self.external_interaction_layer is not None:
                 self.external_interaction_layer.current_step = int(self.lived_steps)
         except Exception:
-            pass
+            report_error("Agent external clock", "the step of the external layer")
         
         # Decay affect and the labile tier on host time.
         step_elapsed = 1.0
@@ -604,11 +600,7 @@ class Agent:
             and not any(abs(float(v)) > 1e-12 for v in pressure_vector.values())
             and list(context_events or [])
         ):
-            selector_actions = getattr(self.selector, "actions", [])
-            try:
-                action_candidates = list(selector_actions) if isinstance(selector_actions, (list, tuple, set)) else []
-            except Exception:
-                action_candidates = []
+            action_candidates = self._selector_actions()
             if action_candidates:
                 # Equal optimistic prior plus a stable, seeded tie-break.
                 # Built-in hash() is salted per process (PYTHONHASHSEED) and
@@ -904,7 +896,7 @@ class Agent:
             if str(decision_mode).upper() == "DELIBERATIVE":
                 self.thalamic_gate.base_temperature = float(policy_temperature)
         except Exception:
-            pass
+            report_error("Choice temperature", "the temperature of this deliberate choice")
 
         similar_state_count = 0
         try:
@@ -912,6 +904,7 @@ class Agent:
                 getattr(self.value_layer, "last_similar_state_count", 0)
             )
         except Exception:
+            report_error("Choice similar states", "the number of similar states in the report of this choice")
             similar_state_count = 0
         self._last_decision_arbitration_output = {
             "decision_mode": decision_mode,
@@ -1220,6 +1213,7 @@ class Agent:
                 else:
                     policy_entropy = 0.0
         except Exception:
+            report_error("Agent choice entropy", "the entropy of this choice: the regulation reads a certain one")
             policy_entropy = 0.0
 
         # Record the trace in intent_memory for habit formation
@@ -1244,10 +1238,7 @@ class Agent:
         )
         next_context_events = list(context_events)
         if consequence is not None:
-            try:
-                next_context_events.append(f"consequence:{consequence.name}")
-            except Exception:
-                pass
+            next_context_events.append(f"consequence:{getattr(consequence, 'name', consequence)}")
         value_next_state_snapshot = self._build_value_state_snapshot(
             context_events=next_context_events,
             action="",
@@ -1323,7 +1314,7 @@ class Agent:
             if stored_experience is not None:
                 stored_experience.encoding_strength = float(encoding_strength)
         except Exception:
-            pass
+            report_error("Agent encoding strength", "the encoding strength of this episode")
         self._note_evicted_episodes()
         if stored_experience is not None:
             self._annotate_episode_encoding(
@@ -1642,6 +1633,7 @@ class Agent:
                             and float(top.get("probability", 0.0)) >= 0.6
                         )
                 except Exception:
+                    report_error("Agent stability trigger", "the expected emotion in the stability index")
                     trigger_event = None
 
                 self.stability_monitor.update(
@@ -1676,6 +1668,7 @@ class Agent:
         try:
             history_limit = max(1, int(getattr(self, "_fitness_history_limit", 256)))
         except Exception:
+            report_error("Agent history limit", "the length of the histories: 256 steps")
             history_limit = 256
 
         try:
@@ -1685,6 +1678,7 @@ class Agent:
                 try:
                     affective_snapshot[str(axis_name)] = float(axis_value)
                 except Exception:
+                    report_error("Agent affect history", "an axis of the affect in the history of this agent")
                     continue
             if affective_snapshot:
                 if not isinstance(getattr(self, "affective_history", None), list):
@@ -1693,7 +1687,7 @@ class Agent:
                 if len(self.affective_history) > history_limit:
                     del self.affective_history[:-history_limit]
         except Exception:
-            pass
+            report_error("Agent affect history", "the affect of this step in the history of this agent")
 
         try:
             if not isinstance(getattr(self, "td_error_history", None), list):
@@ -1709,7 +1703,9 @@ class Agent:
                 if len(self.td_error_history) > history_limit:
                     del self.td_error_history[:-history_limit]
         except Exception:
-            pass
+            report_error(
+                "Agent prediction error history", "the prediction error of this step in the history of this agent"
+            )
 
         try:
             if not isinstance(getattr(self, "cortisol_history", None), list):
@@ -1721,7 +1717,7 @@ class Agent:
                 if len(self.cortisol_history) > history_limit:
                     del self.cortisol_history[:-history_limit]
         except Exception:
-            pass
+            report_error("Agent cortisol history", "the cortisol of this step in the history of this agent")
         
         return action
 
@@ -1732,6 +1728,7 @@ class Agent:
             wall = time.time() - self.created_ts
             return wall + getattr(self, '_simulated_sleep_seconds', 0.0)
         except Exception:
+            report_error("Agent lifetime", "the age of this agent")
             return 0.0
 
     def get_lifetime_progress(self) -> float:
@@ -1745,7 +1742,12 @@ class Agent:
                 return 1.0
             return progress
         except Exception:
+            report_error("Agent lifetime progress", "the part of its life this agent has lived")
             return 0.0
+
+    def _selector_actions(self) -> list:
+        actions = getattr(getattr(self, "selector", None), "actions", None)
+        return list(actions) if isinstance(actions, (list, tuple, set)) else []
 
     def _ensure_bg_channels(self, actions: list) -> None:
         for action_name in list(actions or []):
@@ -1795,6 +1797,7 @@ class Agent:
             max_entropy = math.log(float(max(2, len(probs))))
             policy_entropy = (policy_entropy / max_entropy) if max_entropy > 0.0 else 0.0
         except Exception:
+            report_error("Choice entropy", "the entropy of this choice: it counts as certain")
             policy_entropy = 0.0
         policy_entropy = max(0.0, min(1.0, policy_entropy))
         decision_latency = max(0.0, min(1.0, 0.15 + (0.85 * policy_entropy)))
@@ -1814,6 +1817,7 @@ class Agent:
             if energies:
                 confidence = max(energies)
         except Exception:
+            report_error("Choice recall confidence", "the confidence of the recall in this choice")
             confidence = 0.0
 
         if confidence > 1e-9:
@@ -1881,10 +1885,7 @@ class Agent:
         choose_kwargs = accepted_kwargs(selector.choose, biases)
         action_hint = str(selector.choose(hip_exps, ctx_patterns, **choose_kwargs)).strip()
         actions_attr = getattr(selector, "actions", [])
-        try:
-            action_keys = list(actions_attr) if isinstance(actions_attr, (list, tuple, set)) else []
-        except Exception:
-            action_keys = []
+        action_keys = list(actions_attr) if isinstance(actions_attr, (list, tuple, set)) else []
         pressure = {str(a): 0.0 for a in action_keys}
         if action_hint:
             pressure[action_hint] = max(pressure.get(action_hint, 0.0), 1.0)
@@ -1982,6 +1983,7 @@ class Agent:
         try:
             all_experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
         except Exception:
+            report_error("Planning memory", "the episodes in planning")
             all_experiences = []
         scan_limit = max(16, int(getattr(self, "planning_memory_scan", 256)))
         return all_experiences[-scan_limit:]
@@ -2065,6 +2067,16 @@ class Agent:
         if not rollout_values:
             return 0.0
         return float(max(rollout_values))
+
+    @staticmethod
+    def _trajectory_numbers(trajectories, name: str) -> list:
+        numbers = []
+        for trajectory in trajectories:
+            try:
+                numbers.append(float(getattr(trajectory, name, 0.0)))
+            except Exception:
+                report_error(f"Imagined path {name}", f"the {name} of an imagined path in this planning")
+        return numbers
 
     def _generate_structured_imagination(
         self,
@@ -2178,6 +2190,7 @@ class Agent:
             try:
                 gamma = float(getattr(value_layer, "gamma_default", 0.95))
             except Exception:
+                report_error("Planning discount", "the learned discount of the future in imagination")
                 gamma = 0.95
         result = engine.generate_structured_imagination(
             start_state=dict(start_state or {}),
@@ -2195,23 +2208,12 @@ class Agent:
             try:
                 action_values[str(key)] = float(value)
             except Exception:
+                report_error("Imagination action value", "the imagined value of an action")
                 continue
-        max_depth_reached = 0
-        confidence_values = []
-        novelty_values = []
-        for trajectory in trajectories:
-            try:
-                max_depth_reached = max(max_depth_reached, int(getattr(trajectory, "depth", 0)))
-            except Exception:
-                pass
-            try:
-                confidence_values.append(float(getattr(trajectory, "confidence", 0.0)))
-            except Exception:
-                pass
-            try:
-                novelty_values.append(float(getattr(trajectory, "novelty_score", 0.0)))
-            except Exception:
-                pass
+        depth_values = self._trajectory_numbers(trajectories, "depth")
+        max_depth_reached = int(max(depth_values, default=0.0))
+        confidence_values = self._trajectory_numbers(trajectories, "confidence")
+        novelty_values = self._trajectory_numbers(trajectories, "novelty_score")
 
         confidence_mean = (
             float(sum(confidence_values) / float(len(confidence_values)))
@@ -2379,6 +2381,7 @@ class Agent:
             try:
                 gamma = float(getattr(value_layer, "gamma_default", 0.95))
             except Exception:
+                report_error("Planning discount", "the learned discount of the future in imagination")
                 gamma = 0.95
 
         result = engine.generate_action_tree_imagination(
@@ -2398,24 +2401,13 @@ class Agent:
             try:
                 action_values[str(key)] = float(value)
             except Exception:
+                report_error("Imagination action value", "the imagined value of an action")
                 continue
 
-        max_depth_reached = 0
-        confidence_values = []
-        novelty_values = []
-        for trajectory in trajectories:
-            try:
-                max_depth_reached = max(max_depth_reached, int(getattr(trajectory, "depth", 0)))
-            except Exception:
-                pass
-            try:
-                confidence_values.append(float(getattr(trajectory, "confidence", 0.0)))
-            except Exception:
-                pass
-            try:
-                novelty_values.append(float(getattr(trajectory, "novelty_score", 0.0)))
-            except Exception:
-                pass
+        depth_values = self._trajectory_numbers(trajectories, "depth")
+        max_depth_reached = int(max(depth_values, default=0.0))
+        confidence_values = self._trajectory_numbers(trajectories, "confidence")
+        novelty_values = self._trajectory_numbers(trajectories, "novelty_score")
 
         confidence_mean = (
             float(sum(confidence_values) / float(len(confidence_values)))
@@ -2535,12 +2527,7 @@ class Agent:
         if value_layer is None:
             return pressures, _planning_meta(applied=False)
 
-        try:
-            all_experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
-        except Exception:
-            all_experiences = []
-        scan_limit = max(16, int(getattr(self, "planning_memory_scan", 256)))
-        recent_experiences = all_experiences[-scan_limit:]
+        recent_experiences = self._planning_scan_experiences()
         if not recent_experiences:
             return pressures, _planning_meta(applied=False)
         trajectory_step_index = self._build_trajectory_step_index(recent_experiences)
@@ -2570,6 +2557,7 @@ class Agent:
             try:
                 uncertainty = float(decision_state.get("global_uncertainty", 0.0))
             except Exception:
+                report_error("Planning uncertainty", "the uncertainty in the depth of planning")
                 uncertainty = 0.0
         uncertainty = max(0.0, min(1.0, uncertainty))
         base_depth = max(1, min(6, int(getattr(self, "planning_rollout_depth", 3))))
@@ -2650,15 +2638,8 @@ class Agent:
             imagined_values_all.extend(tree_values)
             trajectories = list(imagination_result.get("trajectories", []) or [])
             imagined_trajectory_count += int(len(trajectories))
-            for trajectory in trajectories:
-                try:
-                    imagined_confidence_all.append(float(getattr(trajectory, "confidence", 0.0)))
-                except Exception:
-                    pass
-                try:
-                    imagined_novelty_all.append(float(getattr(trajectory, "novelty_score", 0.0)))
-                except Exception:
-                    pass
+            imagined_confidence_all.extend(self._trajectory_numbers(trajectories, "confidence"))
+            imagined_novelty_all.extend(self._trajectory_numbers(trajectories, "novelty_score"))
 
         # Read once: the cost is the same for every action, also when it is lost.
         cost = 0.0
@@ -2698,6 +2679,7 @@ class Agent:
                 try:
                     edpc_bias = float(predictions.get(action_id, 0.0))
                 except Exception:
+                    report_error("Planning prediction", "the predicted reward of an action in planning")
                     edpc_bias = 0.0
             support_clamped = max(0.0, min(1.0, float(support)))
             if support_clamped < 0.05:
@@ -2731,15 +2713,8 @@ class Agent:
                     imagined_values_all.extend(float(v) for v in list(imagined_rollouts or []))
                     trajectories = list(imagination_result.get("trajectories", []) or [])
                     imagined_trajectory_count += int(len(trajectories))
-                    for trajectory in trajectories:
-                        try:
-                            imagined_confidence_all.append(float(getattr(trajectory, "confidence", 0.0)))
-                        except Exception:
-                            pass
-                        try:
-                            imagined_novelty_all.append(float(getattr(trajectory, "novelty_score", 0.0)))
-                        except Exception:
-                            pass
+                    imagined_confidence_all.extend(self._trajectory_numbers(trajectories, "confidence"))
+                    imagined_novelty_all.extend(self._trajectory_numbers(trajectories, "novelty_score"))
                     imagination_novelty_hits += int(imagination_result.get("novelty_hits", 0))
                     imagination_tree_nodes += int(imagination_result.get("nodes_visited", 0))
                     imagination_tree_edges += int(imagination_result.get("edges_visited", 0))
@@ -2906,12 +2881,7 @@ class Agent:
             visit_counts = getattr(self, "_pending_visit_counts", None)
         pressures = dict(pressure_vector or {})
         if not pressures:
-            actions_attr = getattr(self.selector, "actions", [])
-            try:
-                action_keys = list(actions_attr) if isinstance(actions_attr, (list, tuple, set)) else []
-            except Exception:
-                action_keys = []
-            pressures = {str(a): 0.0 for a in action_keys}
+            pressures = {str(a): 0.0 for a in self._selector_actions()}
 
         self._ensure_bg_channels(list(pressures.keys()))
         habit_strengths = self._effective_habit_strengths(pressures)
@@ -3090,6 +3060,7 @@ class Agent:
             try:
                 value = float(pressure)
             except Exception:
+                report_error("Choice organ pressure", "the pressure of an organ in this choice")
                 value = 0.0
             risk = str(risks.get(tool_id, "")).lower()
             if not risk:
@@ -3113,12 +3084,7 @@ class Agent:
             выбранный action_id
         """
         if available_actions is None:
-            selector_actions = getattr(self.selector, "actions", [])
-            try:
-                selector_actions_list = list(selector_actions) if isinstance(selector_actions, (list, tuple, set)) else []
-            except Exception:
-                selector_actions_list = []
-            available_actions = list(self.bg_action_channels.keys()) or selector_actions_list
+            available_actions = list(self.bg_action_channels.keys()) or self._selector_actions()
 
         if not available_actions:
             raise ValueError("No action channels registered for BG selection")
@@ -3449,7 +3415,7 @@ class Agent:
             try:
                 channel.record_outcome(float(outcome))
             except Exception:
-                pass
+                report_error("Agent outcome of an action", "this outcome in the record of the action")
         bucket = memories.setdefault(str(action_id), [])
         bucket.append(sample)
         if episode_id:
@@ -3507,16 +3473,14 @@ class Agent:
         try:
             affect_gain = float(self.affect_state.get_habit_reinforcement_modifier(1.0))
         except Exception:
+            report_error("Agent habit affect gain", "the affective gain of this habit update")
             affect_gain = 1.0
-        try:
-            memory.apply_outcome(
-                list(context_events or []),
-                str(action_id),
-                float(outcome),
-                affect_gain=affect_gain,
-            )
-        except TypeError:
-            memory.apply_outcome(list(context_events or []), str(action_id), float(outcome))
+        memory.apply_outcome(
+            list(context_events or []),
+            str(action_id),
+            float(outcome),
+            **accepted_kwargs(memory.apply_outcome, {"affect_gain": affect_gain}),
+        )
 
     def _context_visit_key(self, context_events) -> str:
         return "|".join(str(item) for item in list(context_events or []))
@@ -3661,7 +3625,7 @@ class Agent:
         try:
             exp.reward = reward_signal
         except Exception:
-            pass
+            report_error("Agent rating reward", "the rating as the outcome of this episode")
 
         state_snapshot = getattr(exp, "value_state_snapshot", None)
         if not isinstance(state_snapshot, dict):
@@ -3676,7 +3640,7 @@ class Agent:
             try:
                 exp.value_state_snapshot = dict(state_snapshot)
             except Exception:
-                pass
+                report_error("Agent rating state", "the state of this episode")
 
         next_snapshot = getattr(exp, "value_next_state_snapshot", None)
         if not isinstance(next_snapshot, dict):
@@ -3684,7 +3648,7 @@ class Agent:
             try:
                 exp.value_next_state_snapshot = dict(next_snapshot)
             except Exception:
-                pass
+                report_error("Agent rating next state", "the state after this episode")
 
         stability_index = None
         try:
@@ -3843,7 +3807,7 @@ class Agent:
         try:
             episode.context_events = [str(item) for item in list(context_events or [])]
         except Exception:
-            pass
+            report_error("Agent episode context", "the context of this episode for the sleep")
         try:
             episode.novelty = max(0.0, min(1.0, float(novelty)))
         except (TypeError, ValueError):
@@ -3875,7 +3839,7 @@ class Agent:
                 "acetylcholine": float(getattr(neuromod, "acetylcholine", 0.0) or 0.0),
             }
         except Exception:
-            pass
+            report_error("Agent episode neuromodulators", "the neuromodulators of this episode for the sleep")
 
     def _outcome_pending_consolidation(self, episode) -> bool:
         if episode is None or not bool(getattr(episode, "td_outcome_committed", False)):
@@ -4306,12 +4270,8 @@ class Agent:
         """max_a Q(s', a) for the real next context. Terminal transitions bootstrap at 0."""
         if terminal or getattr(self, "value_layer", None) is None:
             return 0.0
-        try:
-            actions = [str(action) for action in list(getattr(self.selector, "actions", []) or [])]
-        except Exception:
-            actions = []
         best = None
-        for action in actions:
+        for action in map(str, self._selector_actions()):
             snapshot = self._build_value_state_snapshot(
                 context_events=list(next_context_events or []),
                 action=action,
@@ -4500,10 +4460,7 @@ class Agent:
 
         consequence_name = ""
         if consequence is not None:
-            try:
-                consequence_name = str(consequence.name).strip()[:48]
-            except Exception:
-                consequence_name = str(consequence).strip()[:48]
+            consequence_name = str(getattr(consequence, "name", consequence)).strip()[:48]
 
         return {
             "context_signature": context_signature,
@@ -4529,12 +4486,14 @@ class Agent:
             try:
                 return max(-1.0, min(1.0, float(value)))
             except Exception:
+                report_error("Agent affect input", "a number of this step in the affect")
                 return 0.0
 
         def _clamp01(value: float) -> float:
             try:
                 return max(0.0, min(1.0, float(value)))
             except Exception:
+                report_error("Agent affect input", "a number of this step in the affect")
                 return 0.0
 
         reward_v = float(reward or 0.0)
@@ -4648,6 +4607,7 @@ class Agent:
             try:
                 return max(0.0, min(1.0, float(value)))
             except Exception:
+                report_error("Agent legacy affect", "an axis of the affect in the older affect fields")
                 return 0.0
 
         def _mix(current: float, target: float) -> float:
@@ -4742,7 +4702,14 @@ class Agent:
             if hasattr(self, "external_scheduler") and self.external_scheduler is not None:
                 self.external_scheduler.set_environment_interface(environment_interface)
         except Exception:
-            pass
+            report_error("Agent environment", "the new environment in the external observations")
+
+    def _advance_external_clock(self) -> None:
+        try:
+            layer_step = int(getattr(self.external_interaction_layer, "current_step", 0))
+            self.external_interaction_layer.current_step = max(layer_step, int(self.lived_steps)) + 1
+        except Exception:
+            report_error("Agent external clock", "the step of the external layer")
 
     def observe_external_input(
         self,
@@ -4752,12 +4719,7 @@ class Agent:
         timestamp: Optional[float] = None,
     ) -> Observation:
         """Store an external observation into the interaction layer cache."""
-        try:
-            layer_step = int(getattr(self.external_interaction_layer, "current_step", 0))
-            base_step = max(layer_step, int(self.lived_steps))
-            self.external_interaction_layer.current_step = base_step + 1
-        except Exception:
-            pass
+        self._advance_external_clock()
         return self.external_interaction_layer.observe(
             source=source,
             payload=dict(payload or {}),
@@ -4806,6 +4768,7 @@ class Agent:
             # No running event loop in current context.
             return None
         except Exception:
+            report_error("External observation", "this observation of the environment")
             return None
         return None
 
@@ -4822,14 +4785,10 @@ class Agent:
                 return None
             observed = await task
             if observed is not None:
-                try:
-                    layer_step = int(getattr(self.external_interaction_layer, "current_step", 0))
-                    base_step = max(layer_step, int(self.lived_steps))
-                    self.external_interaction_layer.current_step = base_step + 1
-                except Exception:
-                    pass
+                self._advance_external_clock()
             return observed
         except Exception:
+            report_error("External observation", "this observation of the environment")
             return None
 
     def get_external_interaction_state(self) -> dict:
@@ -4855,6 +4814,7 @@ class Agent:
                 "strategy_count": int(len(getattr(layer, "strategy_weights", {}))),
             }
         except Exception:
+            report_error("External state", "the counts of the external layer in this report")
             return {
                 "observation_history": 0,
                 "pending_feedback": 0,
@@ -4880,12 +4840,7 @@ class Agent:
             parameters=parameters,
             expected_outcome=expected_outcome,
         )
-        try:
-            layer_step = int(getattr(self.external_interaction_layer, "current_step", 0))
-            base_step = max(layer_step, int(self.lived_steps))
-            self.external_interaction_layer.current_step = base_step + 1
-        except Exception:
-            pass
+        self._advance_external_clock()
         feedback = await self.external_interaction_layer.execute_action(
             action=action,
             environment_interface=self.environment_interface,
@@ -4970,12 +4925,7 @@ class Agent:
             drives = getattr(runtime.drive_system, "drives", None)
 
         strategies = getattr(self.external_interaction_layer, "strategy_weights", {})
-        actions = getattr(getattr(self, "selector", None), "actions", [])
-        try:
-            action_iter = list(actions) if isinstance(actions, (list, tuple, set)) else []
-        except Exception:
-            action_iter = []
-        for action_name in action_iter:
+        for action_name in self._selector_actions():
             key = str(action_name)
             if key not in strategies:
                 strategies[key] = 0.0
@@ -5122,6 +5072,15 @@ class Agent:
             report_error("Sleep strategy weights", "the learned strategy weights in the selector")
         return updates
 
+    def _drop_autonomous_runtime(self) -> None:
+        self.autonomous_runtime = None
+        self._autonomous_tick_count_offset = 0
+        try:
+            if hasattr(self, "external_scheduler") and self.external_scheduler is not None:
+                self.external_scheduler.set_simulation_callback(None)
+        except Exception:
+            report_error("Autonomy callback", "the removal of the simulation of the earlier autonomous life")
+
     def init_autonomous_runtime(
         self,
         *,
@@ -5148,24 +5107,12 @@ class Agent:
             or _OrganismHardLimits is None
             or _SpeechGovernor is None
         ):
-            self.autonomous_runtime = None
-            self._autonomous_tick_count_offset = 0
-            try:
-                if hasattr(self, "external_scheduler") and self.external_scheduler is not None:
-                    self.external_scheduler.set_simulation_callback(None)
-            except Exception:
-                pass
+            self._drop_autonomous_runtime()
             return None
 
         affective_core = getattr(self, "affective_space", None)
         if affective_core is None:
-            self.autonomous_runtime = None
-            self._autonomous_tick_count_offset = 0
-            try:
-                if hasattr(self, "external_scheduler") and self.external_scheduler is not None:
-                    self.external_scheduler.set_simulation_callback(None)
-            except Exception:
-                pass
+            self._drop_autonomous_runtime()
             return None
 
         thresholds = {
@@ -5261,13 +5208,7 @@ class Agent:
             self._autonomous_tick_count_offset = 0
         except Exception:
             report_error("Autonomy runtime", "the autonomous life of this agent")
-            self.autonomous_runtime = None
-            self._autonomous_tick_count_offset = 0
-            try:
-                if hasattr(self, "external_scheduler") and self.external_scheduler is not None:
-                    self.external_scheduler.set_simulation_callback(None)
-            except Exception:
-                pass
+            self._drop_autonomous_runtime()
         return self.autonomous_runtime
 
     def autonomous_tick(self, dt: float = 1.0) -> dict:
@@ -5316,6 +5257,7 @@ class Agent:
                     snapshot["cognitive_cost"] = float(config["cognitive_cost"])
             return snapshot
         except Exception:
+            report_error("Autonomy snapshot", "the state of the autonomous life in this report or save")
             return {}
 
     def get_wakefulness_persistence_state(self) -> dict:
@@ -5341,6 +5283,7 @@ class Agent:
                 ),
             }
         except Exception:
+            report_error("Wakefulness snapshot", "the sleep pressure in this save")
             return {}
 
     def restore_wakefulness_persistence_state(self, state: dict) -> bool:
@@ -5393,6 +5336,7 @@ class Agent:
                 wakefulness.recovery_rate = max(0.0, float(state["recovery_rate"]))
             return True
         except Exception:
+            report_error("Wakefulness restore", "a part of the saved sleep pressure")
             return False
 
     def restore_autonomous_state(self, state: dict, force_recreate: bool = True) -> bool:
@@ -5485,5 +5429,6 @@ class Agent:
             runtime._completed_ticks = 0
             return True
         except Exception:
+            report_error("Autonomy restore", "a part of the saved autonomous life")
             return False
 

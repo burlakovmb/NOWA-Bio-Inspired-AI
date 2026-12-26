@@ -84,11 +84,11 @@ English: [issue-15-host-inputs.en.md](issue-15-host-inputs.en.md)
 
 ## 6. Что не вошло
 
-- `NaN` в `intensity` и `encoding_strength` при прямом `hippocampus.store`. `tests/test_issue17_hippocampus_differential.py` сверяет этот случай со старой реализацией. Через `step` и `commit_executed_transition` `NaN` туда не попадает.
-- Прямая запись в `TemporalLevels.log`.
+- `NaN` в `intensity` и `encoding_strength` при прямом `hippocampus.store`. `tests/test_issue17_hippocampus_differential.py` сверяет этот случай со старой реализацией. Через `step` и `commit_executed_transition` `NaN` туда не попадает. Сделано в [части 5](issue-15-silent-handlers.ru.md).
+- Прямая запись в `TemporalLevels.log`. Сделано там же.
 - Конечные числа вне диапазона. Новизна `5` действует как раньше, поэтому бесконечная новизна слабее неё. Ограничить её значит изменить поведение хостов, которые такие числа шлют.
 - Из чего состоит контекст. `None` в `context_events` у `step` обрывает шаг, когда возраст уже вырос, а строка читается по буквам.
 - `sleep(cycles=0)`. Тесты #40 используют его как ночь без циклов, поэтому он остаётся как есть.
 - Уже сохранённые агенты, в которых остался `NaN`: загрузка его не чистит. Не берётся только уровень бодрствования, равный `NaN`: агент сохраняет тот, что у него есть.
-- Мелкие обработчики из [раздела 6 части 3](issue-15-decision-errors.ru.md#6-что-не-вошло).
+- Мелкие обработчики из [раздела 6 части 3](issue-15-decision-errors.ru.md#6-что-не-вошло). Сделано в части 5.
 - Побочные находки части 3: #148, #149, #150, #151, #152.

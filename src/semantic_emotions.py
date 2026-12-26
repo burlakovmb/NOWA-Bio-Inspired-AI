@@ -13,12 +13,14 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional
 
 from affective_space import AXES, AffectiveSpace
+from error_guard import report_error
 
 
 def _clamp(value: float, min_v: float = 0.0, max_v: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Emotion number", "a number of the semantic emotions: it counts as 0")
         v = 0.0
     return max(min_v, min(max_v, v))
 
@@ -32,6 +34,7 @@ def _signed(axes: Dict[str, float], name: str) -> float:
     try:
         return max(-1.0, min(1.0, float(axes.get(name, 0.0))))
     except Exception:
+        report_error("Emotion axis", "an axis of the affect in the semantic emotions: it counts as 0")
         return 0.0
 
 
@@ -211,10 +214,12 @@ class SemanticEmotionsLayer:
             try:
                 conflict = float(space.axis_conflict())
             except Exception:
+                report_error("Emotion conflict", "the conflict of the axes in the description of the emotions")
                 conflict = 0.0
             try:
                 stability = _clamp(1.0 - (float(space.speed()) * 0.5), 0.0, 1.0)
             except Exception:
+                report_error("Emotion stability", "the stability in the description of the emotions")
                 stability = None
 
         background = background or {}

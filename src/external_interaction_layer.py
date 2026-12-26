@@ -18,13 +18,17 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, Iterable, List, Mapping, MutableMapping, Optional
 
-from error_guard import finite_input, report_input
+from call_compat import accepts_call
+from error_guard import finite_input, report_error, report_input
 
 
 def _to_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("External number", f"a number of the external interaction: {default} is used")
         return float(default)
 
 
@@ -814,10 +818,9 @@ class AsyncInteractionScheduler:
         if callback is None:
             return None
         if isinstance(request, Mapping):
-            try:
-                return callback(**dict(request))
-            except TypeError:
-                return callback(dict(request))
+            if all(isinstance(name, str) for name in request) and accepts_call(callback, **request):
+                return callback(**request)
+            return callback(dict(request))
         return callback(request)
 
     def queue_feedback(

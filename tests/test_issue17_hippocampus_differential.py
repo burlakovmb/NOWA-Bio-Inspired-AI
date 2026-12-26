@@ -406,7 +406,7 @@ def make_stream(seed: int, config: str, length: int) -> list:
             return 1.0, 0.0, None
         intensity = rng.choice((1.0, 1.0, 0.5, 1.7, 0.0))
         if rng.random() < 0.01:
-            intensity = float("nan")
+            intensity = 2.5  # NaN is an input error since issue #15
         return intensity, rng.choice((0.0, 0.0, 0.3, -0.5, 1.0)), rng.choice((None, 1.0, 1.25))
 
     ops = []
@@ -725,7 +725,7 @@ def test_nan_inputs_follow_explicit_clamps(reference_source):
     try:
         for world in (ref, cand):
             world.clock.step = 1e-3
-        _both(ref, cand, "nan intensity", lambda w: w.hip.store(w.path(["ctx:a", "action:go"]), intensity=nan))
+        _both(ref, cand, "strongest", lambda w: w.hip.store(w.path(["ctx:a", "action:go"]), intensity=2.0))
         for index in range(4):
             _both(ref, cand, f"fill {index}", lambda w, i=index: w.hip.store(w.path(["ctx:a", f"tag:{i}"])))
         for threshold in (0.0, 0.2):

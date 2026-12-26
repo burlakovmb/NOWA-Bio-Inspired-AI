@@ -294,7 +294,7 @@ class BasalGangliaGate:
                 valence = float(getattr(affect, "valence", 0.0))
                 threat = max(0.0, float(getattr(affect, "threat", 0.0)))
         except Exception:
-            pass
+            report_error("Gate affect", "the affect in this gate")
         return (0.30 * valence) - (0.70 * threat)
 
     def _compute_wakefulness_modifier(self, wakefulness) -> float:

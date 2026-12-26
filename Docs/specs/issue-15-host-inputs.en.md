@@ -84,11 +84,11 @@ Seven handlers in the same functions report their errors now:
 
 ## 6. Not in this part
 
-- `NaN` as the `intensity` or `encoding_strength` of a direct `hippocampus.store`. `tests/test_issue17_hippocampus_differential.py` compares this case with the old implementation. `step` and `commit_executed_transition` do not let a `NaN` through to it.
-- A direct write to `TemporalLevels.log`.
+- `NaN` as the `intensity` or `encoding_strength` of a direct `hippocampus.store`. `tests/test_issue17_hippocampus_differential.py` compares this case with the old implementation. `step` and `commit_executed_transition` do not let a `NaN` through to it. Done in [part 5](issue-15-silent-handlers.en.md).
+- A direct write to `TemporalLevels.log`. Done there too.
 - Finite numbers outside the range. A novelty of `5` acts as before, so an infinite novelty is weaker than that. Limiting it would change the hosts that send such numbers.
 - What a context is made of. `None` as the `context_events` of `step` breaks the step off after its age has grown, and a string is read letter by letter.
 - `sleep(cycles=0)`. The tests of #40 use it as a night without cycles, so it stays as it is.
 - Agents that were saved with a `NaN` inside: loading does not clean them. Only a level of wakefulness that is `NaN` is left out, the agent keeps the one it has.
-- The small handlers of [section 6 of part 3](issue-15-decision-errors.en.md#6-not-in-this-part).
+- The small handlers of [section 6 of part 3](issue-15-decision-errors.en.md#6-not-in-this-part). Done in part 5.
 - The side findings of part 3: #148, #149, #150, #151, #152.

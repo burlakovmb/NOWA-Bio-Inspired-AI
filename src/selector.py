@@ -20,6 +20,7 @@ def _clamp(value: Any, lo: float = 0.0, hi: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Selector number", f"a number of the selector: {lo} is used")
         v = lo
     if v < lo:
         return lo
@@ -327,7 +328,7 @@ class ActionSelector:
                 action_names = tuple(found)
                 try:
                     exp._recall_actions = action_names
-                except Exception:
+                except AttributeError:  # an episode without this field is read again on the next choice
                     pass
             for action_name in action_names:
                 if action_name not in sums:

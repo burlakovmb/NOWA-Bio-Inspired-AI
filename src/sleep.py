@@ -14,7 +14,7 @@ import random
 from collections import OrderedDict
 from typing import Any, Dict, List, Optional, Tuple
 from call_compat import accepted_kwargs
-from error_guard import report_error
+from error_guard import finite_input, report_error
 from experience import Path, Event, EventType
 from temporal_chains import ChainMemory
 from value_layer import (
@@ -1055,7 +1055,7 @@ class SleepManager:
             try:
                 exp.replay_count_sleep = int(getattr(exp, "replay_count_sleep", 0)) + 1
             except Exception:
-                pass
+                report_error("Sleep replay count", "this replay in the count of an episode")
         
         return len(experiences)
 
@@ -1070,6 +1070,7 @@ class SleepManager:
             mean_v = sum(float(v) for v in values) / float(len(values))
             return sum((float(v) - mean_v) ** 2 for v in values) / float(len(values))
         except Exception:
+            report_error("Sleep value spread", "the spread of the learned values in this sleep")
             return 0.0
 
     def _get_global_stability_index(self) -> float:
@@ -1095,14 +1096,22 @@ class SleepManager:
         threshold = max(0.0, min(1.0, float(getattr(self, "stability_index_threshold", 0.5))))
         return bool(self._get_global_stability_index() >= threshold)
 
+    @staticmethod
+    def _episode_number(exp, name: str, unknown: Optional[float] = None) -> Optional[float]:
+        """A number the episode carries. One that was never written, or cannot be read, gives ``unknown``."""
+        value = getattr(exp, name, None)
+        if value is None:
+            return unknown
+        try:
+            number = finite_input(value, f"Sleep episode {name}", unknown)
+            return None if number is None else float(number)
+        except Exception:
+            report_error(f"Sleep episode {name}", f"the {name} of an episode in this sleep")
+            return unknown
+
     def _episode_td_mean(self, exp) -> float:
         history = getattr(exp, "td_history_snapshot", None)
-        td_error_snapshot = None
-        if hasattr(exp, "td_error_snapshot"):
-            try:
-                td_error_snapshot = float(getattr(exp, "td_error_snapshot"))
-            except Exception:
-                td_error_snapshot = None
+        td_error_snapshot = self._episode_number(exp, "td_error_snapshot")
         if isinstance(history, list) and history:
             try:
                 values = [float(value) for value in history]
@@ -1112,15 +1121,11 @@ class SleepManager:
                     return td_error_snapshot
                 return sum(values) / float(len(values))
             except Exception:
-                pass
-        if hasattr(exp, "td_mean_snapshot"):
-            try:
-                return float(getattr(exp, "td_mean_snapshot"))
-            except Exception:
-                pass
-        if td_error_snapshot is not None:
-            return td_error_snapshot
-        return 0.0
+                report_error("Sleep error history", "the earlier prediction errors of an episode in this sleep")
+        td_mean = self._episode_number(exp, "td_mean_snapshot")
+        if td_mean is not None:
+            return td_mean
+        return 0.0 if td_error_snapshot is None else td_error_snapshot
 
     def _replay_signed_td(self, exp) -> float:
         """TD error against the current table. Stored snapshots are not the update."""
@@ -1201,80 +1206,46 @@ class SleepManager:
             try:
                 values = [float(value) for value in history]
                 td_error_snapshot = getattr(exp, "td_error_snapshot", None)
-                if td_error_snapshot is not None and not math.isclose(
+                # Snapshot changed externally: the explicit variance snapshot counts until the history syncs.
+                if td_error_snapshot is None or math.isclose(
                     values[-1], float(td_error_snapshot), rel_tol=0.0, abs_tol=1e-12
                 ):
-                    # Snapshot changed externally; keep explicit variance snapshot until history syncs.
-                    raise ValueError("stale_td_history")
-                mean_v = sum(values) / float(len(values))
-                variance_v = sum((value - mean_v) ** 2 for value in values) / float(len(values))
-                return max(0.0, variance_v)
+                    mean_v = sum(values) / float(len(values))
+                    variance_v = sum((value - mean_v) ** 2 for value in values) / float(len(values))
+                    return max(0.0, variance_v)
             except Exception:
-                pass
-        if hasattr(exp, "td_variance_snapshot"):
-            try:
-                return max(0.0, float(getattr(exp, "td_variance_snapshot")))
-            except Exception:
-                pass
-        return 0.0
+                report_error("Sleep error history", "the earlier prediction errors of an episode in this sleep")
+        return max(0.0, self._episode_number(exp, "td_variance_snapshot", 0.0))
 
     def _episode_salience(self, exp) -> float:
-        try:
-            value = float(getattr(exp, "replay_salience", abs(float(getattr(exp, "reward", 0.0)))))
-        except Exception:
-            value = 0.0
+        value = self._episode_number(exp, "replay_salience")
+        if value is None:
+            value = abs(self._episode_number(exp, "reward", 0.0))
         return max(0.0, min(1.0, value))
 
     def _episode_importance(self, exp) -> float:
-        try:
-            value = float(getattr(exp, "replay_importance", 0.0))
-        except Exception:
-            value = 0.0
-        return max(0.0, min(1.0, value))
+        return max(0.0, min(1.0, self._episode_number(exp, "replay_importance", 0.0)))
 
     def _episode_confidence_score(self, exp) -> float:
-        try:
-            value = float(
-                getattr(
-                    exp,
-                    "expectation_confidence_score",
-                    getattr(exp, "confidence_score", 0.0),
-                )
-            )
-        except Exception:
-            value = 0.0
+        value = self._episode_number(exp, "expectation_confidence_score")
+        if value is None:
+            value = self._episode_number(exp, "confidence_score", 0.0)
         return max(0.0, min(1.0, value))
 
     def _episode_expectation_stability(self, exp) -> float:
-        try:
-            value = float(
-                getattr(
-                    exp,
-                    "expectation_stability_score",
-                    getattr(exp, "stability", 0.0),
-                )
-            )
-        except Exception:
-            value = 0.0
+        value = self._episode_number(exp, "expectation_stability_score")
+        if value is None:
+            value = self._episode_number(exp, "stability", 0.0)
         return max(0.0, min(1.0, value))
 
     def _episode_prediction_shock_flag(self, exp) -> bool:
-        try:
-            return bool(getattr(exp, "prediction_shock_flag", False))
-        except Exception:
-            return False
+        return bool(getattr(exp, "prediction_shock_flag", False))
 
     def _episode_prediction_shock_score(self, exp) -> float:
-        if hasattr(exp, "prediction_shock_score"):
-            try:
-                return max(0.0, min(1.0, float(getattr(exp, "prediction_shock_score"))))
-            except Exception:
-                pass
-        if hasattr(exp, "surprise"):
-            try:
-                return max(0.0, min(1.0, float(getattr(exp, "surprise"))))
-            except Exception:
-                pass
+        for name in ("prediction_shock_score", "surprise"):
+            value = self._episode_number(exp, name)
+            if value is not None:
+                return max(0.0, min(1.0, value))
         return 1.0 if self._episode_prediction_shock_flag(exp) else 0.0
 
     def _episode_state_distance(self, exp) -> float:
@@ -1428,12 +1399,7 @@ class SleepManager:
         return f"{state_key}|{action_id}".strip("|")
 
     def _episode_arousal_score(self, exp) -> Optional[float]:
-        arousal_raw: Optional[float] = None
-        if hasattr(exp, "arousal"):
-            try:
-                arousal_raw = float(getattr(exp, "arousal"))
-            except Exception:
-                arousal_raw = None
+        arousal_raw = self._episode_number(exp, "arousal")
         if arousal_raw is None and hasattr(exp, "stability_snapshot"):
             try:
                 snapshot = getattr(exp, "stability_snapshot")
@@ -1444,43 +1410,27 @@ class SleepManager:
                     elif "arousal" in snapshot:
                         arousal_raw = float(snapshot.get("arousal", 0.0))
             except Exception:
-                arousal_raw = None
-        if arousal_raw is None and hasattr(exp, "intensity"):
-            try:
-                # Intensity is stored in [0, 2], convert to normalized arousal [0, 1].
-                arousal_raw = float(getattr(exp, "intensity")) / 2.0
-            except Exception:
+                report_error("Sleep episode arousal", "the arousal of an episode in this sleep")
                 arousal_raw = None
         if arousal_raw is None:
-            return None
+            intensity = self._episode_number(exp, "intensity")
+            if intensity is None:
+                return None
+            # Intensity is stored in [0, 2], convert to normalized arousal [0, 1].
+            arousal_raw = intensity / 2.0
         return max(0.0, min(1.0, arousal_raw))
 
     def _episode_consolidation_probability(self, exp) -> Optional[float]:
-        if not hasattr(exp, "consolidation_probability"):
-            return None
-        try:
-            value = float(getattr(exp, "consolidation_probability"))
-        except Exception:
-            return None
-        return max(0.0, min(1.0, value))
+        value = self._episode_number(exp, "consolidation_probability")
+        return None if value is None else max(0.0, min(1.0, value))
 
     def _episode_replay_priority(self, exp) -> Optional[float]:
-        if hasattr(exp, "replay_priority"):
-            try:
-                return max(0.0, float(getattr(exp, "replay_priority")))
-            except Exception:
-                pass
-        if hasattr(exp, "td_abs_snapshot"):
-            try:
-                return max(0.0, float(getattr(exp, "td_abs_snapshot")))
-            except Exception:
-                pass
-        if hasattr(exp, "td_error_snapshot"):
-            try:
-                return max(0.0, abs(float(getattr(exp, "td_error_snapshot"))))
-            except Exception:
-                pass
-        return None
+        for name in ("replay_priority", "td_abs_snapshot"):
+            value = self._episode_number(exp, name)
+            if value is not None:
+                return max(0.0, value)
+        td_error = self._episode_number(exp, "td_error_snapshot")
+        return None if td_error is None else abs(td_error)
 
     def _compute_phase_aggregates(self, rows: List[Dict[str, float]], theta_shock_high: float) -> Dict[str, float]:
         if not rows:
@@ -1541,30 +1491,17 @@ class SleepManager:
         return "TRANSITIONAL"
 
     def _episode_observed_outcome(self, exp) -> float:
-        if hasattr(exp, "feedback_rating"):
-            try:
-                # ratings are in [-2, 2], normalize to [-1, 1]
-                return max(-1.0, min(1.0, float(getattr(exp, "feedback_rating")) / 2.0))
-            except Exception:
-                pass
-        try:
-            return max(-1.0, min(1.0, float(getattr(exp, "reward", 0.0))))
-        except Exception:
-            return 0.0
+        rating = self._episode_number(exp, "feedback_rating")
+        if rating is not None:
+            # ratings are in [-2, 2], normalize to [-1, 1]
+            return max(-1.0, min(1.0, rating / 2.0))
+        return max(-1.0, min(1.0, self._episode_number(exp, "reward", 0.0)))
 
     def _episode_predicted_outcome(self, exp) -> float:
-        if hasattr(exp, "expected_reward_mean"):
-            try:
-                return max(-1.0, min(1.0, float(getattr(exp, "expected_reward_mean"))))
-            except Exception:
-                pass
-        return 0.0
+        return max(-1.0, min(1.0, self._episode_number(exp, "expected_reward_mean", 0.0)))
 
     def _episode_ach_effective(self, exp) -> float:
-        try:
-            ach_snapshot = max(0.0, min(1.0, float(getattr(exp, "acetylcholine_snapshot", 0.0))))
-        except Exception:
-            ach_snapshot = 0.0
+        ach_snapshot = max(0.0, min(1.0, self._episode_number(exp, "acetylcholine_snapshot", 0.0)))
         reference = getattr(exp, "acetylcholine_mean_snapshot", None)
         if reference is None:
             reference = getattr(getattr(self, "neuromodulators", None), "ach_baseline", 0.1)
@@ -1575,10 +1512,9 @@ class SleepManager:
         return max(0.0, min(1.0, ach_snapshot - ach_reference))
 
     def _episode_encoding_strength(self, exp) -> float:
-        try:
-            encoding_strength = float(getattr(exp, "encoding_strength", getattr(exp, "intensity", 0.0)))
-        except Exception:
-            encoding_strength = 0.0
+        encoding_strength = self._episode_number(exp, "encoding_strength")
+        if encoding_strength is None:
+            encoding_strength = self._episode_number(exp, "intensity", 0.0)
         return max(0.0, min(3.0, encoding_strength))
 
     def _compute_consolidation_score(self, exp) -> float:
@@ -1693,7 +1629,7 @@ class SleepManager:
             try:
                 exp.causality_score = float(causality_score)
             except Exception:
-                pass
+                report_error("Sleep causality record", "the causality of an episode in this sleep")
             priority = self._compute_replay_priority(exp, value_variance=variance_snapshot)
             if priority > float(self.replay_priority_min):
                 if causality_score >= float(getattr(self, "causality_threshold", 0.15)):
@@ -1873,7 +1809,7 @@ class SleepManager:
             try:
                 exp.causal_depth = int(min(depth, credit_window))
             except Exception:
-                pass
+                report_error("Sleep causal depth", "the causal depth of an episode in this replay")
             if depth >= credit_window:
                 continue
             eligibility_map[id(exp)] = float(self._eligibility_trace_for_depth(depth))
@@ -1950,11 +1886,7 @@ class SleepManager:
             eligibility_trace_sum += eligibility_trace
             eligibility_trace_count += 1
             credit_window_hits += 1
-            try:
-                causality_score = float(getattr(exp, "causality_score", 0.0))
-            except Exception:
-                causality_score = 0.0
-            causality_sum += max(0.0, causality_score)
+            causality_sum += max(0.0, self._episode_number(exp, "causality_score", 0.0))
             causality_count += 1
             value_layer.last_state_key = state_key
             value_layer.last_td_error = max(-td_clip, min(td_clip, td_error))
@@ -1988,11 +1920,7 @@ class SleepManager:
             try:
                 value_layer._increment_update_counters("sleep")
             except Exception:
-                try:
-                    value_layer.sleep_update_count = int(getattr(value_layer, "sleep_update_count", 0)) + 1
-                    value_layer.update_count = int(getattr(value_layer, "update_count", 0)) + 1
-                except Exception:
-                    pass
+                report_error("Sleep update count", "this replay in the update counts of the value layer")
             replays_applied += 1
 
             # Weak dopamine correction during sleep replay (Phase 5.A.2).
@@ -2103,6 +2031,7 @@ class SleepManager:
             try:
                 actions = [str(action) for action in list(getattr(selector, "actions", []) or [])]
             except Exception:
+                report_error("Sleep next actions", "the learned value of the next state in this replay")
                 actions = []
         own_action = self._extract_action_id(exp)
         if own_action and own_action not in actions:
@@ -2153,6 +2082,7 @@ class SleepManager:
                 if str(event_name).startswith("action:"):
                     return str(event_name).split(":", 1)[1]
         except Exception:
+            report_error("Sleep episode action", "the action of an episode in this sleep")
             return None
         return None
 
@@ -2645,14 +2575,10 @@ class SleepManager:
                 stats["edpc_sac_sync_skipped"] += 1
                 continue
 
-            exp_ts = getattr(exp, "timestamp", None)
-            if exp_ts is not None:
-                try:
-                    if float(exp_ts) >= sleep_ts:
-                        stats["edpc_sac_sync_skipped"] += 1
-                        continue
-                except Exception:
-                    pass
+            exp_ts = self._episode_number(exp, "timestamp")
+            if exp_ts is not None and exp_ts >= sleep_ts:
+                stats["edpc_sac_sync_skipped"] += 1
+                continue
 
             action_id = self._extract_action_id(exp)
             if not action_id:
@@ -2785,6 +2711,7 @@ class SleepManager:
             try:
                 last_step = int(float(expectation_profile.get("last_updated_step", 0.0)))
             except Exception:
+                report_error("Sleep expectation step", "the last update step of an expectation")
                 last_step = 0
             if last_step > 1_000_000_000:
                 expectation_profile["last_updated_step"] = int(sleep_ts)
@@ -2793,10 +2720,8 @@ class SleepManager:
             else:
                 expectation_profile["last_updated_step"] = int(getattr(value_layer, "update_count", 0) + 1)
             expectation_memory[state_key] = dict(expectation_profile)
-            try:
+            if isinstance(expectation_memory, OrderedDict):
                 expectation_memory.move_to_end(state_key)
-            except Exception:
-                pass
 
             action_meta["last_state_key"] = str(state_key)
             if hasattr(selector, "set_action_metadata"):
@@ -2827,7 +2752,7 @@ class SleepManager:
                 try:
                     selector.set_action_metadata(action_id, {"conflict_flag": False})
                 except Exception:
-                    pass
+                    report_error("Sleep conflict flag", "the reset of the conflict flag of an action")
 
     def _channel_prior(self, channel, prior_name: str, weight_name: str) -> float:
         prior = getattr(channel, prior_name, None)
@@ -3743,16 +3668,15 @@ class SleepManager:
     def _estimate_mean_ach(self, experiences: Optional[List] = None) -> float:
         ach_values: List[float] = []
         for exp in list(experiences or []):
-            if hasattr(exp, "acetylcholine_snapshot"):
-                try:
-                    ach_values.append(float(getattr(exp, "acetylcholine_snapshot", 0.0)))
-                except Exception:
-                    pass
+            value = self._episode_number(exp, "acetylcholine_snapshot")
+            if value is not None:
+                ach_values.append(value)
         if not ach_values:
             try:
                 current_ach = float(getattr(getattr(self, "neuromodulators", None), "acetylcholine", 0.0))
                 ach_values.append(current_ach)
             except Exception:
+                report_error("Sleep acetylcholine", "the current acetylcholine in this sleep: it counts as none")
                 ach_values.append(0.0)
         mean_ach = sum(ach_values) / float(len(ach_values))
         return max(0.0, min(1.0, mean_ach))
@@ -3786,7 +3710,7 @@ class SleepManager:
             if name.startswith('feedback:'):
                 try:
                     return float(name.split(':', 1)[1])
-                except Exception:
+                except ValueError:  # the host names its feedback in words: any other consequence
                     pass
             return 0.0
         if self._episode_reward_known(exp):

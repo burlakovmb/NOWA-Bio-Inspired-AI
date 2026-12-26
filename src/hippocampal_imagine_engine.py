@@ -21,6 +21,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
             return default
         return float(value)
     except Exception:
+        report_error("Imagination number", f"a number of the imagination: {default} is used")
         return default
 
 
@@ -149,6 +150,7 @@ class HippocampalImagineEngine:
             try:
                 max_depth_reached = max(max_depth_reached, int(getattr(trajectory, "depth", 0)))
             except Exception:
+                report_error("Imagined path depth", "the depth of an imagined path")
                 continue
         return {
             "values": [float(v) for v in list(result.get("values", []) or [])],

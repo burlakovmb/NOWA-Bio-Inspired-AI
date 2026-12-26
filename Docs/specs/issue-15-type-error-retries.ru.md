@@ -54,4 +54,4 @@ English: [issue-15-type-error-retries.en.md](issue-15-type-error-retries.en.md)
 - Широкие обработчики `except Exception` в `src/agent.py` и `src/sleep.py` и строгий режим, предложенный в issue.
 - `SwarmEnvironment._resolve_reward` по-прежнему пробует `reward_fn` со всё меньшим числом аргументов; если не удалась ни одна попытка, награда равна `0.0`. Он скрывает и все остальные ошибки, поэтому относится к обработчикам из пункта выше. То же с `evaluate_internal` в `src/autonomous_organism.py`.
 - Остальные повторы при `except TypeError` не вызывают `Agent.step`, `store`, `reinforce`, `process` и `choose`. Они стоят вокруг кодировщиков, фабрик, обратных вызовов, `mark_slept`, входа аффекта (`apply_impulses`, `AffectiveSpace.step`), `recall` в `src/autonomous_organism.py`, `get_age_fraction` в наблюдателе колонии и `PressureKnob.update_waking` в лаборатории Virtual company.
-- В `Agent._apply_outcome_to_habits` такой же повтор, но этот метод никто не вызывает.
+- В `Agent._apply_outcome_to_habits` такой же повтор, но этот метод никто не вызывает. Убран в [части 5](issue-15-silent-handlers.ru.md).
