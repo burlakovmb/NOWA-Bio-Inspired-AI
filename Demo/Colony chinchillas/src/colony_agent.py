@@ -60,10 +60,7 @@ from config_colony import (
     UNMET_THIRST_ENERGY_PER_S,
 )
 from heat_cycle import HeatCycle
-from colony_reproduction_helpers import (
-    choose_litter_size,
-    resource_blocks_reproduction,
-)
+from colony_reproduction_helpers import choose_litter_size
 from sensor_system import ADJACENT_ZONES, NEIGHBOURS, ZONES, is_same_or_adjacent, within_zone_horizon
 from shared_resources import SharedResources
 from social_layer import PendingOffer
@@ -140,6 +137,10 @@ COMPATIBILITY_WEIGHT = 0.25
 # Energy penalties when resources are missing (per metabolism tick ~1s)
 RESOURCE_MISSING_ENERGY_PENALTY_PER_S = 0.02
 WATER_MISSING_ENERGY_PENALTY_PER_S = 0.015
+# Bite and sip stop at these floors. Stock at or below them is inaccessible
+# crumbs or drops, so the empty-resource penalty uses the same floors.
+FOOD_BITE_STOCK_FLOOR = 0.05
+WATER_SIP_STOCK_FLOOR = 0.02
 
 # A bark is an event, not a stress level. Chinchilla contact calls follow an
 # acute rise (about a fifth of the axis inside a few seconds). A level that
@@ -604,6 +605,10 @@ class ChinchillaAgent(Agent):
         # Penalty-band stress stays off while the animal is actually eating
         # or drinking, and stays on when the bowl or waterer is empty.
         self._meal_relieved_this_second: bool = False
+        # A real bite or sip on this tick. Drink or eat without a portion
+        # does not waive the unmet-need energy cost.
+        self._food_acquired_this_tick: bool = False
+        self._water_acquired_this_tick: bool = False
         self._exclusive_offer_this_tick: bool = False
         # Duration samples stay off the per-tick motor generator so a finer
         # dt does not reshuffle the next bout length. Only ``rng_seed`` seeds
@@ -841,35 +846,63 @@ class ChinchillaAgent(Agent):
         0.60 / 0.58 and reaches lethal energy before either drive hits 0.9, so
         those bands yield too. A band does not cut the action that relieves it.
         Thirst spends energy faster than hunger, so when both bands are open
-        the hold that stays is drink.
+        the hold that stays is drink, but only while the waterer can still
+        give a sip. A dry waterer or empty bowls end that hold so the other
+        need can be served.
 
         A held drink delivers thirst relief across the bout. One slice can
         drop thirst just under 0.58 while hunger is still above 0.60. Yielding
         to hunger on that tick starts an eat, thirst crosses 0.58 again, and
         the animal walks between the bowls without finishing either bout.
-        The drink hold stays while thirst is still above availability.
+        The drink hold stays while thirst is still above availability and a
+        sip is still possible.
         """
         hunger_hot = hunger > threshold or hunger >= HUNGER_NEED_THRESHOLD
         thirst_hot = thirst > threshold or thirst >= THIRST_NEED_THRESHOLD
-        if self._wake_for_meal and current not in {"eat", "drink", "sleep"}:
-            if self._needs_drink_action():
+        water_ok = self.resources is None or self._water_is_drinkable()
+        food_ok = self.resources is None or self._food_is_edible()
+        if current == "drink" and not water_ok:
+            if hunger_hot and food_ok:
+                return "drive:hunger"
+            return "drive:thirst"
+        if current == "eat" and not food_ok:
+            if thirst_hot and water_ok:
                 return "drive:thirst"
-            if self._needs_eat_action():
+            return "drive:hunger"
+        if self._wake_for_meal and current not in {"eat", "drink", "sleep"}:
+            if self._needs_drink_action() and water_ok:
+                return "drive:thirst"
+            if self._needs_eat_action() and food_ok:
                 return "drive:hunger"
         if thirst_hot and hunger_hot:
-            if current == "drink":
+            if current == "drink" and water_ok:
                 return None
-            return "drive:thirst"
+            if current == "eat" and food_ok and not water_ok:
+                return None
+            if water_ok:
+                return "drive:thirst"
+            if food_ok:
+                return "drive:hunger"
+            return None
         if thirst_hot and current != "drink":
-            return "drive:thirst"
+            if water_ok:
+                return "drive:thirst"
+            if hunger_hot and current != "eat" and food_ok:
+                return "drive:hunger"
+            return None
         if hunger_hot and current != "eat":
             if (
                 current == "drink"
                 and self.action_hold
                 and thirst >= THIRST_AVAILABILITY_THRESHOLD
+                and water_ok
             ):
                 return None
-            return "drive:hunger"
+            if food_ok:
+                return "drive:hunger"
+            if thirst_hot and water_ok:
+                return "drive:thirst"
+            return None
         return None
 
     def _sleep_hold_broken(self) -> bool:
@@ -890,6 +923,8 @@ class ChinchillaAgent(Agent):
             self._suppress_hold_impulses = False
 
     def _run_open_hold_body(self, dt: float, host_dt: float, *, motor: bool) -> None:
+        self._food_acquired_this_tick = False
+        self._water_acquired_this_tick = False
         before = self._physiology_snapshot()
         if self.resources is None:
             water_before = pellets_before = hay_before = None
@@ -1504,6 +1539,8 @@ class ChinchillaAgent(Agent):
         self.sim_time += dt
         self._sim_step_dt = float(dt)
         self._exclusive_offer_this_tick = False
+        self._food_acquired_this_tick = False
+        self._water_acquired_this_tick = False
         was_social = self.action_hold and self._exclusive_action_timer > 0.0
         self._tick_exclusive_action(dt)
         self._check_offer_timeout()
@@ -1879,14 +1916,25 @@ class ChinchillaAgent(Agent):
         return best
 
     def _apply_unmet_need_cost(self, dt: float) -> None:
-        """Ignored hunger, thirst, and sleep spend energy when the policy owns them."""
+        """Ignored hunger, thirst, and sleep spend energy when the policy owns them.
+
+        A drink or eat action waives the matching cost only while a real sip
+        or bite is still possible, or one already landed this tick. Standing
+        at a dry waterer or empty bowls keeps the cost on.
+        """
         if not self.physiology_as_policy or self.mortality_system.is_dead():
             return
         safe_dt = max(0.0, float(dt))
         cost = 0.0
-        if _clamp(self.hunger, 0.0, 1.0) >= HUNGER_NEED_THRESHOLD and self.current_action != "eat":
+        hunger_served = self._food_acquired_this_tick or (
+            self.current_action == "eat" and self._food_is_edible()
+        )
+        thirst_served = self._water_acquired_this_tick or (
+            self.current_action == "drink" and self._water_is_drinkable()
+        )
+        if _clamp(self.hunger, 0.0, 1.0) >= HUNGER_NEED_THRESHOLD and not hunger_served:
             cost += UNMET_HUNGER_ENERGY_PER_S * safe_dt
-        if _clamp(self.thirst, 0.0, 1.0) >= THIRST_NEED_THRESHOLD and self.current_action != "drink":
+        if _clamp(self.thirst, 0.0, 1.0) >= THIRST_NEED_THRESHOLD and not thirst_served:
             cost += UNMET_THIRST_ENERGY_PER_S * safe_dt
         # A rate meal lasts tens of seconds. Charging the sleep cost for that
         # whole bout exhausts the animal before the bout can end and the
@@ -2024,8 +2072,11 @@ class ChinchillaAgent(Agent):
         """Drink or eat while a penalty band is open and the brain may act.
 
         A replaced policy (the rest ablation) is left alone. Thirst spends
-        energy faster, so it wins when both bands are open. ``action_hold``
-        off keeps the per-tick body unchanged.
+        energy faster, so it wins when both bands are open and the waterer
+        can still give a sip. A dry waterer does not force drink; hunger can
+        then take eat when a bowl still has food. Empty bowls do the same
+        for drink when water remains. ``action_hold`` off keeps the per-tick
+        body unchanged.
         """
         if not self.action_hold or not self.physiology_as_policy:
             return None
@@ -2034,17 +2085,21 @@ class ChinchillaAgent(Agent):
         hunger = _clamp(self.hunger, 0.0, 1.0)
         thirst = _clamp(self.thirst, 0.0, 1.0)
         threshold = float(self.action_hold_interrupt_threshold)
-        if thirst > threshold or thirst >= THIRST_NEED_THRESHOLD:
+        water_ok = self.resources is None or self._water_is_drinkable()
+        food_ok = self.resources is None or self._food_is_edible()
+        thirst_hot = thirst > threshold or thirst >= THIRST_NEED_THRESHOLD
+        hunger_hot = hunger > threshold or hunger >= HUNGER_NEED_THRESHOLD
+        if thirst_hot and water_ok:
             return "drink"
-        if hunger > threshold or hunger >= HUNGER_NEED_THRESHOLD:
+        if hunger_hot and food_ok:
             return "eat"
         # A penalty wake stays open until availability. Keep serving that
         # meal; otherwise the animal socializes or runs the wheel while
         # sleep stays closed and the unmet-sleep cost drains energy.
         if self._wake_for_meal:
-            if self._needs_drink_action():
+            if self._needs_drink_action() and water_ok:
                 return "drink"
-            if self._needs_eat_action():
+            if self._needs_eat_action() and food_ok:
                 return "eat"
         return None
 
@@ -2144,19 +2199,31 @@ class ChinchillaAgent(Agent):
             self._travel_target = str(self.position)
 
     def _redirect_travel_for_critical_need(self) -> None:
-        """Critical thirst replaces a food walk; critical hunger replaces a drink walk."""
+        """Critical thirst replaces a food walk; a dry waterer yields to food."""
         if self._travel_action is None:
             return
         thirst = _clamp(self.thirst, 0.0, 1.0)
         hunger = _clamp(self.hunger, 0.0, 1.0)
-        if self._travel_action == "eat" and thirst >= THIRST_CRITICAL_THRESHOLD:
+        water_ok = self.resources is None or self._water_is_drinkable()
+        food_ok = self.resources is None or self._food_is_edible()
+        if self._travel_action == "eat" and thirst >= THIRST_CRITICAL_THRESHOLD and water_ok:
             self._begin_travel("drink")
             return
         if (
-            self._travel_action == "drink"
-            and hunger >= HUNGER_CRITICAL_THRESHOLD
-            and thirst < THIRST_CRITICAL_THRESHOLD
+            self._travel_action == "eat"
+            and not food_ok
+            and thirst >= THIRST_NEED_THRESHOLD
+            and water_ok
         ):
+            self._begin_travel("drink")
+            return
+        if self._travel_action != "drink" or not food_ok:
+            return
+        dry_waterer_yields_to_food = (not water_ok) and hunger >= HUNGER_NEED_THRESHOLD
+        critical_hunger_without_critical_thirst = (
+            hunger >= HUNGER_CRITICAL_THRESHOLD and thirst < THIRST_CRITICAL_THRESHOLD
+        )
+        if dry_waterer_yields_to_food or critical_hunger_without_critical_thirst:
             if not self._begin_travel("eat"):
                 self._clear_travel_goal()
 
@@ -2360,6 +2427,50 @@ class ChinchillaAgent(Agent):
         hay = _clamp(float(getattr(self.resources, "hay", 0.0) or 0.0), 0.0, 1.0)
         return max(pellets, hay)
 
+    def _food_is_edible(self) -> bool:
+        """True when at least one bowl still holds a bite above the crumb floor."""
+        return (
+            self._food_stock("food_pellets") > FOOD_BITE_STOCK_FLOOR
+            or self._food_stock("hay") > FOOD_BITE_STOCK_FLOOR
+        )
+
+    def _water_is_drinkable(self) -> bool:
+        """True when the waterer still holds a sip above the drop floor."""
+        if self.resources is None:
+            return False
+        try:
+            water = float(self.resources.water)
+        except (TypeError, ValueError):
+            return False
+        return water > WATER_SIP_STOCK_FLOOR
+
+    def _penalty_band_open(self) -> bool:
+        """True while hunger or thirst is inside the unmet-need penalty band."""
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        return hunger >= HUNGER_NEED_THRESHOLD or thirst >= THIRST_NEED_THRESHOLD
+
+    def _critical_need_open(self) -> bool:
+        """True while hunger or thirst has reached the critical lethal band.
+
+        The unmet-need band still starts at the need thresholds. Awake rest
+        is forced to zero, and empty-resource energy penalties fire, only
+        after hunger or thirst crosses the higher critical constants.
+        """
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        return hunger >= HUNGER_CRITICAL_THRESHOLD or thirst >= THIRST_CRITICAL_THRESHOLD
+
+    def _physiology_blocks_mating(self) -> bool:
+        """Critical hunger or thirst of this animal blocks mating and conception."""
+        return self._penalty_band_open()
+
+    def _physiological_resource_share(self) -> float:
+        """Satiety of this animal, independent of the shared bowl stock."""
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        return _clamp(min(1.0 - hunger, 1.0 - thirst), 0.0, 1.0)
+
     def _food_primary_source(self) -> str | None:
         if self.resources is None:
             return None
@@ -2469,13 +2580,12 @@ class ChinchillaAgent(Agent):
     def _must_wake_to_drink_or_eat(self) -> bool:
         """A penalty-band thirst or hunger ends a bout. Critical sleep still wins.
 
-        The unmet-need cost stays on during sleep (an unmet need may be
-        fatal). At 0.025 energy per second that cost reaches exhaustion
-        before thirst or hunger hit the higher critical constants, so the
-        bout yields when the penalty starts and the animal can drink or
-        eat. Process S at the sleep-death threshold still keeps the night:
-        waking there would skip recovery and die of sleep deprivation on
-        the same tick.
+        The unmet-need cost stays on during sleep. The bout yields when the
+        need band starts so the animal can drink or eat before hunger or
+        thirst reach the critical lethal drain. Critical need is past that
+        same need line, so a critical animal also wakes unless Process S is
+        already at the sleep-death threshold. Waking there would skip
+        recovery and die of sleep deprivation on the same tick.
         """
         thirst = _clamp(self.thirst, 0.0, 1.0)
         hunger = _clamp(self.hunger, 0.0, 1.0)
@@ -2552,6 +2662,11 @@ class ChinchillaAgent(Agent):
         same simulation second restored more energy when it was split into
         uneven steps. While asleep the bout itself restores energy, and a
         waking tick must not run the body.
+
+        While hunger or thirst is critical, awake rest is forced to zero on
+        this animal's own energy system so passive recovery cannot cancel
+        the lethal drain. The need band below that line still allows rest.
+        The 1/12 s slicing stays unchanged.
         """
         if self.is_sleeping or getattr(self, "autonomous_runtime", None) is None:
             return
@@ -2561,12 +2676,34 @@ class ChinchillaAgent(Agent):
         self._body_step_carry += remaining
         step = COLONY_BODY_STEP_S
         guard = 0
-        while self._body_step_carry + 1e-12 >= step:
-            self.autonomous_tick(step)
-            self._body_step_carry -= step
-            guard += 1
-            if guard >= 100000:
-                break
+        energy_system = None
+        original_update = None
+        if self._critical_need_open():
+            runtime = getattr(self, "autonomous_runtime", None)
+            energy_system = getattr(runtime, "energy_system", None) if runtime is not None else None
+            candidate = getattr(energy_system, "update", None) if energy_system is not None else None
+            if callable(candidate):
+                original_update = candidate
+
+                def _update_without_awake_rest(
+                    tick_dt: float,
+                    cognitive_load: float = 1.0,
+                    rest_time: float = 0.0,
+                    _orig=original_update,
+                ):
+                    return _orig(tick_dt, cognitive_load=cognitive_load, rest_time=0.0)
+
+                energy_system.update = _update_without_awake_rest
+        try:
+            while self._body_step_carry + 1e-12 >= step:
+                self.autonomous_tick(step)
+                self._body_step_carry -= step
+                guard += 1
+                if guard >= 100000:
+                    break
+        finally:
+            if original_update is not None and energy_system is not None:
+                energy_system.update = original_update
         if self._body_step_carry < 1e-9:
             self._body_step_carry = 0.0
 
@@ -2925,7 +3062,11 @@ class ChinchillaAgent(Agent):
         return "adult"
 
     def _is_receptive(self) -> bool:
-        return (not self._current_action_is_exclusive()) and self.stress < 0.82
+        return (
+            (not self._current_action_is_exclusive())
+            and self.stress < 0.82
+            and not self._physiology_blocks_mating()
+        )
 
     def _perception_horizon(self) -> int:
         """Zone-graph steps this animal can see.
@@ -3722,8 +3863,8 @@ class ChinchillaAgent(Agent):
                 return SocialResponse(False, self.agent_id, "low_energy")
             if self.is_pregnant:
                 return SocialResponse(False, self.agent_id, "pregnant")
-            if self.resources and resource_blocks_reproduction(self._food_availability()):
-                return SocialResponse(False, self.agent_id, "resource_stress")
+            if self._physiology_blocks_mating():
+                return SocialResponse(False, self.agent_id, "need_stress")
             self._start_pregnancy(offer.from_id)
 
         elif offer.offer_type == "chase":
@@ -3763,7 +3904,7 @@ class ChinchillaAgent(Agent):
             return False
         if not target_agent._is_receptive():
             return False
-        if self.resources and resource_blocks_reproduction(self._food_availability()):
+        if self._physiology_blocks_mating():
             return False
         return True
 
@@ -4029,10 +4170,19 @@ class ChinchillaAgent(Agent):
 
         # Bowls lose food and water only in _try_acquire_resource, when the
         # animal eats at that bowl or drinks at the waterer. An empty bowl
-        # still costs energy and affect; being awake does not sip the stock.
+        # costs energy and affect only when this animal is already critically
+        # hungry or thirsty. The need band still motivates eating and drinking
+        # and still pays the ordinary unmet-need cost. Being awake does not
+        # sip the stock.
         pellets = max(0.0, float(self.resources.food_pellets))
         hay = max(0.0, float(self.resources.hay))
-        if pellets + hay <= 0.0:
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        if (
+            hunger >= HUNGER_CRITICAL_THRESHOLD
+            and pellets <= FOOD_BITE_STOCK_FLOOR
+            and hay <= FOOD_BITE_STOCK_FLOOR
+        ):
             self._apply_affect_impulse(stress=0.02, valence=-0.02, intensity=0.5)
             # Apply direct energy penalty when food is unavailable so that
             # resource scarcity affects physiology (can lead to death).
@@ -4042,7 +4192,7 @@ class ChinchillaAgent(Agent):
             except Exception:
                 pass
 
-        if float(self.resources.water) <= 0.0:
+        if thirst >= THIRST_CRITICAL_THRESHOLD and float(self.resources.water) <= WATER_SIP_STOCK_FLOOR:
             self._apply_affect_impulse(stress=0.02, intensity=0.4)
             try:
                 penalty = WATER_MISSING_ENERGY_PENALTY_PER_S * float(RESOURCE_CONSUMPTION_MULTIPLIER)
@@ -4090,7 +4240,7 @@ class ChinchillaAgent(Agent):
             neuromod = getattr(self, "neuromodulators", None)
             cortisol = _coerce_finite(getattr(neuromod, "cortisol", 0.0))
             lived_steps = int(getattr(self, "lived_steps", 0) or 0)
-            resource_share = _coerce_finite(self._food_availability())
+            resource_share = _coerce_finite(self._physiological_resource_share())
         except (TypeError, ValueError, AttributeError, ArithmeticError, RuntimeError) as exc:
             logger.warning(
                 "reproductive update inputs unreadable for agent %s: %s",
@@ -4636,7 +4786,7 @@ class ChinchillaAgent(Agent):
             # The bite comes from the bowl underfoot. 0.05 is that bowl's
             # stock, not the sum, and the other bowl is not a backup.
             here = self._food_source_here()
-            if here is not None and self._food_stock(here) > 0.05:
+            if here is not None and self._food_stock(here) > FOOD_BITE_STOCK_FLOOR:
                 scale = self._hold_consumption_scale()
                 bite = 0.003 * RESOURCE_CONSUMPTION_MULTIPLIER * scale
                 if bite <= 1e-15:
@@ -4650,6 +4800,7 @@ class ChinchillaAgent(Agent):
                     return False
                 self.hunger = _clamp(self.hunger - (EAT_RELIEF * scale), 0.0, 1.0)
                 self._meal_relieved_this_second = True
+                self._food_acquired_this_tick = True
                 return True
             # On the way to a bowl that still has food. A path, not a refusal,
             # so the "no food" impulse stays off.
@@ -4668,7 +4819,7 @@ class ChinchillaAgent(Agent):
                 return False
             if str(self.position) != "waterer":
                 return False
-            if self.resources.water > 0.02:
+            if self.resources.water > WATER_SIP_STOCK_FLOOR:
                 scale = self._hold_consumption_scale()
                 bite = 0.003 * RESOURCE_CONSUMPTION_MULTIPLIER * scale
                 if bite <= 1e-15:
@@ -4679,6 +4830,7 @@ class ChinchillaAgent(Agent):
                 )
                 self.thirst = _clamp(self.thirst - (DRINK_RELIEF * scale), 0.0, 1.0)
                 self._meal_relieved_this_second = True
+                self._water_acquired_this_tick = True
                 return True
             self._apply_affect_impulse(stress=0.1, valence=-0.1, intensity=0.6)
             return False
