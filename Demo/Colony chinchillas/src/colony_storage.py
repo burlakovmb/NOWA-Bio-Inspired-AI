@@ -205,7 +205,8 @@ class ColonyStorage:
 
     def _deserialize_scent_marks(self, payload: object) -> list[dict[str, Any]]:
         """Active zone marks. Missing or malformed payloads load as an empty list."""
-        return self._serialize_scent_marks(payload if isinstance(payload, list) else [])
+        marks = self._serialize_scent_marks(payload if isinstance(payload, list) else [])
+        return [item for item in marks if float(item.get("strength", 0.0)) > 0.0]
 
     def _deserialize_resources(self, payload: dict[str, Any]) -> SharedResources:
         return SharedResources(

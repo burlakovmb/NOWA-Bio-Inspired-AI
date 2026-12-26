@@ -26,7 +26,7 @@ The perception category `"distant"` is no longer produced by `_perceive`.
 
 **Perception.** `_perceive_contact_calls` / `_audible_contact_calls`, keyed by `event_id`. Sleep attenuates the impulse by `CONTACT_CALL_SLEEP_HEARING_GAIN` (0.35). A known caller is stronger than a stranger; familiarity scales the impulse; a bonded neighbour other than the caller applies the same social buffer as an alarm (`_alarm_social_buffer`).
 
-**No double count.** If `sender_id` is already among this tick's direct `perceived_others`, the affect impulse is skipped. The same `event_id` is not applied twice. Knowledge of a known sender (`last_seen_position`, `last_seen_time = sim_time`) is still updated.
+**No double count.** One contact-call bout (`event_id`) applies the soothing affect impulse exactly once per listener (`_contact_heard[sender_id] == event_id`), regardless of how many ticks the bout stays audible. Direct sight (`perceived_others`) does not apply a soothing impulse. Scent marks apply a zero direct affect impulse, so a scent mark + chirp + sight never stack several soothing impulses. If `sender_id` is already among this tick's direct `perceived_others`, do not overwrite the fresher knowledge from direct sight and do not duplicate the `perceived_others` entry, but do apply the one-time mild soothing chirp impulse (scaled by familiarity, social buffer, and `CONTACT_CALL_SLEEP_HEARING_GAIN` while asleep). If this tick the listener already received a soothing impulse from this same `sender_id` or this `event_id`, do not apply it a second time. Knowledge of a known sender (`last_seen_position`, `last_seen_time = sim_time`) is updated from the chirp only when direct sight this tick did not already refresh it.
 
 **Effect.** A mild soothing impulse: small negative stress and a small positive valence. Saved as optional `runtime.contact_call`.
 
@@ -44,7 +44,7 @@ The perception category `"distant"` is no longer produced by `_perceive`.
 
 **Perception.** Other animals' marks in the current zone, above the floor. Sleeping animals do not smell. **No affect impulse.** A mark updates knowledge of recent presence when it is newer than `last_seen_time` and does not overwrite a fresher direct sighting. Heard marks are listed on `perceived_scent_marks` and add a small `_social_policy_bias`.
 
-Saved as optional colony-level `scent_marks`. Missing or malformed entries load as an empty list. `schema_version` stays 1.
+Saved as optional colony-level `scent_marks`. Missing or malformed entries, including `strength <= 0`, are dropped on load. `schema_version` stays 1.
 
 ---
 

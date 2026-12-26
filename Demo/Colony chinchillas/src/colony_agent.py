@@ -188,8 +188,8 @@ FEAR_CONTAGION_RECOVERY_TAU_S = 120.0
 # 0.25 s tick cannot retrigger and every neighbour of that bout hears it once.
 CONTACT_CALL_REFRACTORY_S = 8.0
 CONTACT_CALL_AUDIBLE_S = 2.0
-# Mild soothing. Smaller than a bark, and skipped when the sender was already
-# seen this tick so sight and the chirp are not counted twice.
+# Mild soothing. Smaller than a bark. Sight does not apply this impulse, so a
+# heard bout still soothes once even when the sender is already in view.
 CONTACT_CALL_KNOWN_STRESS = -0.06
 CONTACT_CALL_UNKNOWN_STRESS = -0.03
 CONTACT_CALL_KNOWN_VALENCE = 0.04
@@ -3259,12 +3259,11 @@ class ChinchillaAgent(Agent):
             self._contact_heard[sender_id] = event_id
             self._contact_heard_this_tick = True
             known = self.knowledge.get(other.agent_id)
-            if known is not None:
+            # Direct sight this tick already refreshed knowledge; do not overwrite it.
+            if known is not None and sender_id not in seen_ids:
                 known.last_seen_position = other_position
                 known.last_seen_time = now
-            # Sight or contact this tick already delivered the sender; do not add a second impulse.
-            if sender_id in seen_ids:
-                continue
+            # Sight does not soothe. One bout still applies its impulse once.
             base_stress = CONTACT_CALL_KNOWN_STRESS if known is not None else CONTACT_CALL_UNKNOWN_STRESS
             base_valence = CONTACT_CALL_KNOWN_VALENCE if known is not None else CONTACT_CALL_UNKNOWN_VALENCE
             scale = 1.0
