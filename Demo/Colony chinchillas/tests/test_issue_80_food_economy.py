@@ -9,10 +9,12 @@ from colony_agent import (
     EAT_RELIEF,
     HUNGER_ACCUMULATION_PER_S,
     HUNGER_AVAILABILITY_THRESHOLD,
+    HUNGER_CRITICAL_THRESHOLD,
     HUNGER_NEED_THRESHOLD,
     RESOURCE_MISSING_ENERGY_PENALTY_PER_S,
     THIRST_ACCUMULATION_PER_S,
     THIRST_AVAILABILITY_THRESHOLD,
+    THIRST_CRITICAL_THRESHOLD,
     THIRST_NEED_THRESHOLD,
     WATER_MISSING_ENERGY_PENALTY_PER_S,
     ChinchillaAgent,
@@ -222,8 +224,8 @@ def test_empty_bowls_still_cost_energy_and_are_not_sipped() -> None:
     agent = _quiet("M", 86)
     agent.resources = SharedResources(food_pellets=0.0, hay=0.0, water=0.0)
     agent.colony = [agent]
-    agent.hunger = HUNGER_NEED_THRESHOLD
-    agent.thirst = THIRST_NEED_THRESHOLD
+    agent.hunger = HUNGER_CRITICAL_THRESHOLD
+    agent.thirst = THIRST_CRITICAL_THRESHOLD
     agent.energy = 0.8
     agent.current_action = "explore"
     agent.is_sleeping = False
@@ -236,8 +238,28 @@ def test_empty_bowls_still_cost_energy_and_are_not_sipped() -> None:
     assert agent.resources.hay == 0.0
     assert agent.resources.water == 0.0
     assert agent.energy == pytest.approx(0.8 - food_penalty - water_penalty)
-    assert agent.hunger == pytest.approx(HUNGER_NEED_THRESHOLD + HUNGER_ACCUMULATION_PER_S)
-    assert agent.thirst == pytest.approx(THIRST_NEED_THRESHOLD + THIRST_ACCUMULATION_PER_S)
+    assert agent.hunger == pytest.approx(HUNGER_CRITICAL_THRESHOLD + HUNGER_ACCUMULATION_PER_S)
+    assert agent.thirst == pytest.approx(THIRST_CRITICAL_THRESHOLD + THIRST_ACCUMULATION_PER_S)
+
+
+def test_need_band_does_not_charge_empty_bowl_penalty() -> None:
+    agent = _quiet("F", 89)
+    agent.resources = SharedResources(food_pellets=0.0, hay=0.0, water=0.0)
+    agent.colony = [agent]
+    agent.hunger = (HUNGER_NEED_THRESHOLD + HUNGER_CRITICAL_THRESHOLD) / 2.0
+    agent.thirst = (THIRST_NEED_THRESHOLD + THIRST_CRITICAL_THRESHOLD) / 2.0
+    agent.energy = 0.8
+    agent.current_action = "explore"
+    agent.is_sleeping = False
+
+    agent._resource_metabolism_step(1.0)
+
+    assert HUNGER_NEED_THRESHOLD <= agent.hunger < HUNGER_CRITICAL_THRESHOLD
+    assert THIRST_NEED_THRESHOLD <= agent.thirst < THIRST_CRITICAL_THRESHOLD
+    assert agent.resources.food_pellets == 0.0
+    assert agent.resources.hay == 0.0
+    assert agent.resources.water == 0.0
+    assert agent.energy == pytest.approx(0.8)
 
 
 def test_sated_animal_does_not_pay_empty_bowl_penalty() -> None:

@@ -2450,6 +2450,17 @@ class ChinchillaAgent(Agent):
         thirst = _clamp(self.thirst, 0.0, 1.0)
         return hunger >= HUNGER_NEED_THRESHOLD or thirst >= THIRST_NEED_THRESHOLD
 
+    def _critical_need_open(self) -> bool:
+        """True while hunger or thirst has reached the critical lethal band.
+
+        The unmet-need band still starts at the need thresholds. Awake rest
+        is forced to zero, and empty-resource energy penalties fire, only
+        after hunger or thirst crosses the higher critical constants.
+        """
+        hunger = _clamp(self.hunger, 0.0, 1.0)
+        thirst = _clamp(self.thirst, 0.0, 1.0)
+        return hunger >= HUNGER_CRITICAL_THRESHOLD or thirst >= THIRST_CRITICAL_THRESHOLD
+
     def _physiology_blocks_mating(self) -> bool:
         """Critical hunger or thirst of this animal blocks mating and conception."""
         return self._penalty_band_open()
@@ -2569,13 +2580,12 @@ class ChinchillaAgent(Agent):
     def _must_wake_to_drink_or_eat(self) -> bool:
         """A penalty-band thirst or hunger ends a bout. Critical sleep still wins.
 
-        The unmet-need cost stays on during sleep (an unmet need may be
-        fatal). At 0.025 energy per second that cost reaches exhaustion
-        before thirst or hunger hit the higher critical constants, so the
-        bout yields when the penalty starts and the animal can drink or
-        eat. Process S at the sleep-death threshold still keeps the night:
-        waking there would skip recovery and die of sleep deprivation on
-        the same tick.
+        The unmet-need cost stays on during sleep. The bout yields when the
+        need band starts so the animal can drink or eat before hunger or
+        thirst reach the critical lethal drain. Critical need is past that
+        same need line, so a critical animal also wakes unless Process S is
+        already at the sleep-death threshold. Waking there would skip
+        recovery and die of sleep deprivation on the same tick.
         """
         thirst = _clamp(self.thirst, 0.0, 1.0)
         hunger = _clamp(self.hunger, 0.0, 1.0)
@@ -2653,9 +2663,10 @@ class ChinchillaAgent(Agent):
         uneven steps. While asleep the bout itself restores energy, and a
         waking tick must not run the body.
 
-        While a hunger or thirst penalty band is open, awake rest is forced
-        to zero on this animal's own energy system so passive recovery cannot
-        cancel the unmet-need cost. The 1/12 s slicing stays unchanged.
+        While hunger or thirst is critical, awake rest is forced to zero on
+        this animal's own energy system so passive recovery cannot cancel
+        the lethal drain. The need band below that line still allows rest.
+        The 1/12 s slicing stays unchanged.
         """
         if self.is_sleeping or getattr(self, "autonomous_runtime", None) is None:
             return
@@ -2667,7 +2678,7 @@ class ChinchillaAgent(Agent):
         guard = 0
         energy_system = None
         original_update = None
-        if self._penalty_band_open():
+        if self._critical_need_open():
             runtime = getattr(self, "autonomous_runtime", None)
             energy_system = getattr(runtime, "energy_system", None) if runtime is not None else None
             candidate = getattr(energy_system, "update", None) if energy_system is not None else None
@@ -4159,14 +4170,16 @@ class ChinchillaAgent(Agent):
 
         # Bowls lose food and water only in _try_acquire_resource, when the
         # animal eats at that bowl or drinks at the waterer. An empty bowl
-        # costs energy and affect only when this animal is already hungry or
-        # thirsty. Being awake does not sip the stock.
+        # costs energy and affect only when this animal is already critically
+        # hungry or thirsty. The need band still motivates eating and drinking
+        # and still pays the ordinary unmet-need cost. Being awake does not
+        # sip the stock.
         pellets = max(0.0, float(self.resources.food_pellets))
         hay = max(0.0, float(self.resources.hay))
         hunger = _clamp(self.hunger, 0.0, 1.0)
         thirst = _clamp(self.thirst, 0.0, 1.0)
         if (
-            hunger >= HUNGER_NEED_THRESHOLD
+            hunger >= HUNGER_CRITICAL_THRESHOLD
             and pellets <= FOOD_BITE_STOCK_FLOOR
             and hay <= FOOD_BITE_STOCK_FLOOR
         ):
@@ -4179,7 +4192,7 @@ class ChinchillaAgent(Agent):
             except Exception:
                 pass
 
-        if thirst >= THIRST_NEED_THRESHOLD and float(self.resources.water) <= WATER_SIP_STOCK_FLOOR:
+        if thirst >= THIRST_CRITICAL_THRESHOLD and float(self.resources.water) <= WATER_SIP_STOCK_FLOOR:
             self._apply_affect_impulse(stress=0.02, intensity=0.4)
             try:
                 penalty = WATER_MISSING_ENERGY_PENALTY_PER_S * float(RESOURCE_CONSUMPTION_MULTIPLIER)

@@ -8,9 +8,13 @@ import pytest
 
 from agent_knowledge import KnownAgent
 from colony_agent import (
+    COLONY_BODY_STEP_S,
     FOOD_BITE_STOCK_FLOOR,
+    HUNGER_CRITICAL_THRESHOLD,
     HUNGER_NEED_THRESHOLD,
     RESOURCE_MISSING_ENERGY_PENALTY_PER_S,
+    SLEEP_CRITICAL_THRESHOLD,
+    THIRST_CRITICAL_THRESHOLD,
     THIRST_NEED_THRESHOLD,
     WATER_MISSING_ENERGY_PENALTY_PER_S,
     WATER_SIP_STOCK_FLOOR,
@@ -41,8 +45,8 @@ def test_crumb_and_drop_floors_still_charge_missing_resource_penalties() -> None
         water=0.016,
     )
     agent.colony = [agent]
-    agent.hunger = HUNGER_NEED_THRESHOLD
-    agent.thirst = THIRST_NEED_THRESHOLD
+    agent.hunger = HUNGER_CRITICAL_THRESHOLD
+    agent.thirst = THIRST_CRITICAL_THRESHOLD
     agent.energy = 0.80
     agent.current_action = "explore"
     agent.is_sleeping = False
@@ -57,6 +61,30 @@ def test_crumb_and_drop_floors_still_charge_missing_resource_penalties() -> None
     assert 0.046 <= FOOD_BITE_STOCK_FLOOR
     assert 0.016 <= WATER_SIP_STOCK_FLOOR
     assert agent.energy == pytest.approx(0.80 - food_penalty - water_penalty)
+
+
+def test_need_band_skips_empty_resource_penalties_at_the_floors() -> None:
+    agent = _quiet("F", 117)
+    agent.resources = SharedResources(
+        food_pellets=0.046,
+        hay=0.046,
+        water=0.016,
+    )
+    agent.colony = [agent]
+    agent.hunger = (HUNGER_NEED_THRESHOLD + HUNGER_CRITICAL_THRESHOLD) / 2.0
+    agent.thirst = (THIRST_NEED_THRESHOLD + THIRST_CRITICAL_THRESHOLD) / 2.0
+    agent.energy = 0.80
+    agent.current_action = "explore"
+    agent.is_sleeping = False
+
+    agent._resource_metabolism_step(1.0)
+
+    assert HUNGER_NEED_THRESHOLD <= agent.hunger < HUNGER_CRITICAL_THRESHOLD
+    assert THIRST_NEED_THRESHOLD <= agent.thirst < THIRST_CRITICAL_THRESHOLD
+    assert agent.resources.food_pellets == pytest.approx(0.046)
+    assert agent.resources.hay == pytest.approx(0.046)
+    assert agent.resources.water == pytest.approx(0.016)
+    assert agent.energy == pytest.approx(0.80)
 
 
 def test_sated_animal_skips_empty_resource_penalties_at_the_floors() -> None:
@@ -113,7 +141,31 @@ def test_empty_bowls_do_not_waive_hunger_cost_for_a_failed_eat() -> None:
     assert agent.energy == pytest.approx(0.80 - 0.020)
 
 
-def test_penalty_band_blocks_awake_rest_recovery() -> None:
+def _rest_times_during_body_step(agent: ChinchillaAgent) -> list[float]:
+    runtime = agent.init_autonomous_runtime()
+    assert runtime is not None
+    energy_system = runtime.energy_system
+    original = energy_system.update
+    seen: list[float] = []
+
+    def _record(
+        tick_dt: float,
+        cognitive_load: float = 1.0,
+        rest_time: float = 0.0,
+        _orig=original,
+    ):
+        seen.append(float(rest_time))
+        return _orig(tick_dt, cognitive_load=cognitive_load, rest_time=rest_time)
+
+    energy_system.update = _record
+    try:
+        agent._advance_autonomous_body(COLONY_BODY_STEP_S)
+    finally:
+        energy_system.update = original
+    return seen
+
+
+def test_critical_need_blocks_awake_rest_recovery() -> None:
     runner = SimulationRunner(seed=3, allow_births=False)
     runner._refill_enabled = False
     agent = _quiet("F", 113)
@@ -123,9 +175,14 @@ def test_penalty_band_blocks_awake_rest_recovery() -> None:
     runner.resources.hay = 0.40
     agent.hunger = 0.30
     agent.thirst = 0.90
-    agent.energy = 0.70
     agent.is_sleeping = False
+    agent.init_autonomous_runtime()
+    agent.energy = 0.70
     start = float(agent.energy)
+
+    rest_times = _rest_times_during_body_step(agent)
+    assert rest_times
+    assert all(rest == 0.0 for rest in rest_times)
 
     for _ in range(24):
         runner.tick(0.5)
@@ -133,6 +190,25 @@ def test_penalty_band_blocks_awake_rest_recovery() -> None:
 
     assert float(agent.energy) < start - 0.05
     assert float(agent.energy) < 0.70
+
+
+def test_need_band_does_not_force_awake_rest_to_zero() -> None:
+    agent = _quiet("M", 118)
+    agent.resources = SharedResources(food_pellets=0.70, hay=0.40, water=0.016)
+    agent.colony = [agent]
+    agent.hunger = 0.30
+    agent.thirst = (THIRST_NEED_THRESHOLD + THIRST_CRITICAL_THRESHOLD) / 2.0
+    agent.is_sleeping = False
+    agent.current_action = "explore"
+    agent.init_autonomous_runtime()
+    agent.energy = 0.70
+
+    assert THIRST_NEED_THRESHOLD <= agent.thirst < THIRST_CRITICAL_THRESHOLD
+    assert agent._penalty_band_open() is True
+    assert agent._critical_need_open() is False
+    rest_times = _rest_times_during_body_step(agent)
+    assert rest_times
+    assert any(rest > 0.0 for rest in rest_times)
 
 
 def test_animal_without_drinkable_water_loses_energy_and_dies() -> None:
@@ -159,6 +235,50 @@ def test_animal_without_drinkable_water_loses_energy_and_dies() -> None:
     assert lowest < start
     assert agent.mortality_system.is_dead()
     assert agent.mortality_system.cause_of_death == "exhaustion"
+
+
+def test_need_band_thirst_without_water_survives_the_old_lethal_window() -> None:
+    runner = SimulationRunner(seed=8, allow_births=False)
+    runner._refill_enabled = False
+    agent = _quiet("F", 119)
+    runner.add_agent(agent)
+    runner.resources.water = 0.016
+    runner.resources.food_pellets = 0.80
+    runner.resources.hay = 0.80
+    agent.hunger = 0.40
+    agent.thirst = 0.64
+    agent.energy = 0.95
+    agent.is_sleeping = False
+
+    for _ in range(30):
+        runner.tick(0.5)
+        runner.resources.water = min(float(runner.resources.water), 0.016)
+        agent.thirst = min(float(agent.thirst), 0.70)
+
+    assert agent.thirst < THIRST_CRITICAL_THRESHOLD
+    assert not agent.mortality_system.is_dead()
+    assert float(agent.energy) > 0.50
+
+
+def test_critical_thirst_wakes_unless_sleep_is_critical() -> None:
+    agent = _quiet("F", 120)
+    agent.resources = SharedResources()
+    agent.colony = [agent]
+    agent.hunger = 0.20
+    agent.thirst = THIRST_CRITICAL_THRESHOLD
+    agent.is_sleeping = True
+    agent._sleep_entered_by_need = True
+    agent.current_action = "sleep"
+    agent.wakefulness.wakefulness = 0.75
+    assert agent.wakefulness.wakefulness < SLEEP_CRITICAL_THRESHOLD
+    assert agent._must_wake_to_drink_or_eat() is True
+
+    agent.hunger = HUNGER_CRITICAL_THRESHOLD
+    agent.thirst = 0.20
+    assert agent._must_wake_to_drink_or_eat() is True
+
+    agent.wakefulness.wakefulness = SLEEP_CRITICAL_THRESHOLD
+    assert agent._must_wake_to_drink_or_eat() is False
 
 
 def test_critical_thirst_at_dry_waterer_switches_to_eat_when_food_remains() -> None:
