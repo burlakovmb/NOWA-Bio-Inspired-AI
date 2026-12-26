@@ -49,7 +49,7 @@ The core does not choose when to sleep or how fast simulated time runs.
 
 **Learning guard** (`src/learning_guard.py`): `NOWA_STRICT_LEARNING=1` (core tests) raises `WakingLearningError` on stable writes while awake; otherwise the write is skipped with a one-time log. `stable_fingerprint(agent)` hashes category-A parameters; `labile_snapshot(agent)` materializes labile offsets at `_host_clock_s`.
 
-**Error guard** (`src/error_guard.py`): `NOWA_STRICT_ERRORS=1` (core tests) raises an error that takes away a learning step; otherwise the log `nowa.errors` names the lost part once per place and exception type, and the step goes on. See [issue-15-learning-errors.en.md](specs/issue-15-learning-errors.en.md).
+**Error guard** (`src/error_guard.py`): `NOWA_STRICT_ERRORS=1` (core tests) raises an error that takes away a learning step; otherwise the log `nowa.errors` names the lost part once per place and exception type, and the step goes on. An input of the host that is `NaN` or infinite is reported the same way: `NaN` has no influence, an infinite signal counts as the largest one. See [issue-15-learning-errors.en.md](specs/issue-15-learning-errors.en.md), [issue-15-host-inputs.en.md](specs/issue-15-host-inputs.en.md).
 
 Narrative: [Docs/architecture/two-tier-plasticity.en.md](../Docs/architecture/two-tier-plasticity.en.md), [SLEEP.en.md](SLEEP.en.md).
 

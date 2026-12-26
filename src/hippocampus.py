@@ -9,6 +9,7 @@ import sys
 import time
 from typing import Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
+from error_guard import finite_input
 from experience import (
     Event,
     EventType,
@@ -1220,6 +1221,8 @@ class NOWAHippocampus:
         reward: float = 0.0,
         encoding_strength: float = None,
     ) -> Experience:
+        if isinstance(reward, float):
+            reward = finite_input(reward, "Episode reward", 0.0, -1.0, 1.0)
         self._ensure_signature_store()
         self._apply_decay()
 

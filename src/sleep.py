@@ -944,7 +944,7 @@ class SleepManager:
                     try:
                         background = dict(snap() or {})
                     except Exception:
-                        background = {}
+                        report_error("Sleep background", "the affective background in the affect of this cycle")
                 axes = dict(getattr(space, "axes", {}) or {})
                 space.step(
                     external_impulses=[],
