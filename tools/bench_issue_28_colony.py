@@ -18,8 +18,8 @@ the seed, is scared (a stress impulse of 0.8): the colony has no predator, so th
   the core's decay partly follows the wall clock, so it differs in the last digits between runs.
 
 Randomness is seeded the same way on any tree: the module-level ``random`` (which the NOWA core samples actions
-from, issue #14, and which the old tick shuffled), each animal's ``rng_seed``, and the runner's ``seed`` where the
-runner takes one.
+from, issue #14, and which the old tick shuffled), each animal's ``rng_seed``, the runner's ``seed`` where the
+runner takes one, and a founder genome drawn the same way as the GUI (``GenomeVector.random``).
 """
 
 from __future__ import annotations
@@ -41,6 +41,7 @@ for path in (ROOT / "src", ROOT / "Demo" / "Colony chinchillas" / "src"):
         sys.path.insert(0, str(path))
 
 from colony_agent import ChinchillaAgent  # noqa: E402
+from genome import GenomeVector  # noqa: E402
 from sensor_system import is_same_or_adjacent  # noqa: E402
 from simulation_runner import SimulationRunner  # noqa: E402
 
@@ -75,9 +76,13 @@ def _run(seed: int, animals: int, minutes: float, folder: str, clock: list) -> d
     if "seed" in inspect.signature(SimulationRunner.__init__).parameters:
         kwargs["seed"] = seed
     runner = SimulationRunner(**kwargs)
+    genome_rng = random.Random(seed)
     for index in range(animals):
         animal = ChinchillaAgent(
-            sex="F" if index % 2 == 0 else "M", agent_id=f"s{seed}-a{index:02d}", rng_seed=seed * 1000 + index
+            sex="F" if index % 2 == 0 else "M",
+            agent_id=f"s{seed}-a{index:02d}",
+            rng_seed=seed * 1000 + index,
+            genome=GenomeVector.random(genome_rng),
         )
         runner.add_agent(animal)
 

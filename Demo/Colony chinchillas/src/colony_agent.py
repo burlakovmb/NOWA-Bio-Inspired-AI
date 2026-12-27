@@ -667,6 +667,14 @@ class ChinchillaAgent(Agent):
                     )
             except Exception:
                 pass
+        else:
+            # Sleep recovery lives on the autonomous runtime. A missing
+            # genome stays missing: do not invent genes, only the default body.
+            try:
+                with initializing():
+                    self.init_autonomous_runtime()
+            except Exception:
+                pass
         self._anchor_alarm_stress()
 
     @property
@@ -4712,6 +4720,12 @@ class ChinchillaAgent(Agent):
                 from agent_factory import AgentFactory as LocalAgentFactory
 
                 with initializing():
+                    # Constructor already built a default runtime because the
+                    # kit is born before recombination. Drop it so genome
+                    # thresholds initialize a fresh body, as before.
+                    drop_runtime = getattr(self, "_drop_autonomous_runtime", None)
+                    if callable(drop_runtime):
+                        drop_runtime()
                     LocalAgentFactory(
                         LocalAgentConfig(actions=list(self.base_abilities))
                     )._apply_genome_to_agent(
