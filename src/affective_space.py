@@ -175,6 +175,7 @@ def _clamp(value: Any, min_v: float, max_v: float) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Affect number", "a number of the affective space: it counts as 0")
         v = 0.0
     if v != v:  # NaN is no signal; min() would make the largest one of it
         v = 0.0
@@ -267,6 +268,7 @@ def _uniform_value(value: Any) -> Optional[float]:
     try:
         return float(value)
     except Exception:
+        report_error("Affect parameter", "a parameter of the affective space: its default is used")
         return None
 
 
@@ -1119,10 +1121,7 @@ class AffectiveSpace:
             return 1.0, 1.0, 1.0
         values: List[float] = []
         for value in (background or {}).values():
-            try:
-                values.append(_clamp(value, 0.0, 1.0))
-            except Exception:
-                continue
+            values.append(_clamp(value, 0.0, 1.0))
         if not values:
             return 1.0, 1.0, 1.0
         level = sum(values) / float(len(values))

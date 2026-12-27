@@ -68,9 +68,12 @@ DEFAULT_PHYSIOLOGY_LOADS: Dict[str, float] = {
 
 
 def _f(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("Organism number", f"a number of the autonomous life: {default} is used")
         return float(default)
 
 
@@ -532,6 +535,8 @@ class InternalSimulationLoop:
                     "internal_affect_apply_failed",
                     {"reason": "exception", "error": str(err)},
                 )
+            else:
+                report_error("Organism imagined impulse", "the affect of an imagined outcome")
             return False
         return False
 
@@ -899,6 +904,8 @@ class InternalSimulationLoop:
                     "internal_decision_eval_failed",
                     {"reason": "exception", "error": str(err)},
                 )
+            else:
+                report_error("Organism evaluator", "the judgement of the evaluator on an imagined choice")
 
         return heuristic_score, decision
 
@@ -1391,16 +1398,10 @@ class AutonomousOrganismAgent:
                 credit = 0.0
             if credit > 0.0:
                 if credit + 1e-8 >= dt_v:
-                    try:
-                        core.affect_time_credit_s = max(0.0, credit - dt_v)
-                    except Exception:
-                        pass
+                    core.affect_time_credit_s = max(0.0, credit - dt_v)
                     return
                 dt_v = dt_v - credit
-                try:
-                    core.affect_time_credit_s = 0.0
-                except Exception:
-                    pass
+                core.affect_time_credit_s = 0.0
             if dt_v <= 1e-12:
                 return
             core.step(

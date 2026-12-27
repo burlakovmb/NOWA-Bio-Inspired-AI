@@ -61,7 +61,7 @@ def accepted_kwargs(func: Callable[..., Any], kwargs: Mapping[str, Any]) -> Dict
     return {name: value for name, value in kwargs.items() if name in names}
 
 
-def accepts_call(func: Callable[..., Any], *args: Any, **kwargs: Any) -> bool:
+def accepts_call(func: Callable[..., Any], /, *args: Any, **kwargs: Any) -> bool:
     """True when ``func(*args, **kwargs)`` fits the signature of ``func``, or the signature cannot be read."""
     try:
         signature = inspect.signature(func)

@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from emotional_memory_narratives import EmotionalMemoryNarrativesLayer
+from error_guard import report_error
 from semantic_emotions import SemanticEmotionsLayer
 
 
@@ -19,6 +20,7 @@ def _clamp(value: float, min_v: float = 0.0, max_v: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Expectation number", "a number of the emotional expectations: it counts as 0")
         v = 0.0
     return max(min_v, min(max_v, v))
 
@@ -218,6 +220,7 @@ class EmotionalExpectationsLayer:
         try:
             return list(getattr(semantic_emotions, "snapshot", lambda: [])())
         except Exception:
+            report_error("Expectation emotions", "the active emotions in the expectations")
             return []
 
     def _extract_memory(
@@ -234,10 +237,12 @@ class EmotionalExpectationsLayer:
             else:
                 episodes = list(getattr(memory_layer, "episodes", []) or [])
         except Exception:
+            report_error("Expectation episodes", "the current emotional episode in the expectations")
             episodes = list(getattr(memory_layer, "episodes", []) or [])
         try:
             patterns = list(getattr(memory_layer, "patterns", []) or [])
         except Exception:
+            report_error("Expectation patterns", "the emotional patterns in the expectations")
             patterns = []
         return episodes, patterns
 
@@ -262,6 +267,7 @@ class EmotionalExpectationsLayer:
                     if name:
                         emotions.add(name)
             except Exception:
+                report_error("Expectation emotion", "an active emotion in the expectations")
                 continue
         return emotions
 
@@ -277,6 +283,7 @@ class EmotionalExpectationsLayer:
         try:
             end_ts = float(episode.get("end_ts", episode.get("last_ts", now_ts)))
         except Exception:
+            report_error("Expectation episode time", "the age of an emotional episode: it counts as new")
             end_ts = now_ts
         age = max(0.0, float(now_ts) - end_ts)
         if half_life <= 0.0:
@@ -302,6 +309,7 @@ class EmotionalExpectationsLayer:
             end_ts = float(episode.get("end_ts", episode.get("last_ts", now_ts)))
             mid_ts = (start_ts + end_ts) / 2.0
         except Exception:
+            report_error("Expectation episode time", "the age of an emotional episode: it counts as new")
             mid_ts = now_ts
         rel = (mid_ts - creation_ts) / float(agent_lifetime)
         return _clamp(rel, 0.0, 1.0)
@@ -393,6 +401,7 @@ class EmotionalExpectationsLayer:
                 end_ts = float(ep.get("end_ts", ep.get("last_ts", now_ts)))
                 mid_ts = (start_ts + end_ts) / 2.0
             except Exception:
+                report_error("Expectation episode time", "the age of an emotional episode: it counts as new")
                 mid_ts = now_ts
 
             rel = self._relative_position(0, 1, {"start_ts": mid_ts, "end_ts": mid_ts}, now_ts, agent_lifetime)
@@ -438,6 +447,7 @@ class EmotionalExpectationsLayer:
             try:
                 dominant_inertia = float(patterns[0].get("inertia", 0.0))
             except Exception:
+                report_error("Expectation inertia", "the inertia of the strongest pattern in the outlook")
                 dominant_inertia = 0.0
 
         dominants = []

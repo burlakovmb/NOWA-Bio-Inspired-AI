@@ -17,11 +17,16 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
+from error_guard import report_error
+
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("Regulation number", f"a number of the emotional regulation: {default} is used")
         return float(default)
 
 
@@ -350,7 +355,7 @@ class EmotionalRegulationLayer:
         try:
             neuromodulators.timestamp = time.time()
         except Exception:
-            pass
+            report_error("Regulation time stamp", "the time of the change of the neuromodulators")
         return applied
 
     def _compute_modulation_factors(self) -> Dict[str, float]:
@@ -530,12 +535,12 @@ class EmotionalRegulationLayer:
         try:
             self.valence = _clamp(axes.get("valence", self.valence), -1.0, 1.0)
         except Exception:
-            pass
+            report_error("Regulation valence", "the current valence in the regulation")
         try:
             arousal = float(axes.get("arousal", 0.0))
             self.arousal = _clamp((arousal + 1.0) / 2.0, 0.0, 1.0)
         except Exception:
-            pass
+            report_error("Regulation arousal", "the current arousal in the regulation")
 
     def emit_internal_impulse(self) -> Dict[str, float]:
         """Small internal impulse from regulation state (not a parallel VAD canon)."""

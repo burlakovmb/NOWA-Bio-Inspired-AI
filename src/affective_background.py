@@ -12,11 +12,14 @@ import random
 from dataclasses import dataclass, field
 from typing import Dict, Iterable, Optional, Any
 
+from error_guard import report_error
+
 
 def _clamp(value: float, min_v: float = 0.0, max_v: float = 1.0) -> float:
     try:
         v = float(value)
     except Exception:
+        report_error("Background number", "a number of the affective background: it counts as 0")
         v = 0.0
     return max(min_v, min(max_v, v))
 
@@ -129,6 +132,7 @@ class AffectiveBackgroundField:
                 if trace_type:
                     trace_dict[str(trace_type)] = float(intensity or 0.0)
             except Exception:
+                report_error("Background trace", "a trace in the affective background")
                 continue
         return self.update(trace_dict, wakefulness, lifetime_progress, time_elapsed=time_elapsed)
 
@@ -163,6 +167,7 @@ class AffectiveBackgroundField:
             try:
                 inst.background[str(k)] = _clamp(float(v), 0.0, 1.0)
             except Exception:
+                report_error("Background restore", "a part of the saved affective background")
                 continue
         return inst
 

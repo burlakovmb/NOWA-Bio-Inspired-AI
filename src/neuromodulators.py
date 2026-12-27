@@ -2,7 +2,7 @@ import math
 import time
 from typing import Dict, Optional, Tuple
 
-from error_guard import finite_input
+from error_guard import finite_input, report_error
 
 
 def _interaction_matrix_payload(matrix) -> Dict[str, Dict[str, float]]:
@@ -785,10 +785,9 @@ class NeuromodulatorState:
     def apply_dopamine_delta(self, delta: float):
         """Apply a bounded dopamine impulse. The field relaxes it on the next step."""
         try:
-            d = float(delta)
+            d = finite_input(delta, "Dopamine impulse", 0.0)
         except Exception:
-            d = 0.0
-        if not math.isfinite(d):
+            report_error("Dopamine impulse", "this dopamine impulse")
             d = 0.0
         self.apply_impulses({"dopamine": d})
 

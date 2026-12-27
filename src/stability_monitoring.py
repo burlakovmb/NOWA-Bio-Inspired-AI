@@ -18,16 +18,17 @@ from collections import Counter, deque
 from dataclasses import dataclass, field
 from typing import Any, Deque, Dict, Iterable, List, Optional, Tuple
 
-try:
-    from neuromodulators import NeuromodulatorState
-except Exception:  # pragma: no cover - defensive fallback
-    NeuromodulatorState = None
+from error_guard import report_error
+from neuromodulators import NeuromodulatorState
 
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("Stability number", f"a number of the stability index: {default} is used")
         return float(default)
 
 
@@ -40,6 +41,7 @@ def _clamp_window(value: Any) -> int:
     try:
         window = int(value)
     except Exception:
+        report_error("Stability window", "the length of the stability window: 500 samples")
         window = 500
     return max(500, min(2000, window))
 
@@ -467,6 +469,7 @@ class StabilityMonitoringLayer:
         try:
             samples = int(value)
         except Exception:
+            report_error("Stability warm-up", "the length of the warm-up: one window")
             samples = int(self.window_size)
         return max(1, min(int(self.window_size), samples))
 

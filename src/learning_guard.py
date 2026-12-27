@@ -315,54 +315,39 @@ def _slow_affect_rows(agent: Any) -> dict:
     arbitration = getattr(agent, "conflict_arbitration", None)
     background_rows = {}
     if background is not None and hasattr(background, "snapshot"):
-        try:
-            background_rows = dict(background.snapshot() or {})
-        except Exception:
-            background_rows = {}
+        background_rows = dict(background.snapshot() or {})
     semantic_rows = []
     if semantic is not None and hasattr(semantic, "snapshot"):
-        try:
-            for item in list(semantic.snapshot() or []):
-                if not isinstance(item, dict):
-                    continue
-                semantic_rows.append(
-                    {
-                        "emotion": str(item.get("emotion", "")),
-                        "activation": float(item.get("activation", 0.0)),
-                        "stability": float(item.get("stability", 0.0)),
-                        "obsessive": bool(item.get("obsessive", False)),
-                    }
-                )
-        except Exception:
-            semantic_rows = []
+        for item in list(semantic.snapshot() or []):
+            if not isinstance(item, dict):
+                continue
+            semantic_rows.append(
+                {
+                    "emotion": str(item.get("emotion", "")),
+                    "activation": float(item.get("activation", 0.0)),
+                    "stability": float(item.get("stability", 0.0)),
+                    "obsessive": bool(item.get("obsessive", False)),
+                }
+            )
     memory_rows = {}
     if memory is not None and hasattr(memory, "snapshot"):
-        try:
-            raw = dict(memory.snapshot() or {})
-            raw.pop("last_update_ts", None)
-            memory_rows = raw
-        except Exception:
-            memory_rows = {}
+        raw = dict(memory.snapshot() or {})
+        raw.pop("last_update_ts", None)
+        memory_rows = raw
     expectation_rows = {}
     if expectations is not None and hasattr(expectations, "snapshot"):
-        try:
-            raw = dict(expectations.snapshot() or {})
-            raw.pop("last_update_ts", None)
-            expectation_rows = raw
-        except Exception:
-            expectation_rows = {}
+        raw = dict(expectations.snapshot() or {})
+        raw.pop("last_update_ts", None)
+        expectation_rows = raw
     failure_rows = {}
     if arbitration is not None:
-        try:
-            failure_rows = {
-                "recent_failure_rate": float(getattr(arbitration, "recent_failure_rate", 0.0)),
-                "recent_failures": [float(item) for item in list(getattr(arbitration, "recent_failures", []) or [])],
-                "error_history_window": [
-                    float(item) for item in list(getattr(arbitration, "error_history_window", []) or [])
-                ],
-            }
-        except Exception:
-            failure_rows = {}
+        failure_rows = {
+            "recent_failure_rate": float(getattr(arbitration, "recent_failure_rate", 0.0)),
+            "recent_failures": [float(item) for item in list(getattr(arbitration, "recent_failures", []) or [])],
+            "error_history_window": [
+                float(item) for item in list(getattr(arbitration, "error_history_window", []) or [])
+            ],
+        }
     return {
         "affective_background": background_rows,
         "semantic_emotions": semantic_rows,

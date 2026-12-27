@@ -12,6 +12,8 @@ from collections import deque
 from statistics import mean
 from typing import Deque, Dict, Any
 
+from error_guard import finite_input
+
 
 class TemporalLevels:
     """Lightweight temporal levels manager.
@@ -46,8 +48,11 @@ class TemporalLevels:
 
         Snapshot is expected to contain numeric keys: valence, arousal, threat, curiosity
         """
-        # T0 update
-        self.t0 = {k: float(snapshot.get(k, 0.0)) for k in ["valence", "arousal", "threat", "curiosity"]}
+        # T0 update. A level that is NaN was not measured: the last known one stays.
+        self.t0 = {
+            k: float(finite_input(snapshot.get(k, 0.0), f"Temporal {k}", self.t0.get(k, 0.0), low, 1.0))
+            for k, low in (("valence", -1.0), ("arousal", 0.0), ("threat", 0.0), ("curiosity", 0.0))
+        }
         # Append to T1
         self.t1.append(self.t0.copy())
         # Micro consolidation during waking when T1 window is full

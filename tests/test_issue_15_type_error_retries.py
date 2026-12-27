@@ -14,6 +14,7 @@ import types
 import pytest
 
 import call_compat
+import error_guard
 from agent import Agent
 from call_compat import accepted_kwargs, accepts_call
 from cortex import CortexMemory
@@ -26,6 +27,13 @@ from mcp_body.feedback import apply_feedback_to_agent
 from selector import ActionSelector
 from sleep import SleepManager
 from swarm import SwarmConfig, SwarmEnvironment
+
+
+@pytest.fixture
+def production(monkeypatch):
+    """The mode of a live host: errors are logged and the agent goes on."""
+    monkeypatch.delenv("NOWA_STRICT_ERRORS")
+    monkeypatch.setattr(error_guard, "_REPORTED", set())
 
 
 def _agent(selector=None):
@@ -265,12 +273,12 @@ def _reject(hippocampus):
     apply_feedback_to_agent(types.SimpleNamespace(hippocampus=hippocampus), record, encoder=None)
 
 
-def test_a_rejection_is_not_stored_without_its_reward(caplog):
+def test_a_rejection_is_not_stored_without_its_reward(production, caplog):
     hippocampus = NOWAHippocampus()
     calls = _raise_inside(hippocampus, "store")
     _reject(hippocampus)
     assert [call["reward"] for call in calls] == [-1.0]
-    assert "feedback episode for mail was not stored" in caplog.text
+    assert "Body feedback episode mail failed" in caplog.text
 
 
 def test_feedback_serves_a_shorter_store():
