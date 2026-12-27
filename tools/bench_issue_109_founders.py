@@ -6,7 +6,7 @@ From the repository root, with the colony demo's dependencies installed:
     python tools/bench_issue_109_founders.py [--seeds 2] [--animals 4] [--minutes 90] [--genome]
 
 Default founders match the GUI (``GenomeVector.random``). ``--no-genome`` keeps
-``genome`` unset and still expects sleep recovery after the colony default runtime.
+``genome`` unset and still expects sleep recovery on the genome-less energy store.
 Births stay off so the run measures founder exhaustion, not unbounded growth.
 CI runs the short pytest in ``Demo/Colony chinchillas/tests/test_issue_109_genome_energy.py``,
 not this bench.

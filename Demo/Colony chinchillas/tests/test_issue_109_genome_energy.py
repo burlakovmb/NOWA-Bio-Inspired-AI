@@ -30,11 +30,11 @@ def _recover_in_sleep(agent: ChinchillaAgent) -> tuple[float, float]:
     return before, float(agent.energy)
 
 
-def test_animal_without_genome_keeps_genome_absent_and_gets_default_runtime() -> None:
+def test_animal_without_genome_keeps_genome_absent_and_runtime_absent() -> None:
     agent = ChinchillaAgent(sex="F", rng_seed=109)
 
     assert agent.genome is None
-    assert agent.autonomous_runtime is not None
+    assert agent.autonomous_runtime is None
     assert agent.sleep_manager.stability_index_threshold == pytest.approx(0.5)
 
 
@@ -75,7 +75,7 @@ def test_genome_founders_match_gui_random_draw() -> None:
 
 
 def test_short_run_founders_without_genome_do_not_die_of_exhaustion() -> None:
-    """CI stand-in for the 90 sim-min check: default runtime keeps sleep recovery."""
+    """CI stand-in for the 90 sim-min check: sleep recovery without a genome."""
     runner = SimulationRunner(seed=109, allow_births=False)
     agents = []
     for index in range(4):

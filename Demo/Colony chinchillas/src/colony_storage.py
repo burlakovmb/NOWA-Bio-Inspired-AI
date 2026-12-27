@@ -522,12 +522,6 @@ class ColonyStorage:
             from agent_factory import AgentConfig, AgentFactory
 
             with initializing():
-                # Load builds the agent without ``genome=``, so the constructor
-                # already attached a default runtime. Drop it before the saved
-                # genes initialize the body.
-                drop_runtime = getattr(agent, "_drop_autonomous_runtime", None)
-                if callable(drop_runtime):
-                    drop_runtime()
                 AgentFactory(
                     AgentConfig(actions=list(getattr(agent, "base_abilities", ()) or ()))
                 )._apply_genome_to_agent(agent, params)
