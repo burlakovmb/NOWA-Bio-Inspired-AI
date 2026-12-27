@@ -2,6 +2,7 @@ import tkinter as tk
 from tkinter import scrolledtext, messagebox, ttk, filedialog
 import asyncio
 import json
+import math
 import threading
 import time
 
@@ -11,6 +12,7 @@ from selector import ActionSelector
 from agent import Agent
 from sleep import SleepManager
 from storage import AgentStorage
+from error_guard import finite_input, report_error
 from data_loader import (
     load_experience_from_dataset,
     load_experiences_from_directory,
@@ -22,6 +24,7 @@ from experience import Event, Path, EventType
 from action_intent import RealizationMemory
 from action_realizer import ActionRealizer, ActionRealizerWithSelector
 from intent_memory import IntentMemory
+from learning_guard import initializing
 from affect import AffectiveState
 from self_model import SelfModel
 from gui_i18n import (
@@ -47,7 +50,7 @@ try:
         OrganismHardLimits,
         SpeechGovernor,
     )
-except Exception:
+except ImportError:
     AutonomousOrganismAgent = None
     DriveSystem = None
     EnergySystem = None
@@ -63,23 +66,16 @@ class GUIEnvironmentInterface:
 
     def execute(self, action):
         params = dict(getattr(action, "parameters", {}) or {})
-        try:
-            reward = float(params.get("reward", 0.0))
-        except Exception:
-            reward = 0.0
-        reward = max(-1.0, min(1.0, reward))
-
-        try:
-            success_probability = float(params.get("success_probability", 0.5 + 0.5 * reward))
-        except Exception:
-            success_probability = 0.5
+        # The user types these. Text that is not a number fails the action, and the chat shows why.
+        reward, likely = float(params.get("reward", 0.0)), 0.5
+        if not math.isnan(reward):  # NaN goes on to the agent: the reward is unknown, and it learns nothing
+            reward = max(-1.0, min(1.0, reward))
+            likely = 0.5 + 0.5 * reward
+        success_probability = finite_input(
+            params.get("success_probability", likely), "Window action success", likely, 0.0, 1.0
+        )
         success_probability = max(0.0, min(1.0, success_probability))
-
-        try:
-            latency = float(params.get("latency", 0.02))
-        except Exception:
-            latency = 0.02
-        latency = max(0.0, latency)
+        latency = max(0.0, finite_input(params.get("latency", 0.02), "Window action latency", 0.02))
 
         signal = {"source": "gui_environment", "echo": dict(params)}
         custom_signal = params.get("signal")
@@ -131,8 +127,8 @@ class NOWAGUI:
         try:
             if hasattr(self.agent, "set_environment_interface"):
                 self.agent.set_environment_interface(self.environment_interface)
-        except Exception as e:
-            print(f"[GUI] External environment init skipped: {e}")
+        except Exception:
+            report_error("Window environment", "the external actions in the window")
         
         # Initialize self-model for introspection
         self.self_model = SelfModel(self.agent)
@@ -164,9 +160,9 @@ class NOWAGUI:
         self.autonomous_lifecycle_running = False
         try:
             self._init_autonomous_runtime()
-        except Exception as e:
+        except Exception:
+            report_error("Window autonomy", "the autonomous life in the window")
             self.autonomous_runtime = None
-            print(f"[GUI] Autonomous init disabled: {e}")
         
         self.setup_ui()
         self._localize_widget(self.root)
@@ -176,17 +172,11 @@ class NOWAGUI:
         self.external_ui_busy = False
         try:
             self.update_autonomous_display()
-        except Exception as e:
-            print(f"[GUI] Autonomous display init skipped: {e}")
-        try:
-            self.update_external_interaction_display()
-        except Exception as e:
-            print(f"[GUI] External layer display init skipped: {e}")
-        self.autonomous_lifecycle_running = True
-        try:
-            self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         except Exception:
-            pass
+            report_error("Window autonomy display", "the autonomous life on the screen until its next update")
+        self.update_external_interaction_display()
+        self.autonomous_lifecycle_running = True
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self._schedule_autonomous_lifecycle_tick()
 
     def _init_autonomous_runtime(self):
@@ -197,8 +187,8 @@ class NOWAGUI:
             if hasattr(self.agent, "init_autonomous_runtime"):
                 self.autonomous_runtime = self.agent.init_autonomous_runtime()
                 return
-        except Exception as e:
-            print(f"[GUI] Agent autonomous init failed: {e}")
+        except Exception:
+            report_error("Window agent autonomy", "the autonomous life of the agent: the window starts its own")
 
         # Fallback path for legacy Agent versions.
         if (
@@ -266,15 +256,12 @@ class NOWAGUI:
                 hard_limits=hard_limits,
                 internal_trigger_threshold=0.45,
             )
-        except Exception as e:
+        except Exception:
+            report_error("Window own autonomy", "the autonomous life in the window")
             self.autonomous_runtime = None
-            print(f"[GUI] Autonomous runtime init skipped: {e}")
 
     def _run_autonomous_ticks(self, count: int = 1, dt_override: float = None, emit_chat: bool = False):
-        try:
-            ticks = max(1, int(count))
-        except Exception:
-            ticks = 1
+        ticks = max(1, int(count))
 
         if dt_override is None:
             now = time.time()
@@ -301,9 +288,9 @@ class NOWAGUI:
                 for _ in range(ticks):
                     last_tick = runtime.organism_step(dt)
         except Exception as e:
+            report_error("Window life tick", "this moment of the autonomous life")
             if emit_chat:
                 self.add_to_chat(tr("[AUTO] error: {error}", error=str(e)), "error")
-            print(f"[GUI] Autonomous tick error: {e}")
             return None
 
         if emit_chat and last_tick is not None:
@@ -343,7 +330,7 @@ class NOWAGUI:
             if self.root is None or not self.root.winfo_exists():
                 return
             self.root.after(interval_ms, self._autonomous_lifecycle_tick)
-        except Exception:
+        except tk.TclError:
             return
 
     def _autonomous_lifecycle_tick(self):
@@ -371,13 +358,13 @@ class NOWAGUI:
                 if callable(projector):
                     projector(blend=0.3)
             except Exception:
-                pass
+                report_error("Window older affect fields", "the current affect in the older affect fields")
 
             self.update_affect_display()
             self.update_temporal_display()
             self.update_stats(self.last_action or "auto")
-        except Exception as e:
-            print(f"[GUI] Autonomous lifecycle loop error: {e}")
+        except Exception:
+            report_error("Window life", "the rest of this second of life in the window")
         finally:
             self._schedule_autonomous_lifecycle_tick()
 
@@ -396,6 +383,7 @@ class NOWAGUI:
             if runtime is not None and getattr(runtime, "internal_loop", None) is not None:
                 last_result = dict(getattr(runtime.internal_loop, "last_result", {}) or {})
         except Exception:
+            report_error("Window thought", "the last result of the inner cycle in a thought")
             last_result = {}
 
         active_drive = str(tick.get("active_drive") or last_result.get("active_drive") or "none")
@@ -406,6 +394,7 @@ class NOWAGUI:
         try:
             confidence_v = float(confidence) if confidence is not None else None
         except Exception:
+            report_error("Window thought confidence", "the confidence in a thought")
             confidence_v = None
 
         signature = (active_drive, best_action, round(confidence_v, 2) if confidence_v is not None else None)
@@ -425,12 +414,12 @@ class NOWAGUI:
         try:
             if self.inspector_window and self.inspector_window.winfo_exists():
                 self.inspector_window.destroy()
-        except Exception:
+        except tk.TclError:
             pass
         try:
             if self.autonomous_errors_window and self.autonomous_errors_window.winfo_exists():
                 self.autonomous_errors_window.destroy()
-        except Exception:
+        except tk.TclError:
             pass
         self.root.destroy()
 
@@ -474,7 +463,7 @@ class NOWAGUI:
             details = item.get("details", {}) or {}
             try:
                 ts_str = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(float(ts)))
-            except Exception:
+            except (TypeError, ValueError, OverflowError, OSError):
                 ts_str = str(ts)
             lines.append(f"{idx}. {mode} @ {ts_str}")
             if details:
@@ -489,7 +478,7 @@ class NOWAGUI:
         try:
             if not window.winfo_exists():
                 return
-        except Exception:
+        except tk.TclError:
             return
 
         runtime = getattr(self, "autonomous_runtime", None)
@@ -499,13 +488,14 @@ class NOWAGUI:
                 snapshot = runtime.snapshot()
                 failures = list(snapshot.get("failures", []) or [])
             except Exception:
+                report_error("Window failure journal", "the failures of the autonomous life in their window")
                 failures = []
         real_errors, warnings = self._split_autonomous_failures(failures)
         header = getattr(self, "autonomous_errors_header", None)
         if header is not None:
             try:
                 header.config(text=f"{tr('Критичные ошибки:')} {len(real_errors)}")
-            except Exception:
+            except tk.TclError:
                 pass
         content = self._format_autonomous_failures_text(real_errors, warnings)
         try:
@@ -513,7 +503,7 @@ class NOWAGUI:
             text_widget.delete(1.0, tk.END)
             text_widget.insert(1.0, content)
             text_widget.config(state=tk.DISABLED)
-        except Exception:
+        except tk.TclError:
             pass
 
     def _open_autonomous_errors_window(self, _event=None):
@@ -524,6 +514,7 @@ class NOWAGUI:
                 snapshot = runtime.snapshot()
                 failures = list(snapshot.get("failures", []) or [])
             except Exception:
+                report_error("Window failure list", "the failures of the autonomous life in their window")
                 failures = []
         real_errors, _warnings = self._split_autonomous_failures(failures)
 
@@ -533,7 +524,7 @@ class NOWAGUI:
                 self.autonomous_errors_window.lift()
                 self.autonomous_errors_window.focus_force()
                 return
-        except Exception:
+        except tk.TclError:
             pass
 
         window = tk.Toplevel(self.root)
@@ -567,15 +558,12 @@ class NOWAGUI:
         self.autonomous_errors_text = text_widget
         self._refresh_autonomous_errors_window()
 
-        try:
-            self._bind_clipboard_shortcuts_recursive(window)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts_recursive(window)
 
         def _close_window():
             try:
                 window.destroy()
-            except Exception:
+            except tk.TclError:
                 pass
             self.autonomous_errors_window = None
             self.autonomous_errors_text = None
@@ -603,7 +591,7 @@ class NOWAGUI:
                 self.autonomous_fatigue_label.config(text="0.00")
                 self._update_bar(self.autonomous_energy_bar, 0.0, 0, 1, "#e74c3c", "#27ae60")
                 self._update_bar(self.autonomous_fatigue_bar, 0.0, 0, 1, "#27ae60", "#e74c3c")
-            except Exception:
+            except tk.TclError:
                 pass
             self._refresh_autonomous_errors_window()
             return
@@ -660,7 +648,7 @@ class NOWAGUI:
             self.autonomous_fatigue_label.config(text=f"{fatigue_level:.2f}")
             self._update_bar(self.autonomous_energy_bar, energy_level, 0, 1, "#e74c3c", "#27ae60")
             self._update_bar(self.autonomous_fatigue_bar, fatigue_level, 0, 1, "#27ae60", "#e74c3c")
-        except Exception:
+        except tk.TclError:
             pass
         self._refresh_autonomous_errors_window()
         
@@ -683,7 +671,7 @@ class NOWAGUI:
             try:
                 if window.winfo_exists():
                     window.title(tr(key))
-            except Exception:
+            except tk.TclError:
                 pass
 
     def _style_lang_buttons(self):
@@ -694,7 +682,7 @@ class NOWAGUI:
                     button.configure(bg="#dbeafe", fg="#1e3a5f", relief=tk.SOLID, bd=2, highlightbackground="#2563eb")
                 else:
                     button.configure(bg="#34495e", fg="#ecf0f1", relief=tk.FLAT, bd=1, highlightbackground="#2c3e50")
-            except Exception:
+            except tk.TclError:
                 pass
 
     def _localize_widget(self, widget):
@@ -702,7 +690,7 @@ class NOWAGUI:
 
         try:
             children = widget.winfo_children()
-        except Exception:
+        except tk.TclError:
             children = ()
         for child in children:
             self._localize_widget(child)
@@ -721,9 +709,9 @@ class NOWAGUI:
                 for tab_id, key in list(getattr(widget, "_i18n_tabs", {}).items()):
                     try:
                         widget.tab(tab_id, text=tr(key))
-                    except Exception:
+                    except tk.TclError:
                         pass
-        except Exception:
+        except tk.TclError:
             pass
         try:
             key = getattr(widget, "_i18n_key", None)
@@ -734,7 +722,7 @@ class NOWAGUI:
                     key = current
             if key:
                 widget.configure(text=tr(key))
-        except Exception:
+        except tk.TclError:
             pass
 
     def _set_ui_language(self, lang):
@@ -753,12 +741,9 @@ class NOWAGUI:
             try:
                 if window.winfo_exists():
                     self._localize_widget(window)
-            except Exception:
+            except tk.TclError:
                 pass
-        try:
-            self._refresh_autonomous_errors_window()
-        except Exception:
-            pass
+        self._refresh_autonomous_errors_window()
         try:
             self.update_affect_display()
             self.update_temporal_display()
@@ -766,12 +751,12 @@ class NOWAGUI:
             self.update_stats(self.last_action or "нет")
             self.update_external_interaction_display()
         except Exception:
-            pass
+            report_error("Window language", "the rest of the update after the language changed")
         try:
             if self.inspector_window and self.inspector_window.winfo_exists():
                 self.open_inspector()
         except Exception:
-            pass
+            report_error("Window inspector language", "the inspector in the new language")
 
     def setup_ui(self):
         # Title
@@ -823,11 +808,8 @@ class NOWAGUI:
         )
         self.chat_display.pack(fill=tk.BOTH, expand=True, pady=5)
         # Enable clipboard shortcuts on main chat display and attach context menu
-        try:
-            self._bind_clipboard_shortcuts(self.chat_display)
-            self.chat_display.bind("<Button-3>", lambda e: self._show_context_menu(e, self.chat_display))
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(self.chat_display)
+        self.chat_display.bind("<Button-3>", lambda e: self._show_context_menu(e, self.chat_display))
         
         # Input frame
         input_frame = tk.Frame(left_panel)
@@ -839,11 +821,8 @@ class NOWAGUI:
         self.input_field.pack(fill=tk.X, pady=5)
         self.input_field.bind("<Return>", lambda e: self.send_message())
         # Enable clipboard shortcuts on input field and attach context menu
-        try:
-            self._bind_clipboard_shortcuts(self.input_field)
-            self.input_field.bind("<Button-3>", lambda e: self._show_context_menu(e, self.input_field))
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(self.input_field)
+        self.input_field.bind("<Button-3>", lambda e: self._show_context_menu(e, self.input_field))
         
         # Buttons frame
         button_frame = tk.Frame(left_panel)
@@ -1088,7 +1067,7 @@ class NOWAGUI:
         def _unbind_right_canvas_scroll(e):
             try:
                 right_canvas.unbind_all("<MouseWheel>")
-            except Exception:
+            except tk.TclError:
                 pass
 
         right_canvas.bind("<Enter>", _bind_right_canvas_scroll)
@@ -1663,17 +1642,17 @@ class NOWAGUI:
                 try:
                     # Prefer Text/Entry built-in binding
                     widget.event_generate("<<Copy>>")
-                except Exception:
+                except tk.TclError:
                     try:
                         sel = None
-                        if isinstance(widget, tk.Entry):
+                        if isinstance(widget, (tk.Entry, tk.Spinbox)):
                             sel = widget.selection_get()
                         else:
                             sel = widget.get("sel.first", "sel.last")
                         if sel:
                             self.root.clipboard_clear()
                             self.root.clipboard_append(sel)
-                    except Exception:
+                    except tk.TclError:
                         pass
                 return "break"
 
@@ -1682,26 +1661,26 @@ class NOWAGUI:
                     txt = self.root.clipboard_get()
                     if txt is None:
                         return "break"
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         widget.insert(tk.INSERT, txt)
                     else:
                         widget.insert(tk.INSERT, txt)
-                except Exception:
+                except tk.TclError:
                     pass
                 return "break"
 
             def _cut(event):
                 try:
                     widget.event_generate("<<Cut>>")
-                except Exception:
+                except tk.TclError:
                     try:
-                        if isinstance(widget, tk.Entry):
+                        if isinstance(widget, (tk.Entry, tk.Spinbox)):
                             sel = widget.selection_get()
                             self.root.clipboard_clear()
                             self.root.clipboard_append(sel)
                             try:
                                 widget.delete("sel.first", "sel.last")
-                            except Exception:
+                            except tk.TclError:
                                 pass
                         else:
                             sel = widget.get("sel.first", "sel.last")
@@ -1709,39 +1688,36 @@ class NOWAGUI:
                             self.root.clipboard_append(sel)
                             try:
                                 widget.delete("sel.first", "sel.last")
-                            except Exception:
+                            except tk.TclError:
                                 pass
-                    except Exception:
+                    except tk.TclError:
                         pass
                 return "break"
 
             def _select_all(event):
                 try:
-                    if isinstance(widget, tk.Entry):
-                        widget.select_range(0, tk.END)
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
+                        widget.selection_range(0, tk.END)
                     else:
                         widget.tag_add(tk.SEL, "1.0", tk.END)
                         widget.mark_set(tk.INSERT, "1.0")
                         widget.see(tk.INSERT)
-                except Exception:
+                except tk.TclError:
                     pass
                 return "break"
 
             def _on_ctrl_key(event):
-                try:
-                    keysym = (event.keysym or "").lower()
-                    keycode = getattr(event, "keycode", None)
+                keysym = (event.keysym or "").lower()
+                keycode = getattr(event, "keycode", None)
 
-                    if keycode == 67 or keysym in ("c", "cyrillic_es"):
-                        return _copy(event)
-                    if keycode == 86 or keysym in ("v", "cyrillic_em"):
-                        return _paste(event)
-                    if keycode == 88 or keysym in ("x", "cyrillic_che"):
-                        return _cut(event)
-                    if keycode == 65 or keysym in ("a", "cyrillic_ef"):
-                        return _select_all(event)
-                except Exception:
-                    pass
+                if keycode == 67 or keysym in ("c", "cyrillic_es"):
+                    return _copy(event)
+                if keycode == 86 or keysym in ("v", "cyrillic_em"):
+                    return _paste(event)
+                if keycode == 88 or keysym in ("x", "cyrillic_che"):
+                    return _cut(event)
+                if keycode == 65 or keysym in ("a", "cyrillic_ef"):
+                    return _select_all(event)
                 return None
 
             widget.bind("<Control-c>", _copy)
@@ -1756,7 +1732,7 @@ class NOWAGUI:
             widget.bind("<Control-a>", _select_all)
             widget.bind("<Control-A>", _select_all)
             widget.bind("<Control-KeyPress>", _on_ctrl_key, add=True)
-        except Exception:
+        except tk.TclError:
             pass
 
     def _bind_clipboard_shortcuts_recursive(self, parent):
@@ -1766,7 +1742,7 @@ class NOWAGUI:
                 if isinstance(child, (tk.Entry, tk.Text, tk.Spinbox, ttk.Entry, ttk.Spinbox)):
                     self._bind_clipboard_shortcuts(child)
                 self._bind_clipboard_shortcuts_recursive(child)
-        except Exception:
+        except tk.TclError:
             pass
 
     def _show_context_menu(self, event, widget):
@@ -1776,35 +1752,35 @@ class NOWAGUI:
 
             def _copy():
                 try:
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         sel = widget.selection_get()
                     else:
                         sel = widget.get("sel.first", "sel.last")
                     self.root.clipboard_clear()
                     self.root.clipboard_append(sel)
-                except Exception:
+                except tk.TclError:
                     pass
 
             def _paste():
                 try:
                     txt = self.root.clipboard_get()
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         widget.insert(tk.INSERT, txt)
                     else:
                         widget.insert(tk.INSERT, txt)
-                except Exception:
+                except tk.TclError:
                     pass
 
             def _cut():
                 try:
-                    if isinstance(widget, tk.Entry):
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
                         sel = widget.selection_get()
                         self.root.clipboard_clear()
                         self.root.clipboard_append(sel)
                         widget.delete(0, tk.END) if widget.index(tk.INSERT) == 0 else None
                         try:
                             widget.delete("sel.first", "sel.last")
-                        except Exception:
+                        except tk.TclError:
                             pass
                     else:
                         sel = widget.get("sel.first", "sel.last")
@@ -1812,20 +1788,20 @@ class NOWAGUI:
                         self.root.clipboard_append(sel)
                         try:
                             widget.delete("sel.first", "sel.last")
-                        except Exception:
+                        except tk.TclError:
                             pass
-                except Exception:
+                except tk.TclError:
                     pass
 
             def _select_all():
                 try:
-                    if isinstance(widget, tk.Entry):
-                        widget.select_range(0, tk.END)
+                    if isinstance(widget, (tk.Entry, tk.Spinbox)):
+                        widget.selection_range(0, tk.END)
                     else:
                         widget.tag_add(tk.SEL, "1.0", tk.END)
                         widget.mark_set(tk.INSERT, "1.0")
                         widget.see(tk.INSERT)
-                except Exception:
+                except tk.TclError:
                     pass
 
             menu.add_command(label=tr("Копировать"), command=_copy)
@@ -1835,7 +1811,7 @@ class NOWAGUI:
             menu.add_command(label=tr("Выделить всё"), command=_select_all)
 
             menu.tk_popup(event.x_root, event.y_root)
-        except Exception:
+        except tk.TclError:
             pass
 
     def update_affect_display(self):
@@ -1863,6 +1839,7 @@ class NOWAGUI:
             bg = getattr(self.agent, "affective_background", None)
             snapshot = bg.snapshot() if bg is not None else {}
         except Exception:
+            report_error("Window background", "the affective background on the screen")
             snapshot = {}
 
         bg_anxiety = float(snapshot.get("background_anxiety", 0.0))
@@ -1889,6 +1866,7 @@ class NOWAGUI:
                 else {}
             )
         except Exception:
+            report_error("Window affect", "the affective space on the screen")
             space = None
             axes = {}
             legacy_axes = {}
@@ -1913,19 +1891,19 @@ class NOWAGUI:
             bits = " ".join(f"{axis_label(k)}={float(v):+.2f}" for k, v in dict(bias or {}).items())
             self.decision_bias_label.config(text=f"{tr('bias:')} {bits}" if bits else tr("bias: —"))
         except Exception:
-            pass
+            report_error("Window decision bias", "the bias of the decisions on the screen")
 
         if space is not None:
             try:
                 self.affective_space_speed_label.config(text=f"V: {space.speed():.2f}")
                 self.affective_space_conflict_label.config(text=f"{tr('Conflict:')} {space.axis_conflict():.2f}")
             except Exception:
-                pass
+                report_error("Window affect speed", "the speed and the conflict of the affect on the screen")
         else:
             try:
                 self.affective_space_speed_label.config(text="V: 0.00")
                 self.affective_space_conflict_label.config(text=tr("Conflict: 0.00"))
-            except Exception:
+            except tk.TclError:
                 pass
 
         # Update semantic emotions (Phase 4.1)
@@ -1933,6 +1911,8 @@ class NOWAGUI:
             sem_layer = getattr(self.agent, "semantic_emotions", None)
             active = sem_layer.snapshot() if sem_layer is not None else []
         except Exception:
+            report_error("Window emotions", "the emotions on the screen")
+            sem_layer = None
             active = []
 
         summary_text = tr("(none)")
@@ -1940,6 +1920,7 @@ class NOWAGUI:
             if sem_layer is not None and hasattr(sem_layer, "describe_brief"):
                 summary_text = translate_block(sem_layer.describe_brief(space=space, background=snapshot))
         except Exception:
+            report_error("Window emotions summary", "the summary of the emotions on the screen")
             summary_text = tr("(none)")
 
         lines = []
@@ -1959,7 +1940,7 @@ class NOWAGUI:
                 self.semantic_emotions_summary_label.config(text=summary_text)
             if hasattr(self, "semantic_emotions_label") and self.semantic_emotions_label is not None:
                 self.semantic_emotions_label.config(text=sem_text if lines else "")
-        except Exception:
+        except tk.TclError:
             pass
 
         # Update emotional memory narratives (Phase 4.2)
@@ -1967,6 +1948,7 @@ class NOWAGUI:
             mem_layer = getattr(self.agent, "emotional_memory", None)
             mem_snapshot = mem_layer.snapshot() if mem_layer is not None else {}
         except Exception:
+            report_error("Window emotional memory", "the emotional memory on the screen")
             mem_layer = None
             mem_snapshot = {}
 
@@ -1975,6 +1957,7 @@ class NOWAGUI:
             if mem_layer is not None and hasattr(mem_layer, "describe_brief"):
                 mem_summary = translate_block(mem_layer.describe_brief(max_fragments=2))
         except Exception:
+            report_error("Window emotional memory summary", "the summary of the emotional memory on the screen")
             mem_summary = tr("(none)")
 
         mem_lines = []
@@ -1993,6 +1976,7 @@ class NOWAGUI:
             if traits:
                 mem_lines.append(f"traits:{', '.join(traits[:3])}")
         except Exception:
+            report_error("Window emotional memory details", "the details of the emotional memory on the screen")
             mem_lines = []
 
         mem_text = "\n".join(mem_lines) if mem_lines else ""
@@ -2001,7 +1985,7 @@ class NOWAGUI:
                 self.emotional_memory_summary_label.config(text=mem_summary)
             if hasattr(self, "emotional_memory_metrics_label") and self.emotional_memory_metrics_label is not None:
                 self.emotional_memory_metrics_label.config(text=mem_text)
-        except Exception:
+        except tk.TclError:
             pass
 
         # Update emotional expectations (Phase 4.3)
@@ -2009,6 +1993,7 @@ class NOWAGUI:
             exp_layer = getattr(self.agent, "emotional_expectations", None)
             exp_snapshot = exp_layer.snapshot() if exp_layer is not None else {}
         except Exception:
+            report_error("Window expectations", "the expectations on the screen")
             exp_layer = None
             exp_snapshot = {}
 
@@ -2017,6 +2002,7 @@ class NOWAGUI:
             if exp_layer is not None and hasattr(exp_layer, "describe_brief"):
                 exp_summary = translate_block(exp_layer.describe_brief(max_lines=2))
         except Exception:
+            report_error("Window expectations summary", "the summary of the expectations on the screen")
             exp_summary = tr("(none)")
 
         exp_lines = []
@@ -2037,6 +2023,7 @@ class NOWAGUI:
             if outlook:
                 exp_lines.append(f"outlook:{outlook}")
         except Exception:
+            report_error("Window expectations details", "the details of the expectations on the screen")
             exp_lines = []
 
         exp_text = "\n".join(exp_lines) if exp_lines else ""
@@ -2045,7 +2032,7 @@ class NOWAGUI:
                 self.emotional_expectations_summary_label.config(text=exp_summary)
             if hasattr(self, "emotional_expectations_metrics_label") and self.emotional_expectations_metrics_label is not None:
                 self.emotional_expectations_metrics_label.config(text=exp_text)
-        except Exception:
+        except tk.TclError:
             pass
 
         # Update emotional regulation (Phase 4.4)
@@ -2053,6 +2040,7 @@ class NOWAGUI:
             reg_layer = getattr(self.agent, "emotional_regulation", None)
             reg_snapshot = reg_layer.snapshot() if reg_layer is not None else {}
         except Exception:
+            report_error("Window regulation", "the regulation on the screen")
             reg_layer = None
             reg_snapshot = {}
 
@@ -2061,6 +2049,7 @@ class NOWAGUI:
             if reg_layer is not None and hasattr(reg_layer, "describe_brief"):
                 reg_summary = translate_block(reg_layer.describe_brief(max_lines=2))
         except Exception:
+            report_error("Window regulation summary", "the summary of the regulation on the screen")
             reg_summary = tr("(none)")
 
         reg_lines = []
@@ -2108,6 +2097,7 @@ class NOWAGUI:
                     items = [f"{k}:{v:+.2f}" for k, v in nm_shift.items()]
                     reg_lines.append("nm: " + ", ".join(items[:3]))
         except Exception:
+            report_error("Window regulation details", "the details of the regulation on the screen")
             reg_lines = []
 
         reg_text = "\n".join(reg_lines) if reg_lines else ""
@@ -2116,7 +2106,7 @@ class NOWAGUI:
                 self.emotional_regulation_summary_label.config(text=reg_summary)
             if hasattr(self, "emotional_regulation_metrics_label") and self.emotional_regulation_metrics_label is not None:
                 self.emotional_regulation_metrics_label.config(text=reg_text)
-        except Exception:
+        except tk.TclError:
             pass
 
         # Update stability monitoring (Phase 4.5)
@@ -2124,6 +2114,7 @@ class NOWAGUI:
             stability_layer = getattr(self.agent, "stability_monitor", None)
             stability_snapshot = stability_layer.snapshot() if stability_layer is not None else {}
         except Exception:
+            report_error("Window stability", "the stability on the screen")
             stability_layer = None
             stability_snapshot = {}
 
@@ -2132,6 +2123,7 @@ class NOWAGUI:
             if stability_layer is not None and hasattr(stability_layer, "describe_brief"):
                 stability_summary = translate_block(stability_layer.describe_brief(max_lines=2))
         except Exception:
+            report_error("Window stability summary", "the summary of the stability on the screen")
             stability_summary = tr("(none)")
 
         stability_lines = []
@@ -2158,6 +2150,7 @@ class NOWAGUI:
                     f"esc:{float(metrics.get('escalating_ratio', 0.0)):.2f}"
                 )
         except Exception:
+            report_error("Window stability details", "the details of the stability on the screen")
             stability_lines = []
 
         stability_text = "\n".join(stability_lines) if stability_lines else ""
@@ -2166,7 +2159,7 @@ class NOWAGUI:
                 self.stability_monitor_summary_label.config(text=stability_summary)
             if hasattr(self, "stability_monitor_metrics_label") and self.stability_monitor_metrics_label is not None:
                 self.stability_monitor_metrics_label.config(text=stability_text)
-        except Exception:
+        except tk.TclError:
             pass
 
         # Update value layer diagnostics (Phase 5.0)
@@ -2174,6 +2167,7 @@ class NOWAGUI:
             value_layer = getattr(self.agent, "value_layer", None)
             value_snapshot = value_layer.snapshot() if value_layer is not None else {}
         except Exception:
+            report_error("Window values", "the learned values on the screen")
             value_layer = None
             value_snapshot = {}
 
@@ -2191,6 +2185,7 @@ class NOWAGUI:
                 else:
                     value_summary = "Ожидания и результат почти совпали."
         except Exception:
+            report_error("Window values summary", "the summary of the learned values on the screen")
             value_summary = "Данных пока нет"
 
         value_lines = []
@@ -2218,6 +2213,7 @@ class NOWAGUI:
                     f"Шагов обучения: {updates:,}".replace(",", " ")
                 )
         except Exception:
+            report_error("Window values details", "the details of the learned values on the screen")
             value_lines = []
 
         value_text = translate_block("\n".join(value_lines)) if value_lines else ""
@@ -2226,7 +2222,7 @@ class NOWAGUI:
                 self.value_layer_summary_label.config(text=value_summary)
             if hasattr(self, "value_layer_metrics_label") and self.value_layer_metrics_label is not None:
                 self.value_layer_metrics_label.config(text=value_text)
-        except Exception:
+        except tk.TclError:
             pass
         
         # Обновить Готовность
@@ -2253,7 +2249,7 @@ class NOWAGUI:
                 self.cort_label.config(text=f"CORT: {getattr(nm, 'cortisol', 0.0):.2f}")
                 self.ach_label.config(text=f"ACh: {getattr(nm, 'acetylcholine', 0.0):.2f}")
         except Exception:
-            pass
+            report_error("Window neuromodulators", "the neuromodulators on the screen")
         
         # Update wakefulness display
         self.update_wakefulness_display()
@@ -2274,7 +2270,7 @@ class NOWAGUI:
                     fmt = f"{s}s"
                 self.lifetime_label.config(text=fmt)
         except Exception:
-            pass
+            report_error("Window lifetime", "the age on the screen")
     
     def _update_bar(self, canvas, value, min_val, max_val, neg_color, pos_color):
         """Update progress bar safely for both one-sided and symmetric ranges."""
@@ -2289,6 +2285,7 @@ class NOWAGUI:
             min_val = float(min_val)
             max_val = float(max_val)
         except Exception:
+            report_error("Window bar", "a bar on the screen: its value is not a number")
             return
 
         if max_val <= min_val:
@@ -2375,9 +2372,8 @@ class NOWAGUI:
             total_steps = int(getattr(self.agent, "lived_steps", 0))
             if hasattr(self, "window_hint_display") and self.window_hint_display is not None:
                 self.window_hint_display.config(text=tr("Всего шагов: {n}", n=total_steps))
-        except Exception as e:
-            # Silent fail for temporal display issues
-            pass
+        except Exception:
+            report_error("Window temporal levels", "the temporal levels on the screen")
     
     def update_wakefulness_display(self):
         """Обновить визуализацию состояния бодрствования"""
@@ -2428,9 +2424,8 @@ class NOWAGUI:
                     sleep=sleep_hours,
                 )
             )
-        except Exception as e:
-            # Silent fail
-            pass
+        except Exception:
+            report_error("Window wakefulness", "the wakefulness on the screen")
     
     def take_sleep(self, hours: float):
         """Принять сон на указанное количество часов"""
@@ -2449,7 +2444,12 @@ class NOWAGUI:
             
             # Execute sleep in background thread
             def sleep_thread():
-                self.agent.sleep(cycles=int(hours * 2))  # ~2 cycles per hour
+                try:
+                    self.agent.sleep(cycles=int(hours * 2))  # ~2 cycles per hour
+                except Exception as e:
+                    report_error("Window nap", "this sleep")
+                    self.add_to_chat(tr("Ошибка: {error}", error=e), "error")
+                    return
                 self.add_to_chat(
                     tr("[SYSTEM] Агент проснулся после {hours:.1f}ч сна.", hours=hours),
                     "system",
@@ -2461,6 +2461,7 @@ class NOWAGUI:
             
             threading.Thread(target=sleep_thread, daemon=True).start()
         except Exception as e:
+            report_error("Window nap", "this sleep")
             messagebox.showerror(tr("Ошибка сна"), tr("Ошибка: {error}", error=str(e)))
     
     def send_message(self):
@@ -2503,6 +2504,7 @@ class NOWAGUI:
                             try:
                                 sig = set(exp.path.signature())
                             except Exception:
+                                report_error("Window novelty episode", "an episode in the novelty of a message")
                                 sig = set()
                             union = ctx_set | sig
                             if union:
@@ -2513,6 +2515,7 @@ class NOWAGUI:
                                 max_sim = sim
                         novelty = max(0.0, min(1.0, 1.0 - max_sim))
             except Exception:
+                report_error("Window novelty", "the novelty of a message: it counts as known")
                 novelty = 0.0
 
             # Step: store experience without learning (no reward needed during waking)
@@ -2528,9 +2531,9 @@ class NOWAGUI:
             self.last_action = action
             
         except Exception as e:
+            report_error("Window answer", "the answer to this message or its update on the screen")
             error_msg = f"Ошибка: {str(e)}"
             self.add_to_chat(error_msg, "error")
-            print(f"DEBUG: {error_msg}")  # для отладки
     
     def _load_initial_realizations(self):
         """Load realization experiences and habits from datasets"""
@@ -2539,26 +2542,27 @@ class NOWAGUI:
             realizations = load_realizations_from_datasets()
             for real in realizations:
                 self.realization_memory.store(real)
-            print(f"[GUI] Загружено {len(realizations)} реализаций")
             
             # Load habits (context -> action mapping for IntentMemory)
             habits = load_habits_from_datasets()
-            print(f"[GUI] Загружено {len(habits)} привычек")
-            for habit in habits:
-                context = habit.get("context", [])
-                action = habit.get("action", "")
-                strength = habit.get("strength", 1.0)
-                
-                # Record habit in IntentMemory
-                # Repeat based on strength to build initial habit traces
-                for _ in range(int(strength)):
-                    self.intent_memory.record_trace(context, action)
+            with initializing():  # habits are written awake only while an agent is being set up
+                for habit in habits:
+                    context = habit.get("context", [])
+                    action = habit.get("action", "")
+                    strength = habit.get("strength", 1.0)
+
+                    # Record habit in IntentMemory
+                    # Repeat based on strength to build initial habit traces
+                    for _ in range(int(strength)):
+                        self.intent_memory.record_trace(context, action)
                     
+            # Last: a console that cannot show these letters raises here.
+            print(f"[GUI] Загружено {len(realizations)} реализаций")
+            print(f"[GUI] Загружено {len(habits)} привычек")
             print(f"[GUI] IntentMemory инициализирована с привычками")
             
-        except Exception as e:
-            print(f"Could not load initial realizations: {e}")
-            # This is OK - system will use fallbacks
+        except Exception:
+            report_error("Window first habits", "the phrases and habits a new agent starts with")
 
     def _parse_json_mapping_field(self, raw_text, field_name):
         text = str(raw_text or "").strip()
@@ -2594,7 +2598,7 @@ class NOWAGUI:
                 text = str(self.external_last_feedback_label.cget("text") or "")
                 if text == tr("обратная связь: обработка..."):
                     self.external_last_feedback_label.config(text=tr("обратная связь: н/д"))
-        except Exception:
+        except tk.TclError:
             pass
 
     def update_external_interaction_display(self):
@@ -2611,6 +2615,7 @@ class NOWAGUI:
                 )
             )
         except Exception as e:
+            report_error("Window external state", "the state of the external actions on the screen")
             self.external_status_label.config(text=tr("ошибка статуса внешнего слоя: {error}", error=str(e)))
 
     def add_external_observation_from_ui(self):
@@ -2619,6 +2624,10 @@ class NOWAGUI:
             payload = self._parse_json_mapping_field(self.external_obs_payload_var.get(), "observation payload")
             uncertainty = float(self.external_obs_uncertainty_var.get())
             uncertainty = max(0.0, min(1.0, uncertainty))
+        except (ValueError, tk.TclError) as e:
+            messagebox.showerror(tr("Внешнее наблюдение"), str(e))
+            return
+        try:
             observation = self.agent.observe_external_input(
                 source=source,
                 payload=payload,
@@ -2630,6 +2639,7 @@ class NOWAGUI:
             )
             self.update_external_interaction_display()
         except Exception as e:
+            report_error("Window observation", "this observation")
             messagebox.showerror(tr("Внешнее наблюдение"), str(e))
 
     def poll_external_observation_from_ui(self):
@@ -2654,21 +2664,22 @@ class NOWAGUI:
                         )
             except Exception as e:
                 error_text = str(e)
+                report_error("Window poll", "this observation of the environment")
+            finally:
+                self.root.after(0, lambda: _done(obs, error_text))
 
-            def _done():
-                self._set_external_ui_busy(False)
-                if obs is not None:
-                    self.add_to_chat(
-                        f"[ВНЕШН] получено наблюдение: источник={getattr(obs, 'source', 'env')}, неопределенность={float(getattr(obs, 'uncertainty', 0.0)):.2f}",
-                        "system",
-                    )
-                elif error_text:
-                    self.add_to_chat(f"[ВНЕШН] ошибка опроса: {error_text}", "error")
-                else:
-                    self.add_to_chat("[ВНЕШН] опрос: наблюдение не получено", "system")
-                self.update_external_interaction_display()
-
-            self.root.after(0, _done)
+        def _done(obs, error_text):
+            self._set_external_ui_busy(False)
+            if obs is not None:
+                self.add_to_chat(
+                    f"[ВНЕШН] получено наблюдение: источник={getattr(obs, 'source', 'env')}, неопределенность={float(getattr(obs, 'uncertainty', 0.0)):.2f}",
+                    "system",
+                )
+            elif error_text:
+                self.add_to_chat(f"[ВНЕШН] ошибка опроса: {error_text}", "error")
+            else:
+                self.add_to_chat("[ВНЕШН] опрос: наблюдение не получено", "system")
+            self.update_external_interaction_display()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2689,12 +2700,13 @@ class NOWAGUI:
                 self.external_predicted_reward_var.get()
             )
             prior = float(self.external_expected_prior_var.get())
-            prior = max(0.0, min(1.0, prior))
+            if not math.isnan(prior):  # NaN goes on to the agent: the belief is unknown, not certain
+                prior = max(0.0, min(1.0, prior))
             expected_outcome = {
                 "name": f"{action_type}_expected",
                 "prior": prior,
             }
-        except Exception as e:
+        except (ValueError, tk.TclError) as e:
             messagebox.showerror(tr("Внешнее действие"), str(e))
             return
 
@@ -2715,33 +2727,31 @@ class NOWAGUI:
                 )
             except Exception as e:
                 error_text = str(e)
+                report_error("Window action", "this external action")
+            finally:
+                self.root.after(0, lambda: _done(result, error_text))
 
-            def _done():
-                self._set_external_ui_busy(False)
-                if result is not None:
-                    feedback = result.get("feedback", None)
-                    queued = bool(result.get("queued", False))
-                    if feedback is not None:
-                        reward = float(getattr(feedback, "reward", 0.0))
-                        success = float(getattr(feedback, "success_probability", 0.0))
-                        latency = float(getattr(feedback, "latency", 0.0))
-                    else:
-                        reward = 0.0
-                        success = 0.0
-                        latency = 0.0
-                    mode = "отложено" if queued else "применено"
-                    self.add_to_chat(
-                        f"[ВНЕШН] действие={action_type} -> награда={reward:+.2f}, успех={success:.2f}, задержка={latency:.3f}s ({mode})",
-                        "system",
-                    )
-                    self.external_last_feedback_label.config(
-                        text=f"обратная связь: награда={reward:+.2f}, p={success:.2f}, задержка={delay_steps}"
-                    )
-                else:
-                    self.add_to_chat(f"[ВНЕШН] ошибка действия: {error_text}", "error")
-                self.update_external_interaction_display()
-
-            self.root.after(0, _done)
+        def _done(result, error_text):
+            self._set_external_ui_busy(False)
+            if result is not None:
+                feedback = result.get("feedback", None)
+                queued = bool(result.get("queued", False))
+                reward = getattr(feedback, "reward", None)
+                reward = "?" if reward is None else f"{reward:+.2f}"
+                success = getattr(feedback, "success_probability", None)
+                success = "?" if success is None else f"{success:.2f}"
+                latency = float(getattr(feedback, "latency", 0.0))
+                mode = "отложено" if queued else "применено"
+                self.add_to_chat(
+                    f"[ВНЕШН] действие={action_type} -> награда={reward}, успех={success}, задержка={latency:.3f}s ({mode})",
+                    "system",
+                )
+                self.external_last_feedback_label.config(
+                    text=f"обратная связь: награда={reward}, p={success}, задержка={delay_steps}"
+                )
+            else:
+                self.add_to_chat(f"[ВНЕШН] ошибка действия: {error_text}", "error")
+            self.update_external_interaction_display()
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -2764,6 +2774,7 @@ class NOWAGUI:
                 )
             self.update_external_interaction_display()
         except Exception as e:
+            report_error("Window external feedback", "the delayed feedback of the external actions")
             self.add_to_chat(f"[ВНЕШН] ошибка обработки: {str(e)}", "error")
              
     def submit_feedback(self):
@@ -2779,25 +2790,17 @@ class NOWAGUI:
         reward_signal = feedback_rating / 2.0  # -1.0 to 1.0
         self.agent.affect_state.update_from_reward(reward_signal, intensity)
 
-        feedback_result = {
-            "updated": False,
-            "td_error": 0.0,
-            "salience": 0.0,
-            "importance": 0.0,
-        }
+        error = None
+        feedback_result = {}
         try:
             feedback_result = self.agent.apply_feedback_to_last_experience(
                 feedback_rating=feedback_rating,
                 context_events=self.last_context,
                 action_id=self.last_action,
             )
-        except Exception:
-            feedback_result = {
-                "updated": False,
-                "td_error": 0.0,
-                "salience": abs(float(reward_signal)),
-                "importance": 0.0,
-            }
+        except Exception as e:
+            report_error("Window feedback", "this rating of the user")
+            error = e
         
         feedback_text = {
             -2: tr("очень плохо (0.2)"),
@@ -2808,7 +2811,9 @@ class NOWAGUI:
         }
         
         self.add_to_chat(tr("Ваша оценка: {rating}", rating=feedback_text[feedback_rating]), "system")
-        if feedback_result.get("updated"):
+        if error is not None:
+            self.add_to_chat(tr("Ошибка: {error}", error=error), "error")
+        elif feedback_result.get("updated"):
             td_error = float(feedback_result.get("td_error", 0.0))
             salience = float(feedback_result.get("salience", 0.0))
             self.add_to_chat(
@@ -2816,7 +2821,7 @@ class NOWAGUI:
                 "system",
             )
         else:
-            self.add_to_chat("💾 Оценка сохранена. Используйте 🌙 Сон для консолидации.", "system")
+            self.add_to_chat(tr("Оценка не записана в память: эпизода уже нет или его не удалось изменить."), "error")
         self.feedback_var.set(0)
         
         # Update affective display after feedback
@@ -2869,10 +2874,7 @@ class NOWAGUI:
         self.stats_display.delete(1.0, tk.END)
         self.stats_display.insert(1.0, translate_block(stats_text))
         self.stats_display.config(state=tk.DISABLED)
-        try:
-            self.update_external_interaction_display()
-        except Exception:
-            pass
+        self.update_external_interaction_display()
         
     def update_memory_display(self):
         agent_state = self.agent.get_state()
@@ -2900,6 +2902,7 @@ class NOWAGUI:
             if hasattr(self.sleep_manager, 'chain_memory') and self.sleep_manager.chain_memory:
                 chain_info = self.sleep_manager.chain_memory.statistics()
         except Exception:
+            report_error("Window chains", "the stability of the chains on the screen")
             chain_info = {}
 
         memory_text += f"""
@@ -2951,10 +2954,7 @@ class NOWAGUI:
         
         exp_text.insert(1.0, translate_block(exp_content))
         exp_text.config(state=tk.DISABLED)
-        try:
-            self._bind_clipboard_shortcuts(exp_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(exp_text)
         
         # Tab 2: Cortical Patterns (Semantic Memory)
         pat_frame = tk.Frame(notebook)
@@ -2980,10 +2980,7 @@ class NOWAGUI:
         
         pat_text.insert(1.0, translate_block(pat_content))
         pat_text.config(state=tk.DISABLED)
-        try:
-            self._bind_clipboard_shortcuts(pat_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(pat_text)
         
         # Tab 3: Selector State
         selector_frame = tk.Frame(notebook)
@@ -3009,10 +3006,7 @@ class NOWAGUI:
         
         selector_text.insert(1.0, translate_block(selector_content))
         selector_text.config(state=tk.DISABLED)
-        try:
-            self._bind_clipboard_shortcuts(selector_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(selector_text)
         
         # Tab 4: Sleep & Consolidation
         sleep_frame = tk.Frame(notebook)
@@ -3020,10 +3014,7 @@ class NOWAGUI:
         
         sleep_text = scrolledtext.ScrolledText(sleep_frame, wrap=tk.WORD, font=("Courier", 9))
         sleep_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-        try:
-            self._bind_clipboard_shortcuts(sleep_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(sleep_text)
         
         agent_state = self.agent.get_state()
         sleep_content = "🌙 КОНСОЛИДАЦИЯ И СОН (Sleep Manager)\n"
@@ -3064,6 +3055,7 @@ class NOWAGUI:
                 else:
                     sleep_content += "  Цепочек ещё нет. Запустите сон после сообщений для формирования.\n"
         except Exception as e:
+            report_error("Inspector sleep chains", "the chains in the sleep tab")
             sleep_content += f"  Ошибка при получении информации о цепочках: {str(e)}\n"
         
         sleep_text.insert(1.0, translate_block(sleep_content))
@@ -3120,10 +3112,7 @@ class NOWAGUI:
         
         habits_text.insert(1.0, translate_block(habits_content))
         habits_text.config(state=tk.DISABLED)
-        try:
-            self._bind_clipboard_shortcuts(habits_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(habits_text)
         
         # Tab 6: Summary Statistics
         summary_frame = tk.Frame(notebook)
@@ -3185,6 +3174,7 @@ class NOWAGUI:
                 else:
                     summary_content += "  Цепочек нет. Запустите 🌙 сон после нескольких сообщений.\n"
         except Exception:
+            report_error("Inspector chains", "the chains in the summary tab")
             summary_content += "  Ошибка при получении информации о цепочках.\n"
         
         # Last action
@@ -3203,10 +3193,7 @@ class NOWAGUI:
         
         summary_text.insert(1.0, translate_block(summary_content))
         summary_text.config(state=tk.DISABLED)
-        try:
-            self._bind_clipboard_shortcuts(summary_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(summary_text)
         
         # Tab 7: Affective State (NEW)
         affect_frame = tk.Frame(notebook)
@@ -3214,10 +3201,7 @@ class NOWAGUI:
         
         affect_text = scrolledtext.ScrolledText(affect_frame, wrap=tk.WORD, font=("Courier", 9))
         affect_text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
-        try:
-            self._bind_clipboard_shortcuts(affect_text)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts(affect_text)
         
         affect_content = "АФФЕКТИВНОЕ СОСТОЯНИЕ (Affective Regulators)\n"
         affect_content += "=" * 80 + "\n\n"
@@ -3256,7 +3240,7 @@ class NOWAGUI:
                 affect_content += f"  Скорость V:     {space.speed():6.3f}\n"
                 affect_content += f"  Конфликт осей:  {space.axis_conflict():6.3f}\n"
             except Exception:
-                pass
+                report_error("Inspector affect speed", "the speed and the conflict of the affect in the inspector")
             affect_content += "\n"
 
         sem_layer = getattr(self.agent, "semantic_emotions", None)
@@ -3270,11 +3254,12 @@ class NOWAGUI:
                 summary = translate_block(sem_layer.describe_brief(space=space, background=bg_snapshot))
                 affect_content += f"  Summary: {summary}\n"
             except Exception:
-                pass
+                report_error("Inspector emotions summary", "the summary of the emotions in the inspector")
             sem_items = []
             try:
                 sem_items = sem_layer.snapshot()
             except Exception:
+                report_error("Inspector emotions", "the emotions in the inspector")
                 sem_items = []
             if sem_items:
                 sem_items = sorted(sem_items, key=lambda item: float(item.get("activation", 0.0)), reverse=True)
@@ -3312,6 +3297,7 @@ class NOWAGUI:
                     f"esc_ratio={float(metrics.get('escalating_ratio', 0.0)):.3f}\n"
                 )
             except Exception:
+                report_error("Inspector stability", "a part of the stability in the inspector")
                 affect_content += "  (none)\n"
             affect_content += "\n"
 
@@ -3331,6 +3317,7 @@ class NOWAGUI:
                 if state_key:
                     affect_content += f"  Ключ последнего состояния: {state_key[:16]}...\n"
             except Exception:
+                report_error("Inspector values", "a part of the learned values in the inspector")
                 affect_content += "  (none)\n"
             affect_content += "\n"
         
@@ -3382,6 +3369,7 @@ class NOWAGUI:
                     f"когнитивная_нагрузка={float(last_tick.get('cognitive_load', 0.0)):.3f}\n"
                 )
             except Exception:
+                report_error("Inspector autonomy", "a part of the autonomous life in the inspector")
                 affect_content += "  (none)\n"
             affect_content += "\n"
         # Get self-model analysis
@@ -3411,6 +3399,7 @@ class NOWAGUI:
                 for factor, desc in enabling.items():
                     affect_content += f"  • {factor}: {desc}\n"
         except Exception as e:
+            report_error("Inspector self model", "a part of the self model in the inspector")
             affect_content += f"Ошибка при анализе: {str(e)}\n"
         
         affect_content += "\n" + "=" * 80 + "\n"
@@ -3421,10 +3410,7 @@ class NOWAGUI:
         affect_text.config(state=tk.DISABLED)
 
         # Ensure standard clipboard shortcuts work across the inspector dialog
-        try:
-            self._bind_clipboard_shortcuts_recursive(inspector)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts_recursive(inspector)
         self._localize_widget(inspector)
         
     def clear_chat(self):
@@ -3460,6 +3446,7 @@ class NOWAGUI:
             self.add_to_chat(f"Состояние сохранено: {filepath.split('/')[-1]}", "system")
             messagebox.showinfo(tr("Успех"), tr("Состояние агента сохранено!"))
         except Exception as e:
+            report_error("Window save", "this save")
             messagebox.showerror(tr("Ошибка"), tr("Ошибка при сохранении: {error}", error=str(e)))
     
     def load_state(self):
@@ -3530,11 +3517,8 @@ class NOWAGUI:
                     self.inspector_window.destroy()
 
                 # If neuromodulators were restored into sleep_manager, attach to agent
-                try:
-                    if hasattr(self.sleep_manager, 'neuromodulators'):
-                        self.agent.neuromodulators = self.sleep_manager.neuromodulators
-                except Exception:
-                    pass
+                if hasattr(self.sleep_manager, 'neuromodulators'):
+                    self.agent.neuromodulators = self.sleep_manager.neuromodulators
                 self._init_autonomous_runtime()
                 
                 self.add_to_chat(f"Состояние загружено из {selected_save['name']}", "system")
@@ -3545,6 +3529,7 @@ class NOWAGUI:
                 messagebox.showinfo(tr("Успех"), tr("Состояние агента загружено!"))
                 load_window.destroy()
             except Exception as e:
+                report_error("Window load", "a part of this load")
                 messagebox.showerror(tr("Ошибка"), tr("Ошибка при загрузке: {error}", error=str(e)))
         
         load_btn = tk.Button(
@@ -3558,10 +3543,7 @@ class NOWAGUI:
         load_btn.pack(pady=10)
 
         # Enable standard clipboard shortcuts inside this dialog
-        try:
-            self._bind_clipboard_shortcuts_recursive(load_window)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts_recursive(load_window)
         self._localize_widget(load_window)
     
     def save_chat(self):
@@ -3579,6 +3561,7 @@ class NOWAGUI:
             self.add_to_chat(f"Диалог сохранен: {filepath.split('/')[-1]}", "system")
             messagebox.showinfo(tr("Успех"), tr("История диалога сохранена!"))
         except Exception as e:
+            report_error("Window chat save", "the save of the chat")
             messagebox.showerror(tr("Ошибка"), tr("Ошибка при сохранении: {error}", error=str(e)))
     
     def load_dataset_dialog(self):
@@ -3621,6 +3604,7 @@ class NOWAGUI:
                 messagebox.showinfo(tr("Успех"), tr("Загружено {n} опытов из датасетов!", n=len(experiences)))
                 load_window.destroy()
             except Exception as e:
+                report_error("Window datasets", "the experience of the datasets folder")
                 messagebox.showerror(tr("Ошибка"), tr("Ошибка при загрузке: {error}", error=str(e)))
         
         btn1 = tk.Button(
@@ -3661,6 +3645,7 @@ class NOWAGUI:
                     messagebox.showinfo(tr("Успех"), tr("Загружено {n} опытов из файла!", n=len(experiences)))
                     load_window.destroy()
                 except Exception as e:
+                    report_error("Window dataset file", "the experience of this file")
                     messagebox.showerror(tr("Ошибка"), tr("Ошибка при загрузке: {error}", error=str(e)))
         
         btn2 = tk.Button(
@@ -3697,6 +3682,7 @@ class NOWAGUI:
                     messagebox.showinfo(tr("Успех"), tr("Загружено {n} опытов из директории!", n=len(experiences)))
                     load_window.destroy()
                 except Exception as e:
+                    report_error("Window dataset folder", "the experience of this folder")
                     messagebox.showerror(tr("Ошибка"), tr("Ошибка при загрузке: {error}", error=str(e)))
         
         btn3 = tk.Button(
@@ -3711,10 +3697,7 @@ class NOWAGUI:
         btn3.pack(pady=10)
 
         # Enable standard clipboard shortcuts inside this dialog
-        try:
-            self._bind_clipboard_shortcuts_recursive(load_window)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts_recursive(load_window)
         self._localize_widget(load_window)
     
     def _add_experiences_to_agent(self, experiences):
@@ -3928,6 +3911,7 @@ class NOWAGUI:
                 )
                 
             except Exception as e:
+                report_error("Window sleep", "this sleep or its results on the screen")
                 results_text.config(state=tk.NORMAL)
                 results_text.delete(1.0, tk.END)
                 results_text.insert(tk.END, tr("❌ Ошибка при консолидации:") + f"\n{str(e)}")
@@ -3960,10 +3944,7 @@ class NOWAGUI:
         close_btn.pack(side=tk.LEFT, padx=5)
 
         # Enable standard clipboard shortcuts inside this dialog
-        try:
-            self._bind_clipboard_shortcuts_recursive(sleep_window)
-        except Exception:
-            pass
+        self._bind_clipboard_shortcuts_recursive(sleep_window)
         self._localize_widget(sleep_window)
     
     def open_auto_training_dialog(self):

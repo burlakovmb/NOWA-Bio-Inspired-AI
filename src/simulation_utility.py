@@ -9,11 +9,16 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
+from error_guard import report_error
+
 
 def _f(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("Utility number", f"a number of the imagined utility: {default} is used")
         return float(default)
 
 

@@ -11,6 +11,8 @@ from __future__ import annotations
 import time
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+from error_guard import report_error
+
 from ._compat import is_number, safe_float
 from .mcp_client import tool_name_from_tool_id
 
@@ -85,6 +87,7 @@ class WorldState:
         try:
             self._walk(payload, "", leaf, key, 0, collections, scalars)
         except Exception:
+            report_error("Body world state", "a tool result in the world state")
             return
 
         self._retire_stale_collections(key, collections)

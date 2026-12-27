@@ -10,11 +10,16 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Optional
 
+from error_guard import report_error
+
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value is None:
+        return float(default)
     try:
         return float(value)
     except Exception:
+        report_error("Conflict number", f"a number of the conflict arbitration: {default} is used")
         return float(default)
 
 

@@ -13,6 +13,7 @@ Strict constraints:
 
 from typing import Dict, Optional
 from affect import AffectiveState
+from error_guard import report_error
 
 
 class SelfModel:
@@ -47,6 +48,7 @@ class SelfModel:
         try:
             space_snapshot = dict(getattr(self.agent.affective_space, "snapshot", lambda: {})() or {})
         except Exception:
+            report_error("Self report affect", "the affective space in the self report")
             space_snapshot = {}
         
         return {

@@ -19,6 +19,8 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 from functools import lru_cache
 
+from error_guard import report_error
+
 
 def _safe_float(value: Any, default: float = 0.0) -> float:
     try:
@@ -26,6 +28,7 @@ def _safe_float(value: Any, default: float = 0.0) -> float:
             return default
         return float(value)
     except Exception:
+        report_error("Value number", f"a number of the value layer: {default} is used")
         return default
 
 

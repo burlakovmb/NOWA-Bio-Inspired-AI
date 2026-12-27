@@ -11,6 +11,7 @@ from affect import AffectiveState
 from agent import Agent
 from cortex import CortexMemory
 from epigenome import EpigenomeSnapshot
+from error_guard import report_error
 from genome import GENE_REGISTRY, GenomeVector
 from hippocampus import NOWAHippocampus
 from intent_memory import IntentMemory
@@ -300,6 +301,7 @@ class AgentFactory:
         try:
             child_genome, _ = genome_a.crossover(genome_b, alpha=alpha, mode=mode, rng=generator)
         except Exception:
+            report_error("Factory crossover", "the chosen crossover of a child: the arithmetic one is used")
             child_genome, _ = genome_a.crossover(genome_b, alpha=alpha, mode="arithmetic", rng=generator)
         child_genome = child_genome.mutate(rate=mutation, sigma_scale=sigma, rng=generator)
 
@@ -314,6 +316,7 @@ class AgentFactory:
             try:
                 child_epigenome = epigenome_a.blend(epigenome_b, alpha=alpha, rng=generator)
             except Exception:
+                report_error("Factory epigenome", "what the child inherits from the experience of its parents")
                 child_epigenome = EpigenomeSnapshot.empty()
 
         return self.spawn(
@@ -384,7 +387,7 @@ class AgentFactory:
         try:
             setattr(cortex, "capacity", max(1, int(self.config.cortex_capacity)))
         except Exception:
-            pass
+            report_error("Factory cortex capacity", "the capacity of the cortex: its default is used")
         return cortex
 
     def _build_selector(self, params: dict) -> ActionSelector:
@@ -711,7 +714,7 @@ class AgentFactory:
                     getattr(neuromodulators, "DECAY_HALF_LIFE", genes["nm_decay_half_life"]),
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the neuromodulators", "these genes of an agent: the defaults are used")
 
         try:
             affective_space = getattr(agent, "affective_space", None)
@@ -733,7 +736,7 @@ class AgentFactory:
                     getattr(affective_space, "baseline_adapt_rate", genes["af_baseline_adapt_rate"]),
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the affect", "these genes of an agent: the defaults are used")
 
         try:
             wakefulness = getattr(agent, "wakefulness", None)
@@ -757,7 +760,7 @@ class AgentFactory:
                     _safe_float(getattr(wakefulness, "recovery_rate", base_rec), base_rec) / base_rec,
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the wakefulness", "these genes of an agent: the defaults are used")
 
         try:
             runtime = getattr(agent, "autonomous_runtime", None)
@@ -778,7 +781,7 @@ class AgentFactory:
                     getattr(runtime.energy_system, "cognitive_cost", genes["dr_cognitive_cost"]),
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the drives", "these genes of an agent: the defaults are used")
 
         try:
             value_layer = getattr(agent, "value_layer", None)
@@ -795,7 +798,7 @@ class AgentFactory:
                         getattr(td_layer, "tonic_slow_rate", genes["lr_tonic_slow_rate"]),
                     )
         except Exception:
-            pass
+            report_error("Factory genes of the value learning", "these genes of an agent: the defaults are used")
 
         try:
             hippocampus = getattr(agent, "hippocampus", None)
@@ -805,7 +808,7 @@ class AgentFactory:
                     getattr(hippocampus, "activation_similarity_threshold", genes["lr_similarity_threshold"]),
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the memory", "these genes of an agent: the defaults are used")
 
         try:
             sleep_manager = getattr(agent, "sleep_manager", None)
@@ -815,7 +818,7 @@ class AgentFactory:
                     getattr(sleep_manager, "stability_index_threshold", genes["lr_consolidation_threshold"]),
                 )
         except Exception:
-            pass
+            report_error("Factory genes of the sleep", "these genes of an agent: the defaults are used")
 
         try:
             imagination_engine = getattr(agent, "imagination_engine", None)
@@ -831,7 +834,7 @@ class AgentFactory:
                 )
             _set_gene("im_value_blend", getattr(agent, "imagination_value_blend", genes["im_value_blend"]))
         except Exception:
-            pass
+            report_error("Factory genes of the imagination", "these genes of an agent: the defaults are used")
 
         existing = getattr(agent, "genome", None)
         generation = int(getattr(existing, "generation", 0)) if isinstance(existing, GenomeVector) else 0

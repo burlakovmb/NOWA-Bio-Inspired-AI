@@ -14,6 +14,7 @@ import random
 from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
+from error_guard import finite_input, report_error
 from learning_guard import assert_learning_allowed
 
 
@@ -62,9 +63,10 @@ class ActionChannel:
         object.__setattr__(self, name, value)
 
     def __post_init__(self):
-        object.__setattr__(self, "go_weight", max(0.0, min(1.0, float(self.go_weight))))
-        object.__setattr__(self, "nogo_weight", max(0.0, min(1.0, float(self.nogo_weight))))
-        object.__setattr__(self, "habit_strength", max(0.0, min(1.0, float(self.habit_strength))))
+        # A weight that is NaN gets the resting one. The clamp alone would make the strongest weight of it.
+        for name, resting in (("go_weight", 0.5), ("nogo_weight", 0.5), ("habit_strength", 0.0)):
+            weight = finite_input(getattr(self, name), f"Channel {name}", resting, 0.0, 1.0)
+            object.__setattr__(self, name, max(0.0, min(1.0, float(weight))))
         object.__setattr__(self, "prior_go", self._prior_or_weight(self.prior_go, self.go_weight))
         object.__setattr__(self, "prior_nogo", self._prior_or_weight(self.prior_nogo, self.nogo_weight))
         object.__setattr__(self, "prior_habit", self._prior_or_weight(self.prior_habit, self.habit_strength))
@@ -292,7 +294,7 @@ class BasalGangliaGate:
                 valence = float(getattr(affect, "valence", 0.0))
                 threat = max(0.0, float(getattr(affect, "threat", 0.0)))
         except Exception:
-            pass
+            report_error("Gate affect", "the affect in this gate")
         return (0.30 * valence) - (0.70 * threat)
 
     def _compute_wakefulness_modifier(self, wakefulness) -> float:
@@ -301,7 +303,8 @@ class BasalGangliaGate:
                 return max(0.0, min(1.0, float(wakefulness.get_cognitive_reliability())))
             return max(0.0, min(1.0, 1.0 - float(getattr(wakefulness, "wakefulness", 0.0))))
         except Exception:
-            return 1.0
+            report_error("Gate wakefulness", "the prefrontal pressure in this gate: its reliability is unknown")
+            return 0.0
 
     def _compute_temperature(self, norepinephrine: float) -> float:
         return self.thalamic_gate.temperature_from_ne(norepinephrine)
@@ -491,7 +494,7 @@ class BasalGangliaGate:
             else:
                 threat = max(0.0, float(getattr(affect, "threat", 0.0)))
         except Exception:
-            threat = 0.0
+            report_error("Gate threat", "the threat in this gate")
         aversive_signal = threat
 
         pressure_vector: Dict[str, float] = {}

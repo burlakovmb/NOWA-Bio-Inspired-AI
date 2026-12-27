@@ -6,6 +6,7 @@ from dataclasses import asdict, dataclass
 import json
 from typing import Any, Dict, List
 
+from error_guard import report_error
 from fitness import CRITERIA_ORDER
 
 
@@ -58,6 +59,7 @@ class PopulationObserver:
             try:
                 vector = evaluator.evaluate(agent)
             except Exception:
+                report_error("Observer fitness", "an agent in the mean fitness")
                 continue
             count += 1
             for criterion in CRITERIA_ORDER:
@@ -83,6 +85,7 @@ class PopulationObserver:
                 try:
                     resource_share = _safe_float(compute_share(agent_count), 0.0)
                 except Exception:
+                    report_error("Observer resources", "the resource share in this report")
                     resource_share = 0.0
             else:
                 resource_share = 0.0
@@ -107,6 +110,7 @@ class PopulationObserver:
                         0.0,
                     )
                 except Exception:
+                    report_error("Observer age", "the age of an agent in this report")
                     age_fraction = 0.0
             else:
                 age_fraction = 0.0
