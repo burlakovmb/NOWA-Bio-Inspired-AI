@@ -1238,6 +1238,15 @@ class ValueLayer:
                 for key, profile in self.expectation_memory.items()
                 if isinstance(profile, Mapping)
             ],
+            "waking_expectation_profiles": [
+                [str(key), dict(profile)]
+                for key, profile in (
+                    self._waking_expectation_profiles.items()
+                    if isinstance(getattr(self, "_waking_expectation_profiles", None), Mapping)
+                    else []
+                )
+                if isinstance(profile, Mapping)
+            ],
             "last_update_ts": self.last_update_ts,
             "last_state_key": self.last_state_key,
             "last_next_state_key": self.last_next_state_key,
@@ -1425,6 +1434,23 @@ class ValueLayer:
             inst.expectation_memory.move_to_end(state_key)
         while len(inst.expectation_memory) > inst.max_states:
             inst.expectation_memory.popitem(last=False)
+
+        waking_data = raw.get("waking_expectation_profiles") or []
+        if isinstance(waking_data, Mapping):
+            waking_data = list(waking_data.items())
+        waking_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        for item in waking_data:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            state_key = str(item[0])
+            profile = item[1]
+            if not isinstance(profile, Mapping):
+                continue
+            waking_cache[state_key] = dict(profile)
+            waking_cache.move_to_end(state_key)
+        while len(waking_cache) > inst.max_states:
+            waking_cache.popitem(last=False)
+        inst._waking_expectation_profiles = waking_cache
 
         inst.last_update_ts = raw.get("last_update_ts")
         inst.last_state_key = str(raw.get("last_state_key", ""))

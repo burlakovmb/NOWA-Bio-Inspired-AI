@@ -7,6 +7,8 @@ confidence stayed 0. Arbitration then stayed HABITUAL with reliability 1.
 
 from __future__ import annotations
 
+from unittest.mock import Mock
+
 from agent import Agent
 from cortex import CortexMemory
 from hippocampus import NOWAHippocampus
@@ -14,6 +16,7 @@ from intent_memory import IntentMemory
 from learning_guard import stable_fingerprint
 from selector import ActionSelector
 from sleep import SleepManager
+from storage import AgentStorage
 
 
 def _agent(seed: int = 1) -> Agent:
@@ -104,3 +107,84 @@ def test_action_stability_stays_unread_until_sleep_consolidates():
         for meta in agent.selector.action_metadata.values()
         if isinstance(meta, dict)
     )
+
+
+def test_mock_selector_known_reward_does_not_raise():
+    """A mock selector has _default_action_metadata; a known reward must not call dict() on it."""
+    hippocampus = Mock(spec=["activate", "store", "get_statistics"])
+    hippocampus.activate.return_value = []
+    hippocampus.store.return_value = None
+    hippocampus.get_statistics.return_value = {"active": 0}
+    cortex = Mock()
+    cortex.activate.return_value = []
+    cortex.get_statistics.return_value = {"patterns": 0}
+    selector = Mock()
+    selector.choose.return_value = "test_action"
+    intent_memory = Mock()
+    intent_memory.activate_by_context.return_value = {}
+    intent_memory.record_trace.return_value = None
+    intent_memory.strengthen_trace.return_value = None
+    agent = Agent(hippocampus, cortex, selector, intent_memory=intent_memory)
+    action = agent.step(context_events=["context1"], reward=0.7, novelty=0.3, intensity=1.5, dt=1.0)
+    assert action == "test_action"
+
+
+def test_save_load_keeps_error_likelihood_and_waking_cache(tmp_path):
+    agent = _agent(seed=1)
+    for index in range(8):
+        context = ["hungry"] if index % 2 == 0 else ["thirsty"]
+        reward = 0.7 if index % 2 == 0 else -0.2
+        agent.step(context, reward=reward, novelty=0.2, conflict=0.1, dt=1.0)
+    saved_error = float(agent.value_layer.last_error_likelihood)
+    saved_surprise = float(agent.value_layer.last_surprise)
+    saved_cache = len(agent.value_layer._waking_expectation_profiles)
+    saved_history = {action: list(values) for action, values in agent._waking_action_td.items()}
+    assert saved_error > 0.0
+    assert saved_cache > 0
+    assert saved_history
+
+    storage = AgentStorage(save_dir=str(tmp_path))
+    path = storage.save_agent(
+        agent.hippocampus,
+        agent.cortex,
+        agent.selector,
+        sleep_manager=agent.sleep_manager,
+        value_layer=agent.value_layer,
+        agent=agent,
+        filename="issue148.pkl",
+    )
+    loaded = _agent(seed=1)
+    storage.load_agent(
+        loaded.hippocampus,
+        loaded.cortex,
+        loaded.selector,
+        path,
+        sleep_manager=loaded.sleep_manager,
+        value_layer=loaded.value_layer,
+        agent=loaded,
+    )
+    assert abs(float(loaded.value_layer.last_surprise) - saved_surprise) < 1e-12
+    assert abs(float(loaded.value_layer.last_error_likelihood) - saved_error) < 1e-12
+    assert len(loaded.value_layer._waking_expectation_profiles) == saved_cache
+    assert {action: list(values) for action, values in loaded._waking_action_td.items()} == saved_history
+
+
+def test_waking_outcome_keeps_sleep_td_variance_on_consolidated_action():
+    agent = _agent(seed=1)
+    for _ in range(8):
+        agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
+    agent.sleep()
+    for action, meta in list(agent.selector.action_metadata.items()):
+        stamped = dict(meta)
+        stamped["td_variance"] = 0.123456
+        stamped["td_mean"] = 0.654321
+        stamped["consolidated"] = True
+        stamped["consolidation_flag"] = True
+        stamped["stability_score"] = 0.77
+        agent.selector.set_action_metadata(action, stamped)
+    agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
+    for meta in agent.selector.action_metadata.values():
+        assert abs(float(meta.get("td_variance", 0.0)) - 0.123456) < 1e-12
+        assert abs(float(meta.get("td_mean", 0.0)) - 0.654321) < 1e-12
+        assert bool(meta.get("consolidated", False))
+        assert abs(float(meta.get("stability_score", 0.0)) - 0.77) < 1e-12

@@ -478,6 +478,13 @@ class AgentStorage:
                         for episode_id, slot in slots.items()
                         if isinstance(slot, tuple) and len(slot) == 2
                     }
+                raw_history = getattr(agent, "_waking_action_td", None)
+                if isinstance(raw_history, dict):
+                    agent_state["waking_action_td"] = {
+                        str(action_id): [float(value) for value in values]
+                        for action_id, values in raw_history.items()
+                        if isinstance(values, list)
+                    }
             except Exception:
                 report_error("Save waking tags", "the waking tags, which the next sleep consolidates, in this save")
             try:
@@ -1214,6 +1221,7 @@ class AgentStorage:
                         "encoder",
                         "values",
                         "expectation_memory",
+                        "_waking_expectation_profiles",
                         "last_update_ts",
                         "last_state_key",
                         "last_next_state_key",
@@ -1244,6 +1252,7 @@ class AgentStorage:
                         "last_stability_score",
                         "last_surprise",
                         "last_prediction_shock",
+                        "last_error_likelihood",
                         "last_replay_priority",
                         "last_consolidation_weight",
                         "shock_count_total",
@@ -1315,6 +1324,14 @@ class AgentStorage:
                         for episode_id, slot in raw_slots.items()
                         if isinstance(slot, (list, tuple)) and len(slot) == 2
                     }
+                raw_history = agent_state.get("waking_action_td")
+                if isinstance(raw_history, dict):
+                    restored_history = {}
+                    for action_id, values in raw_history.items():
+                        if not isinstance(values, list):
+                            continue
+                        restored_history[str(action_id)] = [float(value) for value in values]
+                    agent._waking_action_td = restored_history
             except Exception:
                 report_error("Load waking tags", "a part of the saved waking tags, which the next sleep consolidates")
             _bind_restored_two_tier(agent, sleep_manager)

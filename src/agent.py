@@ -3378,7 +3378,9 @@ class Agent:
         """Keep the waking TD spread of one action for the next arbitration.
 
         Writes ``td_mean`` and ``td_variance`` only. ``consolidated`` and the
-        stability scores stay as sleep left them.
+        stability scores stay as sleep left them. A consolidated action keeps
+        the sleep TD spread: the next waking outcome does not replace it.
+        A selector without a real ``action_metadata`` dict is left untouched.
         """
         action = str(action_id or "")
         if not action:
@@ -3403,17 +3405,27 @@ class Agent:
         selector = getattr(self, "selector", None)
         if selector is None:
             return
-        existing = {}
         metadata = getattr(selector, "action_metadata", None)
-        if isinstance(metadata, dict) and action in metadata and isinstance(metadata.get(action), dict):
-            existing = dict(metadata.get(action) or {})
-        elif hasattr(selector, "_default_action_metadata"):
-            existing = dict(selector._default_action_metadata(action))
+        if not isinstance(metadata, dict):
+            return
+        existing = {}
+        current = metadata.get(action)
+        if isinstance(current, dict):
+            existing = dict(current)
+        else:
+            default_fn = getattr(selector, "_default_action_metadata", None)
+            if callable(default_fn):
+                default_meta = default_fn(action)
+                if isinstance(default_meta, dict):
+                    existing = dict(default_meta)
+        if bool(existing.get("consolidated", existing.get("consolidation_flag", False))):
+            return
         existing["td_mean"] = float(mean_v)
         existing["td_variance"] = float(max(0.0, variance_v))
-        if hasattr(selector, "set_action_metadata"):
-            selector.set_action_metadata(action, existing)
-        elif isinstance(metadata, dict):
+        set_metadata = getattr(selector, "set_action_metadata", None)
+        if callable(set_metadata):
+            set_metadata(action, existing)
+        else:
             metadata[action] = existing
 
     def _count_evaluated_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
