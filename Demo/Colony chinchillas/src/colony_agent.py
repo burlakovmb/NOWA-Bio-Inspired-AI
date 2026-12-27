@@ -2772,8 +2772,20 @@ class ChinchillaAgent(Agent):
 
         try:
             runtime = getattr(self, "autonomous_runtime", None)
+            rest_time = max(0.0, sleep_duration_s) / 60.0
             if runtime is not None and hasattr(runtime, "energy_system"):
-                runtime.energy_system.recover(rest_time=max(0.0, sleep_duration_s) / 60.0)
+                runtime.energy_system.recover(rest_time=rest_time)
+            elif runtime is None:
+                # Genome-less animals keep energy on ``_energy_override``.
+                # Recover only in this real sleep bout, with the same bounded
+                # formula as ``EnergySystem.recover`` (rate 0.03).
+                rate = 0.03
+                rest = max(0.0, rest_time)
+                factor = 1.0 - math.exp(-rate * rest) if rate > 0.0 and rest > 0.0 else 0.0
+                energy = _clamp(float(getattr(self, "_energy_override", 1.0)), 0.0, 1.0)
+                deficit = max(0.0, 1.0 - energy)
+                recovered = deficit * factor
+                self._energy_override = _clamp(energy + recovered, 0.0, 1.0)
         except Exception:
             pass
 
