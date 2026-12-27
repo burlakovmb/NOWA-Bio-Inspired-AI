@@ -80,33 +80,92 @@ def test_seeded_life_reaches_deliberative_at_least_once():
     ) > 0.0
 
 
-def test_action_stability_stays_unread_until_sleep_consolidates():
-    """Reliability stays 1.0 while no action is consolidated. Sleep still owns that flag."""
+def test_unknown_stability_is_not_a_reliable_habit():
+    """No consolidated action means the policy is untested, not fully reliable."""
+    from decision_arbitrator import DecisionArbitrator
+
+    arbitrator = DecisionArbitrator()
+    unknown = arbitrator.arbitrate(
+        pressure_vector={"A": 1.0},
+        action_metadata={"A": {"td_variance": 0.05}},
+        error_likelihood=0.1,
+        surprise=0.05,
+        stress_level=0.0,
+        action_stability_mean=None,
+        causality_mean=None,
+    )
+    assert unknown["policy_reliability"] == 0.0
+    assert unknown["decision_mode"] == "DELIBERATIVE"
+    assert arbitrator.reliability_threshold == 0.35
+    assert arbitrator.base_threshold == 0.55
+
     agent = _agent(seed=2)
     for _ in range(40):
         agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
-    confidences = [
-        float(getattr(exp, "expectation_confidence_score", 0.0) or 0.0)
-        for exp in agent.hippocampus.experiences
-    ]
-    assert confidences and max(confidences) > 0.0
     assert all(
         not bool(meta.get("consolidated", False))
         for meta in agent.selector.action_metadata.values()
         if isinstance(meta, dict)
     )
     out = agent._last_decision_arbitration_output
-    assert out.get("policy_reliability") == 1.0
+    assert out.get("policy_reliability") == 0.0
+    assert out.get("decision_mode") == "DELIBERATIVE"
+    assert agent.value_layer.expectation_memory == {}
+
+
+def test_sleep_rescores_expectation_before_sac_without_lowering_confidence_gate():
+    """Replay updates the expectation, then SAC reads confidence. The 0.6 gate stays."""
+    agent = _agent(seed=2)
+    for _ in range(40):
+        agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
+    waking_confidence = max(
+        float(getattr(exp, "expectation_confidence_score", 0.0) or 0.0)
+        for exp in agent.hippocampus.experiences
+    )
+    assert waking_confidence < 0.6
     agent.sleep()
-    sac = getattr(agent.sleep_manager, "last_sac_stats", {}) or {}
-    # Confidence is now written, but a frozen waking Q keeps |TD| large, so
-    # confirmation does not lift confidence through the SAC gate of 0.6.
-    assert int(sac.get("sac_rejected_confidence", 0) or 0) >= 1
+    assert agent.sleep_manager.sac_theta_conf == 0.6
+    assert agent.value_layer.expectation_memory
+    sleep_confidence = max(
+        float(getattr(exp, "expectation_confidence_score", 0.0) or 0.0)
+        for exp in agent.hippocampus.experiences
+    )
+    assert sleep_confidence > waking_confidence
+    # One identical-context night can raise confidence and still leave
+    # stability or consolidation probability below the SAC gates.
     assert all(
         not bool(meta.get("consolidated", False))
         for meta in agent.selector.action_metadata.values()
         if isinstance(meta, dict)
     )
+
+
+def test_sleep_can_consolidate_and_habit_can_become_reliable():
+    """Varied constant-reward life: sleep consolidates, later reliability can hold habit."""
+    agent = _agent(seed=1)
+    consolidated = []
+    habitual_after = 0
+    for _night in range(12):
+        for index in range(40):
+            context = ["hungry"] if index % 3 else ["thirsty", "novel"]
+            novelty = 0.8 if index % 7 == 0 else 0.1
+            conflict = 0.6 if index % 11 == 0 else 0.05
+            agent.step(context, reward=0.8, novelty=novelty, conflict=conflict, dt=1.0)
+            if consolidated and agent._last_decision_arbitration_output.get("decision_mode") == "HABITUAL":
+                habitual_after += 1
+        agent.sleep()
+        consolidated = [
+            action
+            for action, meta in agent.selector.action_metadata.items()
+            if isinstance(meta, dict) and bool(meta.get("consolidated", False))
+        ]
+        if consolidated and habitual_after:
+            break
+    assert consolidated
+    assert habitual_after >= 1
+    assert float(agent._last_decision_arbitration_output.get("policy_reliability", 0.0)) >= 0.35
+    assert agent.decision_arbitrator.reliability_threshold == 0.35
+    assert agent.sleep_manager.sac_theta_conf == 0.6
 
 
 def test_mock_selector_known_reward_does_not_raise():

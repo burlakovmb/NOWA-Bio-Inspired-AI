@@ -1938,6 +1938,50 @@ class ValueLayer:
             waking.pop(key, None)
         return profile
 
+    def consolidate_replay_expectation(
+        self,
+        state_key: str,
+        reward: float,
+        *,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        step_marker: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Write the stable expectation of one replayed outcome.
+
+        Sleep only. The prediction error is the replayed reward against the
+        expectation mean. The Q TD error is the value-learning signal, and
+        while Q is still unlearned a large TD means "not learned yet", not
+        that the outcome failed to confirm the expectation. Daytime
+        ``last_surprise`` and ``last_error_likelihood`` stay as waking left
+        them.
+        """
+        from learning_guard import assert_learning_allowed
+
+        if not assert_learning_allowed("ValueLayer.consolidate_replay_expectation"):
+            return {}
+
+        key = str(state_key)
+        previous = self._previous_observation_profile(key, state_snapshot=state_snapshot)
+        mean_prev = _safe_float(previous.get("expected_reward_mean"), 0.0)
+        delta_raw = _safe_float(reward, 0.0) - mean_prev
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+        )
+        self.expectation_memory[key] = profile
+        self.expectation_memory.move_to_end(key)
+        self._upsert_similarity_index_entry(key, profile)
+        while len(self.expectation_memory) > self.max_states:
+            removed_key, _ = self.expectation_memory.popitem(last=False)
+            self._remove_similarity_index_entry(str(removed_key))
+        waking = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(waking, dict):
+            waking.pop(key, None)
+        return profile
+
     def observe_outcome(
         self,
         state_key: str,

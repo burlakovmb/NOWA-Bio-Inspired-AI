@@ -766,6 +766,17 @@ class SleepManager:
             stats["replay_blocked"] = bool(
                 stats.get("replay_blocked", False) or replay_stats.get("replay_blocked", False)
             )
+            # Replay has already updated Q. Score the expectation from the
+            # replayed outcomes before SAC reads confidence and stability.
+            self._rescore_replay_expectations(replay_sample)
+            if replay_sample:
+                confidence_values = [self._episode_confidence_score(exp) for exp in replay_sample]
+                stability_values = [self._episode_expectation_stability(exp) for exp in replay_sample]
+                if confidence_values:
+                    stats["replay_confidence_mean"] = float(sum(confidence_values) / float(len(confidence_values)))
+                if stability_values:
+                    stats["replay_stability_mean"] = float(sum(stability_values) / float(len(stability_values)))
+            already_consolidated = self._consolidated_action_ids()
             sac_stats = self._apply_semantic_action_consolidation(
                 replay_sample,
                 sleep_state=True,
@@ -773,6 +784,11 @@ class SleepManager:
             for key, value in sac_stats.items():
                 if key in stats:
                     stats[key] = value
+            self._refresh_consolidated_action_stability(
+                replay_sample,
+                sac_phase=str(stats.get("sac_phase", "TRANSITIONAL")),
+                action_ids=already_consolidated,
+            )
             sync_stats = self._sync_edpc_sac(
                 replay_sample,
                 sleep_phase=str(stats.get("sac_phase", "TRANSITIONAL")),
@@ -2086,6 +2102,123 @@ class SleepManager:
             return None
         return None
 
+    def _rescore_replay_expectations(self, replay_sample: List) -> None:
+        """Update replayed expectations, then refresh SAC inputs.
+
+        Waking confidence is scored from the Q TD error. Sleep first lets
+        replay move Q, then writes the expectation from the replayed reward
+        and scores confidence from that expectation error. An episode that
+        already clears the SAC confidence and stability gates keeps the
+        scores it arrived with.
+        """
+        value_layer = getattr(self, "value_layer", None)
+        consolidate = getattr(value_layer, "consolidate_replay_expectation", None)
+        if value_layer is None or not callable(consolidate):
+            return
+
+        theta_conf = max(0.0, min(1.0, float(getattr(self, "sac_theta_conf", 0.6))))
+        theta_stab = max(0.0, min(1.0, float(getattr(self, "sac_theta_stab", 0.5))))
+
+        for exp in list(replay_sample or []):
+            state_key = str(getattr(exp, "value_state_key", "") or "").strip()
+            snapshot = getattr(exp, "value_state_snapshot", None)
+            if not state_key and isinstance(snapshot, dict) and snapshot:
+                try:
+                    state_key = str(value_layer.encoder.encode(snapshot))
+                except Exception:
+                    report_error("Sleep expectation key", "the expectation key of a replayed episode")
+                    continue
+            if not state_key:
+                continue
+            try:
+                profile = consolidate(
+                    state_key,
+                    self._offline_reward(exp),
+                    state_snapshot=snapshot if isinstance(snapshot, dict) else None,
+                )
+            except Exception:
+                report_error("Sleep expectation replay", "the expectation update of a replayed episode")
+                continue
+            if not isinstance(profile, dict) or not profile:
+                continue
+
+            confidence_now = self._episode_confidence_score(exp)
+            stability_now = self._episode_expectation_stability(exp)
+            if confidence_now > theta_conf and stability_now > theta_stab:
+                continue
+
+            exp.expected_reward_mean = float(profile.get("expected_reward_mean", 0.0) or 0.0)
+            exp.expected_reward_var = float(profile.get("expected_reward_var", 0.0) or 0.0)
+            exp.confirmation_count = float(profile.get("confirmation_count", 0.0) or 0.0)
+            exp.expectation_confidence_score = float(profile.get("confidence_score", 0.0) or 0.0)
+            exp.expectation_stability_score = float(profile.get("stability_score", 0.0) or 0.0)
+            exp.prediction_shock_score = float(profile.get("prediction_shock", 0.0) or 0.0)
+            exp.prediction_shock_flag = bool(profile.get("prediction_shock_flag", False))
+            exp.error_likelihood = float(profile.get("error_likelihood", 0.0) or 0.0)
+            exp.consolidation_weight = float(profile.get("consolidation_weight", 0.0) or 0.0)
+
+    def _consolidated_action_ids(self) -> set:
+        selector = getattr(self, "selector", None)
+        metadata = getattr(selector, "action_metadata", None)
+        if not isinstance(metadata, dict):
+            return set()
+        found = set()
+        for action_id, meta in metadata.items():
+            if isinstance(meta, dict) and bool(meta.get("consolidated", meta.get("consolidation_flag", False))):
+                found.add(str(action_id))
+        return found
+
+    def _refresh_consolidated_action_stability(
+        self,
+        replay_sample: List,
+        *,
+        sac_phase: str,
+        action_ids: set,
+    ) -> None:
+        """Let an already consolidated habit follow later stable replay.
+
+        The first consolidation stores the expectation stability of that
+        night. Later cycles can raise the same score when replayed episodes
+        of that action are again confident and stable. REM is left to the
+        SAC decrease: this refresh does not undo it. The write keeps the
+        rest of the action metadata, including the SAC phase.
+        """
+        if str(sac_phase).upper() == "REM":
+            return
+        selector = getattr(self, "selector", None)
+        metadata = getattr(selector, "action_metadata", None)
+        if selector is None or not isinstance(metadata, dict) or not action_ids:
+            return
+        theta_conf = max(0.0, min(1.0, float(getattr(self, "sac_theta_conf", 0.6))))
+        theta_stab = max(0.0, min(1.0, float(getattr(self, "sac_theta_stab", 0.5))))
+        grouped: Dict[str, List[float]] = {}
+        for exp in list(replay_sample or []):
+            action_id = self._extract_action_id(exp)
+            if not action_id or str(action_id) not in action_ids:
+                continue
+            confidence = self._episode_confidence_score(exp)
+            stability = self._episode_expectation_stability(exp)
+            if confidence <= theta_conf or stability <= theta_stab:
+                continue
+            grouped.setdefault(str(action_id), []).append(stability)
+        for action_id, values in grouped.items():
+            current_meta = metadata.get(action_id)
+            if not isinstance(current_meta, dict):
+                continue
+            meta = dict(current_meta)
+            if not bool(meta.get("consolidated", meta.get("consolidation_flag", False))):
+                continue
+            evidence = sum(values) / float(len(values))
+            current = max(0.0, min(1.0, float(meta.get("stability_score", meta.get("stability", 0.0)) or 0.0)))
+            if evidence <= current:
+                continue
+            meta["stability_score"] = float(max(0.0, min(1.0, evidence)))
+            meta["stability"] = float(meta["stability_score"])
+            if hasattr(selector, "set_action_metadata"):
+                selector.set_action_metadata(action_id, meta)
+            else:
+                metadata[str(action_id)] = dict(meta)
+
     def _apply_semantic_action_consolidation(
         self,
         replay_sample: List,
@@ -2345,6 +2478,10 @@ class SleepManager:
                 0.0,
                 min(1.0, float(meta.get("stability_score", semantic_conf_old))),
             )
+            # The selector default is 0. The first consolidation stores the
+            # replayed expectation stability; later nights keep the saved score.
+            if stability_old <= 0.0:
+                stability_old = max(0.0, min(1.0, float(mean_stability)))
 
             base_stats["phase_distribution"][phase] += 1
             alpha_mu = alpha_base

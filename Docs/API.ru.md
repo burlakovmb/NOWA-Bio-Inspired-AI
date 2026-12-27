@@ -372,8 +372,9 @@ def arbitrate(
    - предыдущий режим `DELIBERATIVE` снимается не сразу: для снятия неопределённость должна уйти ниже границы понижения
 4. Вычисляет температуру политики:
    - `policy_temperature = clamp(base_temp + uncertainty_gain * global_uncertainty, temp_min, temp_max)`
-5. Вычисляет надёжность политики, когда заданы устойчивость и причинность:
+5. Вычисляет надёжность политики по устойчивости и причинности:
    - `policy_reliability = clamp(stability_mean * (1 - uncertainty) * causality_mean, 0, 1)`
+   - отсутствующие `action_stability_mean` или `causality_mean` считаются `0`, а не полностью надёжной привычкой
    - низкая надёжность может принудительно включить режим `DELIBERATIVE`
 6. Возвращает:
    - `decision_mode`

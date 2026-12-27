@@ -389,8 +389,9 @@ Behavior notes:
    - previous `DELIBERATIVE` mode is not immediately dropped unless uncertainty goes below downshift boundary
 4. Computes policy temperature:
    - `policy_temperature = clamp(base_temp + uncertainty_gain * global_uncertainty, temp_min, temp_max)`
-5. Computes policy reliability when stability/causality are provided:
+5. Computes policy reliability from stability and causality:
    - `policy_reliability = clamp(stability_mean * (1 - uncertainty) * causality_mean, 0, 1)`
+   - a missing `action_stability_mean` or `causality_mean` is scored as `0`, not as a fully reliable habit
    - low reliability can force `DELIBERATIVE` mode
 6. Returns:
    - `decision_mode`
