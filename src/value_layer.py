@@ -521,6 +521,10 @@ class ValueLayer:
         default_factory=dict, init=False, repr=False
     )
     _similarity_key_to_bucket: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    # Daytime EDPC readout. Not the stable expectation_memory: sleep owns that table.
+    _waking_expectation_profiles: "OrderedDict[str, Dict[str, Any]]" = field(
+        default_factory=OrderedDict, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         legacy_alpha = _safe_float(self.alpha_default, 0.03)
@@ -1878,6 +1882,98 @@ class ValueLayer:
     ) -> Dict[str, float]:
         key = str(state_key)
         previous = self._get_expectation_profile(key, state_snapshot=state_snapshot)
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+            state_vector=state_vector,
+        )
+        self.expectation_memory[key] = profile
+        self.expectation_memory.move_to_end(key)
+        self._upsert_similarity_index_entry(key, profile)
+        while len(self.expectation_memory) > self.max_states:
+            removed_key, _ = self.expectation_memory.popitem(last=False)
+            self._remove_similarity_index_entry(str(removed_key))
+
+        self._set_last_expectation_metrics(profile)
+        shock_obs = 1.0 if bool(profile.get("prediction_shock_flag", False)) else 0.0
+        self.shock_frequency_ema = _clamp(
+            ((1.0 - self.shock_frequency_beta) * self.shock_frequency_ema)
+            + (self.shock_frequency_beta * shock_obs),
+            0.0,
+            1.0,
+        )
+        if bool(profile.get("prediction_shock_flag", False)):
+            self.shock_count_total += 1
+        waking = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(waking, dict):
+            waking.pop(key, None)
+        return profile
+
+    def observe_outcome(
+        self,
+        state_key: str,
+        reward: float,
+        delta_raw: float,
+        step_marker: Optional[float] = None,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        state_vector: Optional[List[float]] = None,
+    ) -> Dict[str, Any]:
+        """Read the prediction error of one waking outcome.
+
+        Surprise, error likelihood, confidence and stability are computed from
+        the current expectation and this TD error. ``expectation_memory`` and
+        Q stay unchanged: those tables are written only in sleep.
+        """
+        key = str(state_key)
+        previous = self._previous_observation_profile(key, state_snapshot=state_snapshot)
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+            state_vector=state_vector,
+        )
+        cache = getattr(self, "_waking_expectation_profiles", None)
+        if not isinstance(cache, OrderedDict):
+            cache = OrderedDict()
+            self._waking_expectation_profiles = cache
+        cache[key] = dict(profile)
+        cache.move_to_end(key)
+        while len(cache) > self.max_states:
+            cache.popitem(last=False)
+        self._set_last_expectation_metrics(profile)
+        return profile
+
+    def _previous_observation_profile(
+        self,
+        state_key: str,
+        *,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        key = str(state_key)
+        if key in self.expectation_memory:
+            return self._get_expectation_profile(key, state_snapshot=state_snapshot)
+        cache = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(cache, Mapping):
+            cached = cache.get(key)
+            if isinstance(cached, Mapping):
+                return dict(cached)
+        return self._get_expectation_profile(key, state_snapshot=state_snapshot)
+
+    def _expectation_profile_from_outcome(
+        self,
+        *,
+        previous: Mapping[str, Any],
+        reward: float,
+        delta_raw: float,
+        step_marker: Optional[float] = None,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        state_vector: Optional[List[float]] = None,
+    ) -> Dict[str, Any]:
         reward_v = _safe_float(reward, 0.0)
         delta_abs = abs(_safe_float(delta_raw, 0.0))
 
@@ -1928,7 +2024,7 @@ class ValueLayer:
             state_vector = self._state_vector_from_snapshot(state_snapshot)
         state_features = self.encoder.normalize(state_snapshot) if isinstance(state_snapshot, Mapping) else None
 
-        profile = {
+        profile: Dict[str, Any] = {
             "expected_reward_mean": float(mean_new),
             "expected_reward_var": float(max(0.0, var_new)),
             "confirmation_count": float(max(0.0, confirmation_new)),
@@ -1948,23 +2044,6 @@ class ValueLayer:
             profile["state_vector"] = [float(x) for x in state_vector]
         if isinstance(state_features, Mapping):
             profile["state_features"] = dict(state_features)
-        self.expectation_memory[key] = profile
-        self.expectation_memory.move_to_end(key)
-        self._upsert_similarity_index_entry(key, profile)
-        while len(self.expectation_memory) > self.max_states:
-            removed_key, _ = self.expectation_memory.popitem(last=False)
-            self._remove_similarity_index_entry(str(removed_key))
-
-        self._set_last_expectation_metrics(profile)
-        shock_obs = 1.0 if prediction_shock_flag else 0.0
-        self.shock_frequency_ema = _clamp(
-            ((1.0 - self.shock_frequency_beta) * self.shock_frequency_ema)
-            + (self.shock_frequency_beta * shock_obs),
-            0.0,
-            1.0,
-        )
-        if prediction_shock_flag:
-            self.shock_count_total += 1
         return profile
 
     def _append_alpha_trajectory(self, alpha_value: float) -> None:

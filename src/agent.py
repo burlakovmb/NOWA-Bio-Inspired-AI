@@ -3322,29 +3322,99 @@ class Agent:
                 report_error("Agent last prediction error", "the exploration change after this outcome")
         self._count_evaluated_outcome(episode_id, action_name, outcome)
         # Last, because it is not undone: an outcome that failed leaves no prediction error to the next step.
+        # EDPC readout of this outcome: last_surprise / last_error_likelihood feed the next arbitration.
+        # Stable Q and expectation_memory stay untouched.
+        observed = {}
+        if layer is not None and hasattr(layer, "observe_outcome"):
+            try:
+                observed = dict(
+                    layer.observe_outcome(
+                        state_key=state_key,
+                        reward=float(outcome),
+                        delta_raw=float(td_error),
+                        state_snapshot=state_snapshot,
+                    )
+                    or {}
+                )
+            except Exception:
+                report_error("Agent waking expectation", "the surprise and error likelihood of this outcome")
+                observed = {}
         if dopamine_delta is not None:
             layer.last_td_error = float(td_error)
             layer.last_reward_raw = float(outcome)
             layer.last_dopamine_delta = dopamine_delta
+        try:
+            self._note_waking_action_td(action_name, float(td_error))
+        except Exception:
+            report_error("Agent waking TD spread", "the TD spread of this action for the next choice")
+        confidence_score = float(observed.get("confidence_score", 0.0) or 0.0)
+        stability_score = float(observed.get("stability_score", 0.0) or 0.0)
+        prediction_shock_score = float(observed.get("prediction_shock", 0.0) or 0.0)
         return {
             "td_error": float(td_error),
             "state_key": state_key,
-            "replay_priority": abs(float(td_error)),
-            "consolidation_weight": max(0.0, min(1.0, abs(float(td_error)))),
-            "confidence_score": 0.0,
-            "stability_score": 0.0,
-            "prediction_shock": False,
-            "expected_reward_mean": 0.0,
-            "expected_reward_var": 0.0,
-            "confirmation_count": 0.0,
-            "prediction_shock_score": 0.0,
-            "error_likelihood": 0.0,
-            "shock_replay_boost": 1.0,
+            "replay_priority": float(observed.get("replay_priority", abs(float(td_error)))),
+            "consolidation_weight": max(
+                0.0,
+                min(1.0, float(observed.get("consolidation_weight", abs(float(td_error))))),
+            ),
+            "confidence_score": confidence_score,
+            "stability_score": stability_score,
+            "prediction_shock": bool(observed.get("prediction_shock_flag", False)),
+            "expected_reward_mean": float(observed.get("expected_reward_mean", 0.0) or 0.0),
+            "expected_reward_var": float(observed.get("expected_reward_var", 0.0) or 0.0),
+            "confirmation_count": float(observed.get("confirmation_count", 0.0) or 0.0),
+            "prediction_shock_score": prediction_shock_score,
+            "error_likelihood": float(observed.get("error_likelihood", 0.0) or 0.0),
+            "shock_replay_boost": float(observed.get("shock_replay_boost", 1.0) or 1.0),
+            "surprise": float(observed.get("surprise", 0.0) or 0.0),
             "value": float(q_eff) + q_delta,
             "q_delta": q_delta,
             "go_delta": go_delta,
             "nogo_delta": nogo_delta,
         }
+
+    def _note_waking_action_td(self, action_id: str, td_error: float, max_history: int = 32) -> None:
+        """Keep the waking TD spread of one action for the next arbitration.
+
+        Writes ``td_mean`` and ``td_variance`` only. ``consolidated`` and the
+        stability scores stay as sleep left them.
+        """
+        action = str(action_id or "")
+        if not action:
+            return
+        history_map = getattr(self, "_waking_action_td", None)
+        if not isinstance(history_map, dict):
+            history_map = {}
+            self._waking_action_td = history_map
+        history = history_map.get(action)
+        if not isinstance(history, list):
+            history = []
+        history.append(float(td_error))
+        max_len = max(2, int(max_history))
+        if len(history) > max_len:
+            history = history[-max_len:]
+        history_map[action] = history
+        mean_v = sum(history) / float(len(history))
+        if len(history) > 1:
+            variance_v = sum((value - mean_v) ** 2 for value in history) / float(len(history))
+        else:
+            variance_v = 0.0
+        selector = getattr(self, "selector", None)
+        if selector is None:
+            return
+        existing = {}
+        metadata = getattr(selector, "action_metadata", None)
+        if isinstance(metadata, dict) and action in metadata and isinstance(metadata.get(action), dict):
+            existing = dict(metadata.get(action) or {})
+        elif hasattr(selector, "_default_action_metadata"):
+            existing = dict(selector._default_action_metadata(action))
+        existing["td_mean"] = float(mean_v)
+        existing["td_variance"] = float(max(0.0, variance_v))
+        if hasattr(selector, "set_action_metadata"):
+            selector.set_action_metadata(action, existing)
+        elif isinstance(metadata, dict):
+            metadata[action] = existing
 
     def _count_evaluated_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
         """Count one evaluated outcome. Bookkeeping, not a stable-tier write.
