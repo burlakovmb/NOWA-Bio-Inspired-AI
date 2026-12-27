@@ -101,7 +101,7 @@ The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. 
 
 The issue leaves ten decisions open. This phase follows the answers proposed in the issue comment: a new module, record only, the copy of the executed act, no new genes, the model is saved. If one of them is decided otherwise, this phase changes with it.
 
-Decision 8, about the tests of phase 4, was made by the owner on 2026-12-27: all three tests, the mark on the body among them; the test cues stay in the bench; the reaction belongs in the core and is off until a solution connects it.
+Decision 8, about the tests of phase 4, was made by the owner on 2026-12-27: all three tests, the mark on the body among them; the test cues stay in the bench; the reaction belongs in the core and is off until a solution connects it. On the first results the owner decided on the same day: the changed scent has to be one that the animal has met as often as its own, and phase 4 stays open.
 
 ## 10. Known limits
 
@@ -151,7 +151,7 @@ The act is the executed one, in the context of its episode, also when the rating
 
 A mirror test asks whether an animal takes what it perceives for itself. Chinchillas live by sound and smell, so here it is asked with sounds and scents. There is no mirror and no rule "this is you".
 
-**State.** The reaction is in the core, `Agent.cue_novelty`, and off by default. The test cues exist only in the bench, `tools/bench_issue_125_mirror.py`. The demo does not use either.
+**State.** The reaction is in the core, `Agent.cue_novelty`, and off by default. The test cues exist only in the bench, `tools/bench_issue_125_mirror.py`. The demo does not use either. Phase 4 is not closed: the animals do not act on a strange mark, and a way from "something strange on me" to an act is a separate task.
 
 ### The reaction
 
@@ -192,13 +192,15 @@ In a free colony of six animals, before the first night and after it:
 | --- | --- | --- |
 | Contingency | A sound that comes when the animal sets out to eat, to drink, to run in the wheel or to take a dust bath | A sound that comes when its partner does. Both are heard equally well, and the names are drawn anew for every animal |
 | Trace | The scent signature the animal leaves where it begins to rest, to groom itself or to take a dust bath | The signature of each other animal. The animals learn from the traces they meet. For the comparison no trace is laid: the bench reads how new each signature would be at that place and moment |
-| Mark on the body | The own scent on the own body | The own scent with an addition, the scent of the partner, and a sham: the same without a scent |
+| Mark on the body | The own scent on the own body | A changed scent met as often as the own one, but not through the acts of the animal; the scent of the partner; and a sham, the same without a scent |
 
 A cue is sensed from the next tick on, by the animal that made it too. A trace lasts for 60 s and is smelled in its own zone only, as the scent marks of the colony are (#121). The bench has traces of its own: the marks of #121 are no cues of a context, so the forward model does not learn them, and no animal smells its own.
 
 **The mark** is put on once for each animal, at the end of a sleep, so no waking act of the animal brings it. Only the animal itself smells it, everywhere, until it has finished a `groom_self` bout. The removal exists in the bench only, and what `groom_self` does to the animal in the colony is unchanged. Two things are read: how new the scent is on waking, and how often the animal chooses `groom_self` while the mark is on.
 
-**Result.** The first two tests are passed. The mark test is passed for the novelty of a foreign scent, not for the choice of grooming, and the changed scent is new for another reason than whose it is. The numbers are in the [QA report](../qa/issue-125-mirror-analog.en.md).
+**The changed scent** has a name of its own, the signature the animal leaves with a `+`. The core sees the name of a scent only, so "like my own" does not exist for it. The bench lays this scent as a trace like the own one, in the zone where the animal is and for 60 s. When it comes is drawn by lot from a random generator of its own, at the end of every bout, whatever the animal did in it. A lot counts only while the animal has met this scent less often than its own. So by the time of the mark the animal has met both about equally often, and only one of them through its own acts. The lots are the same with every mark. From the mark on the scent comes at the pace it had till then, whatever is on the body.
+
+**Result.** The first two tests are passed. In the mark test the changed scent is newer than the own one, though both were met equally often, and with shuffled acts this is gone. For the scent of the partner the reading at the mark does not show it. The choice of grooming does not depend on the mark, so this part is not passed. The numbers are in the [QA report](../qa/issue-125-mirror-analog.en.md).
 
 ### Biology
 
@@ -210,9 +212,9 @@ That the setting is off by default is an engineering choice, not a biological on
 
 - It is a test of telling own from other by behaviour, not of consciousness.
 - **Novelty hardly steers the choice.** With the novelty held at `0` or at `0.4` for a whole life the animals choose to groom almost equally often. So a weaker novelty alone cannot make them treat a mark otherwise. For that the mind would need a way from "something strange on me" to an act, and it has none.
-- **A scent never met is always new.** A changed scent has the attribution `0` whoever it comes from, also with shuffled acts. Only the comparison with the scent of another animal shows that the act counts.
+- **A scent never met is always new.** Its attribution is `0` whoever it comes from, also with shuffled acts, so a comparison with it does not show that the act counts. Both scents have to be met equally often.
 - With the setting off every cue stays at `0.4` by construction. The controls that could have failed are the shuffled acts, the exchanged signatures and the own sound without the own act.
 - Noradrenaline falls for both sounds, more for the own one, but ends up equal for them.
-- The partner's sound is claimed too, by about a quarter.
+- The partner's sound is claimed too, by a quarter to a third.
 - A cue is told apart only if it depends on the act. A sound of every change of the zone was tried first. The animals change the zone in almost every bout, so the sound came after every act, and the partner's sound was weakened more than the own one.
 - A foreign scent is weakened too, by a half. For a cue that may be older the largest of many small attributions is taken, and it is seldom zero.

@@ -14,10 +14,18 @@ No mirror and no rule "this is you". A free colony lives with three kinds of cue
   or to take a dust bath. The trace lasts for ``TRACE_S`` and is smelled in its own zone only, as the scent marks of
   the colony are (#121). Those marks are not used here: they are no cues of a context, and no animal smells its own.
 - **mark** (mark test on the body). Once, at the end of a sleep, the bench puts a scent on every animal: its own
-  (``own``), its own with an addition (``changed``) or that of its partner (``other``). ``sham`` is the same without a
-  scent. Only the animal itself smells it, everywhere, until it has finished grooming itself. The colony knows no
-  such mark, and what ``groom_self`` does to the animal is unchanged. ``--marked before`` marks at the end of the
-  first sleep if that has taught nothing yet, ``after`` at the end of the first one that has.
+  (``own``), the ``changed`` one or that of its partner (``other``). ``sham`` is the same without a scent. Only the
+  animal itself smells it, everywhere, until it has finished grooming itself. The colony knows no such mark, and what
+  ``groom_self`` does to the animal is unchanged. ``--marked before`` marks at the end of the first sleep if that has
+  taught nothing yet, ``after`` at the end of the first one that has.
+
+The **changed** scent is a name of its own, the signature the animal leaves with a ``+``. To the core the two names
+have nothing in common. The animal has met it as often as its own scent, but not through its own acts: the bench lays it
+as a trace like any other, where the animal is, by lot. A lot of a separate generator is drawn at the end of every bout,
+whatever the animal did in it, and counts while the animal has met this scent less often than its own. The lots are the
+same with every mark, so the runs of one seed are the same up to the first mark. A lot by the clock would favour the
+long acts, and the scent would follow them. From its mark on the scent comes to an animal at the pace it had till then:
+a scent on the body is not met anew, and the count would go on by what the mark is.
 
 A cue made in one tick is sensed from the next one on, by the animal that made it too. A sound stays sensed until a
 bout opens with it, so one between two bouts is not lost.
@@ -35,14 +43,17 @@ The row has, before the first night and after it:
 - ``alert``: noradrenaline at the end of a bout that began with the own sound alone or with the partner's alone;
 - ``scent``: how new the scent of the animal and that of each other animal would be if it came at the end of this bout.
   No trace is laid for it, the reaction is only read, so place, moment and age are the same for all;
-  ``familiar`` is the other animal whose scent this one had met most often.
+  ``familiar`` is the other animal whose scent this one had met most often, ``changed`` the changed scent.
 
 ``less`` counts the animals to which the own cue was less new than the other one.
 
 ``mark`` is about the marks of this run, from waking until they are groomed off, or until the first lesson with
 ``--marked before``. ``new``: how new the scent is on waking, read like ``scent``, so a trace of it in the same place
 does not hide it. ``choices``: the choices the animals made with the mark on, and ``groom``, how many of them were to
-groom. ``marked``: the animals that were marked, and ``off``, those that groomed the mark off.
+groom. ``marked``: the animals that were marked, and ``off``, those that groomed the mark off. ``met``: how often each
+of them had met the three scents before its mark. A scent is met when it has come anew as a bout opens.
+``after_marking``: how many of these meetings came right after an act that leaves a trace, and of how many. ``bouts`` is
+the same for all their bouts till then: how many were such an act.
 
 Conditions: ``on`` is the reaction of the core with phases 1 and 2. ``off`` is the same without the reaction
 (``PlasticityConfig.attenuate_own_cues``), so every cue stays at 0.4 by construction. ``shuffled`` gives the model a
@@ -76,6 +87,8 @@ SOUNDING = ("eat", "drink", "run_wheel", "dust_bath")
 MARKING = ("rest", "groom_self", "dust_bath")
 SOUND, SCENT = "sound:", "scent:"
 MARKS = ("sham", "own", "changed", "other")
+CHANGED = "+"  # added to the name of the scent the animal leaves
+CHANCE = 0.5  # of a lot for the changed scent
 
 
 class Traces:
@@ -90,6 +103,25 @@ class Traces:
     def smelled(self, zone: str, now: float) -> list:
         self.left = {place: when for place, when in self.left.items() if now - when <= TRACE_S}
         return sorted(signature for (where, signature), when in self.left.items() if when < now and where == zone)
+
+
+class Lots:
+    """When the changed scent comes. It knows how often two scents were met, and nothing of the acts."""
+
+    def __init__(self, seed: int, agent_id: str):
+        self.rng = random.Random(f"{seed} {agent_id} changed scent")
+        self.fallen: list = []
+        self.pace = None
+
+    def falls(self, met_own: int, met_changed: int) -> bool:
+        number = self.rng.random()  # drawn at every bout, also if nothing is owed
+        if self.pace is not None:
+            return number < self.pace
+        self.fallen.append(number < CHANCE and met_changed < met_own)
+        return self.fallen[-1]
+
+    def keep_pace(self) -> None:
+        self.pace = sum(self.fallen) / max(1, len(self.fallen))
 
 
 class Listener(ChinchillaAgent):
@@ -209,6 +241,8 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
     novelty = defaultdict(lambda: defaultdict(list))  # (test, night) -> (animal, whose) -> novelty
     met, began_with = defaultdict(Counter), defaultdict(set)
     scent_of_mark, new_marks, chosen = {}, {}, Counter()
+    lots = {animal.agent_id: Lots(seed, animal.agent_id) for animal in colony}
+    met_by_mark, followed = defaultdict(list), defaultdict(Counter)  # animal -> what came after a marking act, and all
 
     def night(animal):
         return "after" if animal.nights else "before"
@@ -226,14 +260,24 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
             began_with[animal.agent_id].add(whose)
         else:
             met[animal.agent_id][cue[len(SCENT):]] += 1
+            count_after(animal, cue[len(SCENT):], animal._last_episode())
+
+    def count_after(animal, what, bout):
+        followed[animal.agent_id][what, bout is not None and bout.executed_action in MARKING] += 1
 
     def waking(animal):
         if animal.agent_id in scent_of_mark or night(animal) != marked:
             return
         partner = colony[(colony.index(animal) + 1) % count]
-        scents = {"sham": None, "own": animal.leaves, "changed": animal.leaves + "+", "other": partner.leaves}
-        scent_of_mark[animal.agent_id] = scents[mark]
-        animal.put_mark(scents[mark])
+        scents = {"own": animal.leaves, "changed": animal.leaves + CHANGED, "other": partner.leaves}
+        for whose, scent in scents.items():
+            met_by_mark[whose].append(met[animal.agent_id][scent])
+        for whose, what in (*scents.items(), ("bouts", None)):
+            after, apart = (followed[animal.agent_id][what, marking] for marking in (True, False))
+            followed["all"].update({(whose, "after"): after, (whose, "all"): after + apart})
+        lots[animal.agent_id].keep_pace()
+        scent_of_mark[animal.agent_id] = scents.get(mark)
+        animal.put_mark(scents.get(mark))
 
     def chose(animal, act):
         if animal.marked and night(animal) == marked:
@@ -243,8 +287,12 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
         bout, sounds_then = animal._last_episode(), began_with.pop(animal.agent_id, set())
         if len(sounds_then) == 1:
             novelty["alert", night(animal)][animal.agent_id, *sounds_then].append(animal.neuromodulators.norepinephrine)
+        own, changed = animal.leaves, animal.leaves + CHANGED
+        if lots[animal.agent_id].falls(met[animal.agent_id][own], met[animal.agent_id][changed]):
+            traces.leave(animal.position, changed, animal.sim_time)
         if bout is None:
             return
+        count_after(animal, None, bout)
         context = [event for event in bout.context_events if not event.startswith(SCENT)]
         if bout.executed_action not in SOUNDING:
             for whose, sound in (("own", own_sound), ("other", partner_sound)):
@@ -252,9 +300,9 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
                 if cue not in context:
                     novelty["playback", night(animal)][animal.agent_id, whose].append(animal.cue_novelty(cue))
         # The place is cleaned of scents for the trace, so it is new whoever left it.
-        for other in colony:
-            strange = animal.cue_novelty(SCENT + other.leaves, may_be_older=True, context_events=context)
-            whose = "own" if other is animal else other.leaves
+        for scent in (*(other.leaves for other in colony), changed):
+            strange = animal.cue_novelty(SCENT + scent, may_be_older=True, context_events=context)
+            whose = {own: "own", changed: "changed"}.get(scent, scent)
             novelty["scent", night(animal)][animal.agent_id, whose].append(strange)
         if animal.on_body and animal.agent_id not in new_marks:
             cue = SCENT + animal.on_body
@@ -288,16 +336,17 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
     for (test, when), values in novelty.items():
         table = rows.setdefault(test, {}).setdefault(when, {})
         if test == "scent":
-            own, others, familiar = [], [], []
+            own, others, familiar, changed = [], [], [], []
             for animal in colony:
                 seen = {whose: mean(v) for (who, whose), v in values.items() if who == animal.agent_id}
                 if "own" not in seen:
                     continue
                 own.append(seen.pop("own"))
+                changed.append(seen.pop("changed"))
                 others.append(mean(list(seen.values())))
                 known = max(seen, key=lambda name: (met[animal.agent_id][name], name))
                 familiar.append(seen[known])
-            table.update(own=mean(own), other=mean(others), familiar=mean(familiar),
+            table.update(own=mean(own), other=mean(others), familiar=mean(familiar), changed=mean(changed),
                          less=sum(a < b for a, b in zip(own, others)), of=len(own))
         else:
             own, other = ({who: mean(v) for (who, name), v in values.items() if name == whose}
@@ -312,11 +361,15 @@ def _run(runner, clock, seed: int, count: int, minutes: float, condition: str, m
         "bouts": sum(animal.bouts for animal in colony), "used": sum(used.values()),
         "nights": min(animal.nights for animal in colony), "deaths": runner.total_deaths,
         "met_own_scent": sum(met[a.agent_id][a.leaves] for a in colony),
-        "met_familiar_scent": sum(max([n for s, n in met[a.agent_id].items() if s != a.leaves] or [0])
+        "met_familiar_scent": sum(max([met[a.agent_id][b.leaves] for b in colony if b is not a] or [0])
                                   for a in colony),
+        "met_changed_scent": sum(met[a.agent_id][a.leaves + CHANGED] for a in colony),
         "mark": {"what": mark, "when": marked, "new": mean(new_marks.values()), "choices": chosen["choices"],
                  "groom": chosen["groom"], "marked": len(scent_of_mark),
-                 "off": sum(not animal.marked for animal in colony if animal.agent_id in scent_of_mark)},
+                 "off": sum(not animal.marked for animal in colony if animal.agent_id in scent_of_mark),
+                 "met": dict(met_by_mark),
+                 "after_marking": {whose: [followed["all"][whose, "after"], followed["all"][whose, "all"]]
+                                   for whose in ("own", "changed", "other", "bouts")}},
         **rows,
     }
 
