@@ -39,7 +39,7 @@ from wakefulness import WakefulnessState
 from basal_ganglia import BasalGangliaGate, ActionChannel, BasalGangliaLearning, ThalamicGate, NO_ACTION
 from value_layer import ValueLayer, state_similarity
 from labile_layer import LabileLayer, PlasticityConfig
-from forward_model import ForwardModel, sensed_change
+from forward_model import STRANGE, ForwardModel, sensed_change
 import logging as _nowa_logging
 from hippocampal_imagine_engine import HippocampalImagineEngine, quantile
 from decision_arbitrator import DecisionArbitrator
@@ -300,7 +300,7 @@ class Agent:
         self.lost_unconsolidated = 0
         self._pending_slow_affect = []
         # What comes next and how much of it the own act brings (issue #125). No choice reads it. The lessons do, with
-        # learn_by_agency. None switches it off.
+        # learn_by_agency, and cue_novelty does, with attenuate_own_cues. None switches it off.
         self.forward_model = ForwardModel()
         self.forward_model._stable_owner = self
         self.last_self_attribution: Dict[str, float] = {}
@@ -4270,6 +4270,44 @@ class Agent:
             previous.self_attribution = self.last_self_attribution
         except Exception:
             report_error("Agent self attribution", "what followed the previous act, or how much of it the act brought")
+
+    def _last_episode(self):
+        """The episode of the act that has just ended, if it is still remembered."""
+        memory = getattr(self.hippocampus, "experiences", None)
+        awaited = getattr(self, "_awaited_episode_id", None)
+        if awaited is None or not isinstance(memory, list) or not memory:
+            return None
+        return memory[-1] if getattr(memory[-1], "episode_id", None) == awaited else None
+
+    def cue_novelty(self, cue, may_be_older: bool = False, context_events=None) -> float:
+        """How new a cue is that has just come: as new as a stranger, less the share the agent takes for its own.
+
+        The host names the cue and puts the answer into the ``novelty`` it passes; nothing calls this by itself. A cue
+        that comes with an act, like the sound of a bowl, is judged by the act just done. One that may be older, like
+        a trace or a scent on the body, by every act the agent knows: could any of them have left it? The share comes
+        from the forward model alone, so nothing here can tell whose the cue really is.
+
+        ``None`` and ``""`` are no cue, and a cue that was there before that act is no news: ``0``. The context before
+        it is that of the last episode, or ``context_events``, to ask about another scene. With
+        ``PlasticityConfig.attenuate_own_cues`` off, the default, every cue that has come is as new as a stranger.
+        """
+        if cue is None or cue == "":
+            return 0.0
+        try:
+            cue, last = str(cue), self._last_episode()
+            if context_events is None:
+                context_events = getattr(last, "context_events", None)
+            before = [str(event) for event in self._read_context(context_events)]
+            if cue in before:
+                return 0.0
+            model = getattr(self, "forward_model", None)
+            if model is None or not self.plasticity.attenuate_own_cues:
+                return STRANGE
+            acts = self._selector_actions() if may_be_older else [getattr(last, "executed_action", None)]
+            return STRANGE * (1.0 - max((model.attribution(before, act, {cue: 1.0})[cue] for act in acts), default=0.0))
+        except Exception:
+            report_error("Agent cue novelty", "how much of a new cue the agent takes for its own")
+            return STRANGE
 
     def _successor_bootstrap(
         self,

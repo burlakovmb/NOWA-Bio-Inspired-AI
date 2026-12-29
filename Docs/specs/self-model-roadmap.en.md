@@ -2,9 +2,9 @@
 
 Русская версия: [self-model-roadmap.ru.md](self-model-roadmap.ru.md)
 
-This is the specification that phase 0 of #125 asks for, together with phase 1 and the learning part of phase 2 (section 11). The rest is described in the issue; only its inputs are fixed here.
+This is the specification that phase 0 of #125 asks for, together with phase 1, the learning part of phase 2 (section 11) and phase 4 (section 12). The rest is described in the issue; only its inputs are fixed here.
 
-Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`. Bench: `tools/bench_issue_125.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md).
+Code: `src/forward_model.py`, `src/agent.py`, `src/sleep.py`, `src/experience.py`, `src/storage.py`, `src/learning_guard.py`. Tests: `tests/test_issue_125_forward_model.py`, `tests/test_issue_125_agency.py`, `tests/test_issue_125_own_cues.py`, `Demo/Colony chinchillas/tests/test_issue_125_mirror.py`. Benches: `tools/bench_issue_125.py`, `tools/bench_issue_125_mirror.py`. Results: [phases 0 and 1](../qa/issue-125-forward-model.en.md), [phase 2](../qa/issue-125-own-outcome.en.md), [phase 4](../qa/issue-125-mirror-analog.en.md).
 
 ---
 
@@ -51,7 +51,7 @@ A host that calls only `sleep_cycle()` never closes a night, and its model does 
 
 ## 5. What it does not do
 
-Phase 1 records only. No choice, value, replay or random stream reads the model. Phase 2 lets the lessons read it, behind a setting (section 11). `agent.forward_model = None` switches it off.
+Phase 1 records only. No choice, value, replay or random stream reads the model. Phase 2 lets the lessons read it, behind a setting (section 11). Phase 4 lets the novelty of a cue read it, behind another one and only for the cues a host names (section 12). `agent.forward_model = None` switches it off.
 
 `value_next_context_events`, which the values learn from, stays as it was: equal to the context of the episode. Replacing it would change healthy agents and is not part of this phase.
 
@@ -92,10 +92,16 @@ The numbers `0.3`, `0.05`, `0.02`, `0.0005` and `4096` are engineering choices. 
 | 2 | Episodes are attributed in the right direction where the bench knows the cause | See the QA report of phase 2 |
 | 2 | With the setting off the behaviour is that of phase 1 | See the QA report of phase 2 |
 | 2 | With the setting on: less blame for the thunder, a dangerous act is avoided no worse, the colony is no worse. The exceptions are in section 10 | See the QA report of phase 2 |
+| 4 | An own cue gets another reaction than a cue of another animal with the same statistics, on several seeds; with the setting off there is no difference | See the QA report of phase 4 |
+| 4 | The own scent on the body is less new than the same scent changed or a foreign one. The animal grooms itself more often with the changed and the foreign one than with its own or with none | See the QA report of phase 4 |
+| 4 | With the setting off the core and the demo are those of `main` | See the QA report of phase 4 |
+| 4 | No code path reads a hidden mark "this is mine" | See the QA report of phase 4 |
 
 ## 9. Decisions of the owner
 
 The issue leaves ten decisions open. This phase follows the answers proposed in the issue comment: a new module, record only, the copy of the executed act, no new genes, the model is saved. If one of them is decided otherwise, this phase changes with it.
+
+Decision 8, about the tests of phase 4, was made by the owner on 2026-12-27: all three tests, the mark on the body among them; the test cues stay in the bench; the reaction belongs in the core and is off until a solution connects it. On the first results the owner decided on the same day: the changed scent has to be one that the animal has met as often as its own, and phase 4 stays open.
 
 ## 10. Known limits
 
@@ -140,3 +146,75 @@ The act is the executed one, in the context of its episode, also when the rating
 - Recall and the cortex are not scaled either. Scaling the recall gave nothing in five small worlds and made one worse.
 - Judging every outcome again at night was tried. The shared error of the night puts half of a new pain on the place. An act that had turned bad was then kept for days.
 - The average of the other acts instead of the least was tried. It gains more where food also comes by itself. But acts already given up for their pain then speak for the next one that turns bad, and the runs of the colony scatter more.
+
+## 12. Phase 4: an own cue is less new, and an analog of the mirror test
+
+A mirror test asks whether an animal takes what it perceives for itself. Chinchillas live by sound and smell, so here it is asked with sounds and scents. There is no mirror and no rule "this is you".
+
+**State.** The reaction is in the core, `Agent.cue_novelty`, and off by default. The test cues exist only in the bench, `tools/bench_issue_125_mirror.py`. The demo does not use either. Phase 4 is not closed: the animals do not act on a strange mark, and a way from "something strange on me" to an act is a separate task.
+
+### The reaction
+
+A cue that has just come is as new as a stranger, novelty `0.4`, less the share the agent takes for its own: `0.4 × (1 − attribution)`. The attribution is that of phase 1 (section 3).
+
+| The cue | `may_be_older` | The share |
+| --- | --- | --- |
+| Comes with the act just done, like the sound of a bowl | `False` | The attribution to the executed act, in the context of its episode |
+| May be older than that act, like a trace or a scent on the body | `True` | The largest attribution over the acts the agent knows: could any act of mine have left it? |
+
+The weakening is given. What is learned is which cue is weakened. The agent gets the name of the cue and nothing else, so there is no mark "this is mine" and no signature to compare with.
+
+**How a solution connects it.** The core does not know which events are such cues, so the host names them and puts the answer into the `novelty` it passes anyway:
+
+```python
+agent.plasticity.attenuate_own_cues = True
+
+context = [..., "sound:bowl", "scent:x"]  # the model learns from the context, so the cues belong there too
+novelty = max(novelty, agent.cue_novelty("sound:bowl"), agent.cue_novelty("scent:x", may_be_older=True))
+agent.step(context, novelty=novelty, ...)
+```
+
+| Case | Answer |
+| --- | --- |
+| The cue was in the context of the last episode already | `0`, it is no news |
+| `None` or an empty string instead of a cue | `0`, nothing has come |
+| `PlasticityConfig.attenuate_own_cues` is off, the default | `0.4` for every cue that has come |
+| No forward model, the last episode is no longer remembered, or an error, which is logged | `0.4` |
+| The host names no cue | Nothing changes, with the setting on or off |
+
+The method only reads. The setting is saved with the rest of `PlasticityConfig`; a save without it loads as off.
+
+### Three tests
+
+In a free colony of six animals, before the first night and after it:
+
+| Test | Own cue | The cue it is compared with |
+| --- | --- | --- |
+| Contingency | A sound that comes when the animal sets out to eat, to drink, to run in the wheel or to take a dust bath | A sound that comes when its partner does. Both are heard equally well, and the names are drawn anew for every animal |
+| Trace | The scent signature the animal leaves where it begins to rest, to groom itself or to take a dust bath | The signature of each other animal. The animals learn from the traces they meet. For the comparison no trace is laid: the bench reads how new each signature would be at that place and moment |
+| Mark on the body | The own scent on the own body | A changed scent met as often as the own one, but not through the acts of the animal; the scent of the partner; and a sham, the same without a scent |
+
+A cue is sensed from the next tick on, by the animal that made it too. A trace lasts for 60 s and is smelled in its own zone only, as the scent marks of the colony are (#121). The bench has traces of its own: the marks of #121 are no cues of a context, so the forward model does not learn them, and no animal smells its own.
+
+**The mark** is put on once for each animal, at the end of a sleep, so no waking act of the animal brings it. Only the animal itself smells it, everywhere, until it has finished a `groom_self` bout. The removal exists in the bench only, and what `groom_self` does to the animal in the colony is unchanged. Two things are read: how new the scent is on waking, and how often the animal chooses `groom_self` while the mark is on.
+
+**The changed scent** has a name of its own, the signature the animal leaves with a `+`. The core sees the name of a scent only, so "like my own" does not exist for it. The bench lays this scent as a trace like the own one, in the zone where the animal is and for 60 s. When it comes is drawn by lot from a random generator of its own, at the end of every bout, whatever the animal did in it. A lot counts only while the animal has met this scent less often than its own. So by the time of the mark the animal has met both about equally often, and only one of them through its own acts. The lots are the same with every mark. From the mark on the scent comes at the pace it had till then, whatever is on the body.
+
+**Result.** The first two tests are passed. In the mark test the changed scent is newer than the own one, though both were met equally often, and with shuffled acts this is gone. For the scent of the partner the reading at the mark does not show it. The choice of grooming does not depend on the mark, so this part is not passed. The numbers are in the [QA report](../qa/issue-125-mirror-analog.en.md).
+
+### Biology
+
+A cricket does not hear its own song as loudly as another's: a copy of the command inhibits its hearing ([Poulet, Hedwig 2006](https://doi.org/10.1126/science.1120847)). One's own touch tickles less than another's ([Blakemore, Wolpert, Frith 1998](https://doi.org/10.1038/2870)). The mark test was made for eyes and a mirror ([Gallup 1970](https://doi.org/10.1126/science.167.3914.86)). Dogs were asked by smell: they investigate their own scent longer when it has been changed ([Horowitz 2017](https://doi.org/10.1016/j.beproc.2017.08.001)).
+
+That the setting is off by default is an engineering choice, not a biological one.
+
+### Limits
+
+- It is a test of telling own from other by behaviour, not of consciousness.
+- **Novelty hardly steers the choice.** With the novelty held at `0` or at `0.4` for a whole life the animals choose to groom almost equally often. So a weaker novelty alone cannot make them treat a mark otherwise. For that the mind would need a way from "something strange on me" to an act, and it has none.
+- **A scent never met is always new.** Its attribution is `0` whoever it comes from, also with shuffled acts, so a comparison with it does not show that the act counts. Both scents have to be met equally often.
+- With the setting off every cue stays at `0.4` by construction. The controls that could have failed are the shuffled acts, the exchanged signatures and the own sound without the own act.
+- Noradrenaline falls for both sounds, more for the own one, but ends up equal for them.
+- The partner's sound is claimed too, by a quarter to a third.
+- A cue is told apart only if it depends on the act. A sound of every change of the zone was tried first. The animals change the zone in almost every bout, so the sound came after every act, and the partner's sound was weakened more than the own one.
+- A foreign scent is weakened too, by a half. For a cue that may be older the largest of many small attributions is taken, and it is seldom zero.

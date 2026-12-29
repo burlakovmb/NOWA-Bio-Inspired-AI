@@ -14,7 +14,8 @@ copy of the motor command, and the climbing fibre brings one shared error to the
 error is Kamin's blocking. The attribution is a ratio with a noise floor, as in divisive normalization.
 
 The model is stable memory. It learns only in sleep, from the episodes of the day. No choice, no value and no replay
-reads it. The lessons of Go/NoGo and of the habits do, if ``PlasticityConfig.learn_by_agency`` is on (phase 2).
+reads it. The lessons of Go/NoGo and of the habits do, if ``PlasticityConfig.learn_by_agency`` is on (phase 2), and
+the novelty of the cues a host names, if ``PlasticityConfig.attenuate_own_cues`` is on (phase 4).
 """
 
 import math
@@ -24,6 +25,9 @@ from learning_guard import guard_owned_writer
 
 # The felt outcome of an act (reward or pain), learned next to the sensory events.
 OUTCOME = "<outcome>"
+
+# The novelty of a stranger. A cue that has just come is as new, less the share the agent takes for its own.
+STRANGE = 0.4
 
 # No motor command, no efference copy: only the world part can explain what comes next.
 _NOTHING = "NO_ACTION"

@@ -60,6 +60,8 @@ class PlasticityConfig:
     labile_epsilon: float = 1e-6
     # Go/NoGo and habits learn an outcome at the share the act answers for (issue #125, phase 2).
     learn_by_agency: bool = False
+    # A cue the host names to ``Agent.cue_novelty`` is less new by the share the agent takes for its own (phase 4).
+    attenuate_own_cues: bool = False
     _wake_interval_warning_sent: bool = field(default=False, repr=False, compare=False)
 
     def warn_unset_wake_interval(self, logger) -> None:
@@ -115,6 +117,7 @@ class PlasticityConfig:
             "replay_priority_weights": list(weights),
             "labile_epsilon": float(self.labile_epsilon),
             "learn_by_agency": bool(self.learn_by_agency),
+            "attenuate_own_cues": bool(self.attenuate_own_cues),
         }
 
     @classmethod
@@ -145,6 +148,7 @@ class PlasticityConfig:
             replay_priority_weights=weights,  # type: ignore[arg-type]
             labile_epsilon=float(raw.get("labile_epsilon", 1e-6)),
             learn_by_agency=bool(raw.get("learn_by_agency", False)),
+            attenuate_own_cues=bool(raw.get("attenuate_own_cues", False)),
         )
 
 
