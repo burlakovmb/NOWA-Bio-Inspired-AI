@@ -434,6 +434,10 @@ class SleepManager:
         # Uncertainty of one state's reward estimate. This is not the spread
         # of V across states (instability_variance_threshold).
         self.state_estimate_variance_threshold: float = 0.5
+        # Variance of each expectation key at the start of this night. Sleep
+        # writes expectation_memory during the night; later cycles of the same
+        # night still gate Q replay on the variance the night began with.
+        self._sleep_expectation_variance = None
         self.td_clip_sleep: float = 1.0
         # Spec-011A: credit assignment stabilization.
         self.credit_window: int = 6
@@ -1164,6 +1168,26 @@ class SleepManager:
                 return 0.0
         return float(self._episode_td_mean(exp))
 
+    def _snapshot_sleep_expectation_variance(self) -> None:
+        """Hold the expectation variance the night starts with.
+
+        Replay writes stable Q, then rescoring writes expectation_memory.
+        The next cycle of the same night must not treat that fresh variance
+        as a reason to shrink the remaining Q updates.
+        """
+        held = {}
+        value_layer = getattr(self, "value_layer", None)
+        memory = getattr(value_layer, "expectation_memory", None) if value_layer is not None else None
+        if isinstance(memory, dict):
+            for key, profile in memory.items():
+                if not isinstance(profile, dict):
+                    continue
+                try:
+                    held[str(key)] = max(0.0, float(profile.get("expected_reward_var", 0.0)))
+                except (TypeError, ValueError):
+                    held[str(key)] = 0.0
+        self._sleep_expectation_variance = held
+
     def _state_estimate_variance(self, exp) -> float:
         """Variance of the value estimate for this state, not the spread across states."""
         override = getattr(exp, "state_estimate_variance", None)
@@ -1184,6 +1208,13 @@ class SleepManager:
                 # An unknown variance is not certainty: the gate closes for this episode.
                 report_error("Sleep value variance", "the value learning of an episode")
                 return math.inf
+        held = getattr(self, "_sleep_expectation_variance", None)
+        if isinstance(held, dict):
+            # A key that sleep itself wrote this night is still untested for
+            # the Q gate. Only variance that existed at sleep onset counts.
+            if state_key and state_key in held:
+                return max(0.0, float(held[state_key]))
+            return 0.0
         memory = getattr(value_layer, "expectation_memory", None)
         if state_key and isinstance(memory, dict):
             profile = memory.get(state_key)
@@ -2184,6 +2215,7 @@ class SleepManager:
             try:
                 current_meta = selector.get_action_metadata(action_id)
             except Exception:
+                report_error("Sleep action metadata", "the metadata of an action while publishing stability")
                 current_meta = None
         meta = dict(current_meta) if isinstance(current_meta, dict) else {}
         score = max(0.0, min(1.0, float(stability)))
@@ -3855,6 +3887,7 @@ class SleepManager:
             self._consolidate_two_tier_once()
 
         self._reset_semantic_sleep_budget()
+        self._snapshot_sleep_expectation_variance()
 
         # Episodes counted into cortex and patterns reinforced this night; _close_night clears both.
         self._night_episodes = set()
@@ -3948,6 +3981,7 @@ class SleepManager:
         finally:
             self._night_cycle = None
             self._affective_sleep_dt = None
+            self._sleep_expectation_variance = None
         
         # Note: individual sleep_cycle() calls already increment
         # `self.consolidation_cycles`, so do not increment again here.

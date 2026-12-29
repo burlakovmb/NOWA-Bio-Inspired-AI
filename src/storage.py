@@ -194,7 +194,7 @@ def _imagination_persistence_state(agent):
         try:
             state["rng_state"] = rng.getstate()
         except Exception:
-            pass
+            report_error("Save imagination RNG", "the imagination generator state in this save")
     return state
 
 
@@ -236,7 +236,7 @@ def _restore_imagination_persistence_state(agent, state):
         try:
             rng.setstate(state["rng_state"])
         except Exception:
-            pass
+            report_error("Load imagination RNG", "the imagination generator state in this load")
 
 
 def _agent_component(agent, explicit, attribute):

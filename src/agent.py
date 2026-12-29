@@ -145,6 +145,49 @@ class Agent:
     - Unstable traces fade
     """
     
+    def _imagination_gene_engine(self):
+        engine = self.__dict__.get("imagination_engine")
+        if isinstance(engine, HippocampalImagineEngine):
+            return engine
+        return None
+
+    def _read_imagination_gene(self, agent_attr: str, engine_attr: str, default: float) -> float:
+        engine = self._imagination_gene_engine()
+        if engine is not None and hasattr(engine, engine_attr):
+            return float(getattr(engine, engine_attr))
+        return float(self.__dict__.get(f"_{agent_attr}", default))
+
+    def _write_imagination_gene(self, agent_attr: str, engine_attr: str, value: float) -> None:
+        stored = float(value)
+        self.__dict__[f"_{agent_attr}"] = stored
+        engine = self._imagination_gene_engine()
+        if engine is not None and hasattr(engine, engine_attr):
+            setattr(engine, engine_attr, stored)
+
+    @property
+    def imagination_goal_bias(self) -> float:
+        return self._read_imagination_gene("imagination_goal_bias", "goal_bias", 0.35)
+
+    @imagination_goal_bias.setter
+    def imagination_goal_bias(self, value: float) -> None:
+        self._write_imagination_gene("imagination_goal_bias", "goal_bias", value)
+
+    @property
+    def imagination_confidence_decay(self) -> float:
+        return self._read_imagination_gene("imagination_confidence_decay", "confidence_decay", 0.9)
+
+    @imagination_confidence_decay.setter
+    def imagination_confidence_decay(self, value: float) -> None:
+        self._write_imagination_gene("imagination_confidence_decay", "confidence_decay", value)
+
+    @property
+    def imagination_state_novelty_weight(self) -> float:
+        return self._read_imagination_gene("imagination_state_novelty_weight", "state_novelty_weight", 0.4)
+
+    @imagination_state_novelty_weight.setter
+    def imagination_state_novelty_weight(self, value: float) -> None:
+        self._write_imagination_gene("imagination_state_novelty_weight", "state_novelty_weight", value)
+
     def __init__(
         self,
         hippocampus,
@@ -364,9 +407,9 @@ class Agent:
         self.imagination_similarity_threshold: float = 0.6
         self.imagination_reward_decay: float = 0.9
         self.imagination_novelty_bonus: float = 0.05
-        self.imagination_goal_bias: float = 0.35
-        self.imagination_confidence_decay: float = 0.9
-        self.imagination_state_novelty_weight: float = 0.4
+        self.imagination_goal_bias = 0.35
+        self.imagination_confidence_decay = 0.9
+        self.imagination_state_novelty_weight = 0.4
         self.imagination_value_blend: float = 0.6
         self.imagination_enable_action_sequences: bool = True
         self.imagination_action_branching: int = 3
@@ -2119,17 +2162,19 @@ class Agent:
         still takes the agent fields.
         """
         if created:
+            # The engine was just installed, so a property read would see its
+            # constructor defaults. The agent fields still hold the genes.
             engine.goal_bias = max(
                 0.0,
-                min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
+                min(1.0, float(self.__dict__.get("_imagination_goal_bias", 0.35))),
             )
             engine.confidence_decay = max(
                 0.0,
-                min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
+                min(1.0, float(self.__dict__.get("_imagination_confidence_decay", 0.9))),
             )
             engine.state_novelty_weight = max(
                 0.0,
-                min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
+                min(1.0, float(self.__dict__.get("_imagination_state_novelty_weight", 0.4))),
             )
             return
         engine.goal_bias = max(0.0, min(1.0, float(getattr(engine, "goal_bias", 0.35))))
