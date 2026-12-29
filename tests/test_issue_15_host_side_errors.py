@@ -627,7 +627,7 @@ SAVED = {
     "Save affect": (_set("affect_state.to_dict"), set()),  # the four main fields are saved another way
     "Save action channels": (_set("bg_action_channels", Unreadable()), {"bg_action_channels", "bg_sleep_memories"}),
     "Save waking tags": (_set("labile.to_dict"), {
-        "labile_layer", "plasticity_config", "host_clock_s", "bg_outcome_slots"
+        "labile_layer", "plasticity_config", "host_clock_s", "bg_outcome_slots", "waking_action_td"
     }),
     "Save forward model": (_set("forward_model.to_dict"), {"forward_model"}),
     "Save trajectory": (_set("_trajectory_seq", Unreadable()), {

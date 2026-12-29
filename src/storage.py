@@ -189,6 +189,12 @@ def _imagination_persistence_state(agent):
             state["value_blend"] = float(agent.imagination_value_blend)
         except (TypeError, ValueError):
             pass
+    rng = getattr(engine, "rng", None) if engine is not None else None
+    if rng is not None and hasattr(rng, "getstate"):
+        try:
+            state["rng_state"] = rng.getstate()
+        except Exception:
+            pass
     return state
 
 
@@ -206,13 +212,30 @@ def _restore_imagination_persistence_state(agent, state):
             if key not in state:
                 continue
             try:
-                setattr(engine, attr, float(state[key]))
+                restored = float(state[key])
+                setattr(engine, attr, restored)
             except (TypeError, ValueError, AttributeError):
                 continue
+            agent_attr = {
+                "goal_bias": "imagination_goal_bias",
+                "confidence_decay": "imagination_confidence_decay",
+                "state_novelty_weight": "imagination_state_novelty_weight",
+            }.get(attr)
+            if agent_attr and hasattr(agent, agent_attr):
+                try:
+                    setattr(agent, agent_attr, restored)
+                except (TypeError, ValueError, AttributeError):
+                    pass
     if "value_blend" in state and hasattr(agent, "imagination_value_blend"):
         try:
             agent.imagination_value_blend = float(state["value_blend"])
         except (TypeError, ValueError):
+            pass
+    rng = getattr(engine, "rng", None) if engine is not None else None
+    if rng is not None and "rng_state" in state and hasattr(rng, "setstate"):
+        try:
+            rng.setstate(state["rng_state"])
+        except Exception:
             pass
 
 
@@ -522,6 +545,19 @@ class AgentStorage:
                     agent_state["action_visit_counts"] = portable_visits
             except Exception:
                 report_error("Save trajectory", "the current trajectory and the visit counts in this save")
+            try:
+                arbitrator = getattr(agent, "decision_arbitrator", None)
+                if arbitrator is not None:
+                    agent_state["decision_arbitration"] = {
+                        "uncertainty_ema": float(getattr(arbitrator, "_uncertainty_ema", 0.0)),
+                        "ema_initialized": bool(getattr(arbitrator, "_ema_initialized", False)),
+                        "last_decision_mode": str(getattr(arbitrator, "_last_decision_mode", "HABITUAL")),
+                    }
+                last_output = getattr(agent, "_last_decision_arbitration_output", None)
+                if isinstance(last_output, dict):
+                    agent_state["last_decision_arbitration_output"] = dict(last_output)
+            except Exception:
+                report_error("Save decision arbitration", "the arbitration state of this save")
             try:
                 # Save runtime counters for demo persistence
                 agent_state["agent_runtime"] = {
@@ -1098,6 +1134,9 @@ class AgentStorage:
                         "last_time_delta",
                         "modulation_factors",
                         "neuromodulator_guidance",
+                        "_last_reward_signal",
+                        "_last_prediction_error",
+                        "_last_policy_entropy",
                         # Backward compatibility fields
                         "regulation_active",
                         "regulation_mode",
@@ -1221,6 +1260,11 @@ class AgentStorage:
                         "encoder",
                         "values",
                         "expectation_memory",
+                        "semantic_expectation_memory",
+                        "use_salience_stability_modulation",
+                        "salience_stability_min_mult",
+                        "salience_stability_max_mult",
+                        "semantic_shock_stability_penalty",
                         "_waking_expectation_profiles",
                         "last_update_ts",
                         "last_state_key",
@@ -1450,6 +1494,19 @@ class AgentStorage:
                 _restore_imagination_persistence_state(agent, agent_state.get("imagination"))
             except Exception:
                 report_error("Load imagination", "the saved imagination")
+
+        if agent is not None and isinstance(agent_state.get("decision_arbitration"), dict):
+            try:
+                saved = agent_state.get("decision_arbitration") or {}
+                arbitrator = getattr(agent, "decision_arbitrator", None)
+                if arbitrator is not None:
+                    arbitrator._uncertainty_ema = float(saved.get("uncertainty_ema", 0.0))
+                    arbitrator._ema_initialized = bool(saved.get("ema_initialized", False))
+                    arbitrator._last_decision_mode = str(saved.get("last_decision_mode", "HABITUAL"))
+            except Exception:
+                report_error("Load decision arbitration", "the saved arbitration state")
+        if agent is not None and isinstance(agent_state.get("last_decision_arbitration_output"), dict):
+            agent._last_decision_arbitration_output = dict(agent_state.get("last_decision_arbitration_output") or {})
 
         # Restore autonomous runtime state if provided
         if agent is not None and "autonomous_runtime" in agent_state:

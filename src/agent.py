@@ -803,6 +803,10 @@ class Agent:
 
         decision_output = {}
         try:
+            # arbitrate() writes _last_decision_mode. Capture the mode of the
+            # previous choice first: a lost reliability reading must resolve
+            # hysteresis from that mode, not from the unread step.
+            prev_mode = getattr(self.decision_arbitrator, "_last_decision_mode", "HABITUAL")
             decision_output = self.decision_arbitrator.arbitrate(
                 pressure_vector=pressure_vector,
                 action_metadata=getattr(self.selector, "action_metadata", {}),
@@ -816,6 +820,7 @@ class Agent:
                 # A lost reading keeps the last reliability. It is not scored
                 # as an untested policy, and it is not scored as reliability 1.
                 last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 1.0))
+                self.decision_arbitrator._last_decision_mode = prev_mode
                 uncertainty_mode = self.decision_arbitrator._resolve_mode(
                     uncertainty=float(decision_output.get("global_uncertainty", 0.0)),
                     effective_threshold=float(
@@ -2103,6 +2108,43 @@ class Agent:
                 report_error(f"Imagined path {name}", f"the {name} of an imagined path in this planning")
         return numbers
 
+    def _bind_imagination_engine_genes(self, engine, *, created: bool) -> None:
+        """Keep expressed imagination genes on an engine that already exists.
+
+        ``AgentFactory`` and checkpoint restore write
+        ``imagination_engine.{goal_bias, confidence_decay, state_novelty_weight}``.
+        The matching ``agent.imagination_*`` fields start at constructor
+        defaults. Copying those defaults onto an existing engine would erase
+        the genome on the first deliberative step. A newly created engine
+        still takes the agent fields.
+        """
+        if created:
+            engine.goal_bias = max(
+                0.0,
+                min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
+            )
+            engine.confidence_decay = max(
+                0.0,
+                min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
+            )
+            engine.state_novelty_weight = max(
+                0.0,
+                min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
+            )
+            return
+        engine.goal_bias = max(0.0, min(1.0, float(getattr(engine, "goal_bias", 0.35))))
+        engine.confidence_decay = max(
+            0.0,
+            min(1.0, float(getattr(engine, "confidence_decay", 0.9))),
+        )
+        engine.state_novelty_weight = max(
+            0.0,
+            min(1.0, float(getattr(engine, "state_novelty_weight", 0.4))),
+        )
+        self.imagination_goal_bias = float(engine.goal_bias)
+        self.imagination_confidence_decay = float(engine.confidence_decay)
+        self.imagination_state_novelty_weight = float(engine.state_novelty_weight)
+
     def _generate_structured_imagination(
         self,
         start_state: Mapping[str, Any],
@@ -2146,7 +2188,8 @@ class Agent:
             return dict(empty_result)
 
         engine = getattr(self, "imagination_engine", None)
-        if not isinstance(engine, HippocampalImagineEngine):
+        created_engine = not isinstance(engine, HippocampalImagineEngine)
+        if created_engine:
             engine = HippocampalImagineEngine()
             self.imagination_engine = engine
 
@@ -2165,18 +2208,7 @@ class Agent:
             0.0,
             min(1.0, float(getattr(self, "imagination_novelty_bonus", 0.05))),
         )
-        engine.goal_bias = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
-        )
-        engine.confidence_decay = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
-        )
-        engine.state_novelty_weight = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
-        )
+        self._bind_imagination_engine_genes(engine, created=created_engine)
         self.imagination_value_blend = max(
             0.0,
             min(1.0, float(getattr(self, "imagination_value_blend", 0.6))),
@@ -2335,7 +2367,8 @@ class Agent:
             return dict(empty_result)
 
         engine = getattr(self, "imagination_engine", None)
-        if not isinstance(engine, HippocampalImagineEngine):
+        created_engine = not isinstance(engine, HippocampalImagineEngine)
+        if created_engine:
             engine = HippocampalImagineEngine()
             self.imagination_engine = engine
 
@@ -2354,18 +2387,7 @@ class Agent:
             0.0,
             min(1.0, float(getattr(self, "imagination_novelty_bonus", 0.05))),
         )
-        engine.goal_bias = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
-        )
-        engine.confidence_decay = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
-        )
-        engine.state_novelty_weight = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
-        )
+        self._bind_imagination_engine_genes(engine, created=created_engine)
         self.imagination_value_blend = max(
             0.0,
             min(1.0, float(getattr(self, "imagination_value_blend", 0.6))),

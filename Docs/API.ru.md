@@ -1224,7 +1224,8 @@ def update(
 5. При `mode="sleep"` ACh альфу не масштабирует.
 
 Поведение EDPC (Phase 5):
-1. Память ожидания по каждому закодированному состоянию ведётся в `ValueLayer.expectation_memory`:
+1. Память ожидания по каждому закодированному состоянию ведётся в `ValueLayer.expectation_memory`. Сон также пишет `ValueLayer.semantic_expectation_memory` с ключом по нормализованному `action_id` через `consolidate_semantic_replay_expectation(...)`. Подробности: [issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md). Эпизодические поля:
+
    - `expected_reward_mean`
    - `expected_reward_var`
    - `confirmation_count`
@@ -1332,6 +1333,7 @@ def update(
 - Глобальная фаза может выводиться из строк, которые фактически пригодны к обновлению (после допуска и предусловий обновления).
 - Допуск SAC на уровне эпизода применяется до агрегации:
   - пороги уверенности, устойчивости, шока и вероятности консолидации
+  - когда `use_semantic_sleep_expectation` включён и семантический профиль есть, уверенность и стабильность берутся из `semantic_expectation_memory`
 - Взвешивание воспроизведения гибридное:
   - `weight = replay_priority * confidence * stability * (1 - shock)`
 - Устойчивость REM ограничена снизу величиной `sac_stability_floor_rem`.
@@ -1413,7 +1415,8 @@ def update(
 17. Глобальная фаза SAC вычисляется по данным, фактически пригодным к обновлению (а не только по сырому потенциалу воспроизведения).
 18. `prediction_shock_score` и `prediction_shock_flag` различны; `bool(score)` не используется.
 19. Энергетический бюджет EDPC и SAC использует нормированную стоимость (`clamp(replay_priority, 0..1)`).
-20. `conflict_flag` очищается в начале сна; `expectation_memory` ведётся как `OrderedDict`.
+20. `conflict_flag` очищается в начале сна; `expectation_memory` и `semantic_expectation_memory` ведутся как `OrderedDict`. Рост семантической стабильности может использовать `salience_factor`; эпизодическая память ожидания его не использует.
+
 21. Неопределённость арбитража решения сглаживается EMA, а переход режима использует гистерезис.
 22. Обдуманное планирование изменяет давление только в режиме `DELIBERATIVE`, до выбора BG и таламуса.
 23. Планирование прогона использует эпизодических кандидатов, отфильтрованных по сходству, и ограниченные средства вычисления.

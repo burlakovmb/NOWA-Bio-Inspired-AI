@@ -1241,7 +1241,8 @@ ACh behavior:
 5. In `mode="sleep"`, ACh does not scale alpha.
 
 EDPC behavior (Phase 5):
-1. Per-encoded-state expectation memory is tracked in `ValueLayer.expectation_memory`:
+1. Per-encoded-state expectation memory is tracked in `ValueLayer.expectation_memory`. Sleep also writes `ValueLayer.semantic_expectation_memory`, keyed by normalized `action_id`, through `consolidate_semantic_replay_expectation(...)`. Details: [issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md). Episodic fields:
+
    - `expected_reward_mean`
    - `expected_reward_var`
    - `confirmation_count`
@@ -1349,6 +1350,7 @@ Aggregates cycle stats and averages:
 - Global phase can be derived from rows that are effectively update-eligible (after gating and update preconditions).
 - Episode-level SAC gating is enforced before aggregation:
   - confidence, stability, shock, consolidation probability thresholds
+  - when `use_semantic_sleep_expectation` is on and a semantic profile exists, confidence and stability come from `semantic_expectation_memory`
 - Replay weighting is hybrid:
   - `weight = replay_priority * confidence * stability * (1 - shock)`
 - REM stability is lower-bounded by `sac_stability_floor_rem`.
@@ -1436,7 +1438,7 @@ Sandbox metadata stores `GenomeVector.to_dict()`; epigenome is not part of the c
 17. SAC global phase is computed from effectively update-eligible data (not merely from raw replay potential).
 18. `prediction_shock_score` and `prediction_shock_flag` are distinct; never use `bool(score)`.
 19. EDPC↔SAC energy budget uses normalized cost (`clamp(replay_priority, 0..1)`).
-20. `conflict_flag` is cleared at sleep start; `expectation_memory` is maintained as `OrderedDict`.
+20. `conflict_flag` is cleared at sleep start; `expectation_memory` and `semantic_expectation_memory` are maintained as `OrderedDict`. Semantic stability growth may use `salience_factor`; episodic expectation memory does not.
 21. Decision arbitration uncertainty is EMA-smoothed and mode transition uses hysteresis.
 22. Deliberative planning modifies pressure only in `DELIBERATIVE` mode, before BG/Thalamic selection.
 23. Rollout planning uses similarity-filtered episodic candidates and bounded compute controls.

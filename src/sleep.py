@@ -12,7 +12,7 @@ import time
 import math
 import random
 from collections import OrderedDict
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 from call_compat import accepted_kwargs
 from error_guard import finite_input, report_error
 from experience import Path, Event, EventType
@@ -490,6 +490,12 @@ class SleepManager:
         # Semantic Action Consolidation (SAC): slow semantic updates from replay.
         self.sac_theta_conf: float = 0.6
         self.sac_theta_stab: float = 0.5
+        # CLS: sleep writes an action-level expectation beside the episodic key.
+        self.use_semantic_sleep_expectation: bool = True
+        self.semantic_updates_per_sleep_cap: int = 2
+        self._semantic_updates_this_sleep: Dict[str, int] = {}
+        self._semantic_shock_outcomes_this_sleep: set = set()
+        self._semantic_shock_hold: Dict[str, float] = {}
         self.sac_theta_shock: float = 0.4
         self.sac_theta_cons: float = 0.5
         self.sac_theta_min_weight: float = 0.05
@@ -593,6 +599,10 @@ class SleepManager:
         """
         from learning_guard import learning_allowed
 
+        # A direct cycle is one sleep bout. A night resets the budget once
+        # in deep_sleep, before the first cycle.
+        if getattr(self, "_night_cycle", None) is None:
+            self._reset_semantic_sleep_budget()
         with learning_allowed():
             return self._sleep_cycle_impl()
 
@@ -2102,14 +2112,169 @@ class SleepManager:
             return None
         return None
 
+    def _reset_semantic_sleep_budget(self) -> None:
+        self._semantic_updates_this_sleep = {}
+        self._semantic_shock_outcomes_this_sleep = set()
+        self._semantic_shock_hold = {}
+
+    def _semantic_profile_for_action(self, action_id: str) -> Optional[Dict[str, Any]]:
+        if not bool(getattr(self, "use_semantic_sleep_expectation", True)):
+            return None
+        value_layer = getattr(self, "value_layer", None)
+        if value_layer is None:
+            return None
+        memory = getattr(value_layer, "semantic_expectation_memory", None)
+        if not isinstance(memory, dict):
+            return None
+        key = str(action_id or "").strip()
+        profile = memory.get(key)
+        if isinstance(profile, dict):
+            return profile
+        return None
+
+    def _sac_confidence_and_stability(self, exp, action_id: Optional[str]) -> Tuple[float, float]:
+        """SAC gates read the semantic profile when the agent has a value layer.
+
+        Isolated synthetic tests without ``value_layer`` keep the episode
+        fields. An agent with ``value_layer`` must not pass the gates on
+        episode stamps that bypass semantic memory.
+        """
+        value_layer = getattr(self, "value_layer", None)
+        use_semantic = bool(getattr(self, "use_semantic_sleep_expectation", True))
+        if value_layer is not None and use_semantic:
+            profile = self._semantic_profile_for_action(str(action_id or ""))
+            if isinstance(profile, dict):
+                confidence = max(0.0, min(1.0, float(profile.get("confidence_score", 0.0) or 0.0)))
+                stability = max(0.0, min(1.0, float(profile.get("stability_score", 0.0) or 0.0)))
+                return confidence, stability
+            return 0.0, 0.0
+        return self._episode_confidence_score(exp), self._episode_expectation_stability(exp)
+
+    def _write_episode_expectation_fields(self, exp, profile: Mapping[str, Any]) -> None:
+        exp.expected_reward_mean = float(profile.get("expected_reward_mean", 0.0) or 0.0)
+        exp.expected_reward_var = float(profile.get("expected_reward_var", 0.0) or 0.0)
+        exp.confirmation_count = float(profile.get("confirmation_count", 0.0) or 0.0)
+        exp.expectation_confidence_score = float(profile.get("confidence_score", 0.0) or 0.0)
+        exp.expectation_stability_score = float(profile.get("stability_score", 0.0) or 0.0)
+        exp.prediction_shock_score = float(profile.get("prediction_shock", 0.0) or 0.0)
+        exp.prediction_shock_flag = bool(profile.get("prediction_shock_flag", False))
+        exp.error_likelihood = float(profile.get("error_likelihood", 0.0) or 0.0)
+        exp.consolidation_weight = float(profile.get("consolidation_weight", 0.0) or 0.0)
+
+    def _episode_intensity(self, exp) -> Optional[float]:
+        value = self._episode_number(exp, "intensity")
+        if value is None:
+            snapshot = getattr(exp, "value_state_snapshot", None)
+            if isinstance(snapshot, dict) and "intensity" in snapshot:
+                try:
+                    value = float(snapshot.get("intensity"))
+                except (TypeError, ValueError):
+                    value = None
+        return value
+
+    def _publish_semantic_stability(self, action_id: str, stability: float) -> None:
+        selector = getattr(self, "selector", None)
+        if selector is None or not action_id:
+            return
+        metadata = getattr(selector, "action_metadata", None)
+        current_meta = None
+        if isinstance(metadata, dict):
+            current_meta = metadata.get(action_id)
+        if not isinstance(current_meta, dict) and hasattr(selector, "get_action_metadata"):
+            try:
+                current_meta = selector.get_action_metadata(action_id)
+            except Exception:
+                current_meta = None
+        meta = dict(current_meta) if isinstance(current_meta, dict) else {}
+        score = max(0.0, min(1.0, float(stability)))
+        meta["stability_score"] = float(score)
+        meta["stability"] = float(score)
+        theta_stab = max(0.0, min(1.0, float(getattr(self, "sac_theta_stab", 0.5))))
+        if score <= theta_stab:
+            meta["consolidated"] = False
+            meta["consolidation_flag"] = False
+        if hasattr(selector, "set_action_metadata"):
+            selector.set_action_metadata(action_id, meta)
+        elif isinstance(metadata, dict):
+            metadata[str(action_id)] = dict(meta)
+
+    def _update_semantic_expectation_from_episode(self, exp, action_id: str, reward: float) -> None:
+        value_layer = getattr(self, "value_layer", None)
+        consolidate = getattr(value_layer, "consolidate_semantic_replay_expectation", None)
+        if value_layer is None or not callable(consolidate) or not action_id:
+            return
+        key = str(action_id).strip()
+        intensity = self._episode_intensity(exp)
+        cap = max(0, int(getattr(self, "semantic_updates_per_sleep_cap", 2)))
+        used = int(self._semantic_updates_this_sleep.get(key, 0))
+        hold = self._semantic_shock_hold.get(key)
+        outcome_key = (key, _episode_key(exp), round(float(reward), 6))
+        previous = {}
+        memory = getattr(value_layer, "semantic_expectation_memory", None)
+        if isinstance(memory, dict) and isinstance(memory.get(key), dict):
+            previous = memory.get(key) or {}
+        mean_prev = float(previous.get("expected_reward_mean", 0.0) or 0.0)
+        confidence_prev = float(previous.get("confidence_score", 0.0) or 0.0)
+        delta_abs = abs(float(reward) - mean_prev)
+        shock_conf = float(getattr(value_layer, "shock_confidence_threshold", 0.75))
+        shock_delta = float(getattr(value_layer, "shock_delta_threshold", 0.60))
+        looks_like_shock = bool(
+            float(reward) < 0.0
+            and confidence_prev >= shock_conf
+            and delta_abs >= shock_delta
+        )
+
+        already_penalized = outcome_key in self._semantic_shock_outcomes_this_sleep
+        if used >= cap:
+            if not looks_like_shock or already_penalized:
+                return
+            try:
+                profile = value_layer.apply_semantic_shock_penalty(
+                    key,
+                    reward,
+                    intensity=intensity,
+                )
+            except Exception:
+                report_error("Sleep semantic shock", "the semantic shock penalty of a replayed episode")
+                return
+            if not isinstance(profile, dict) or not profile:
+                return
+            self._semantic_shock_outcomes_this_sleep.add(outcome_key)
+            stability = float(profile.get("stability_score", 0.0) or 0.0)
+            self._semantic_shock_hold[key] = stability
+            self._publish_semantic_stability(key, stability)
+            return
+
+        try:
+            profile = consolidate(
+                key,
+                reward,
+                intensity=intensity,
+                apply_shock_penalty=not already_penalized,
+                stability_ceiling=hold,
+            )
+        except Exception:
+            report_error("Sleep semantic expectation", "the semantic expectation of a replayed episode")
+            return
+        if not isinstance(profile, dict) or not profile:
+            return
+        self._semantic_updates_this_sleep[key] = used + 1
+        if bool(profile.get("semantic_shock_penalty_applied", False)) and not already_penalized:
+            self._semantic_shock_outcomes_this_sleep.add(outcome_key)
+            stability = float(profile.get("stability_score", 0.0) or 0.0)
+            self._semantic_shock_hold[key] = stability
+            self._publish_semantic_stability(key, stability)
+
     def _rescore_replay_expectations(self, replay_sample: List) -> None:
         """Update replayed expectations, then refresh SAC inputs.
 
         Waking confidence is scored from the Q TD error. Sleep first lets
         replay move Q, then writes the expectation from the replayed reward
-        and scores confidence from that expectation error. An episode that
-        already clears the SAC confidence and stability gates keeps the
-        scores it arrived with.
+        and scores confidence from that expectation error. Pre-stamped
+        episode fields stay only when the episodic key had no prior stable
+        entry, which is the isolated synthetic-test path. A later drop in
+        confidence or stability, and ``prediction_shock_flag=True``, always
+        overwrite the episode.
         """
         value_layer = getattr(self, "value_layer", None)
         consolidate = getattr(value_layer, "consolidate_replay_expectation", None)
@@ -2118,6 +2283,7 @@ class SleepManager:
 
         theta_conf = max(0.0, min(1.0, float(getattr(self, "sac_theta_conf", 0.6))))
         theta_stab = max(0.0, min(1.0, float(getattr(self, "sac_theta_stab", 0.5))))
+        use_semantic = bool(getattr(self, "use_semantic_sleep_expectation", True))
 
         for exp in list(replay_sample or []):
             state_key = str(getattr(exp, "value_state_key", "") or "").strip()
@@ -2130,10 +2296,13 @@ class SleepManager:
                     continue
             if not state_key:
                 continue
+            memory = getattr(value_layer, "expectation_memory", None)
+            had_prior = isinstance(memory, dict) and state_key in memory
+            reward = self._offline_reward(exp)
             try:
                 profile = consolidate(
                     state_key,
-                    self._offline_reward(exp),
+                    reward,
                     state_snapshot=snapshot if isinstance(snapshot, dict) else None,
                 )
             except Exception:
@@ -2144,18 +2313,24 @@ class SleepManager:
 
             confidence_now = self._episode_confidence_score(exp)
             stability_now = self._episode_expectation_stability(exp)
-            if confidence_now > theta_conf and stability_now > theta_stab:
-                continue
+            new_confidence = float(profile.get("confidence_score", 0.0) or 0.0)
+            new_stability = float(profile.get("stability_score", 0.0) or 0.0)
+            new_shock = bool(profile.get("prediction_shock_flag", False))
+            # Isolated synthetic tests stamp episode fields without a stable
+            # key. Keep those stamps. Once the key exists, always write the
+            # replayed profile, including decreases and a shock flag.
+            preserve_stamp = (
+                (not had_prior)
+                and confidence_now > theta_conf
+                and stability_now > theta_stab
+            )
+            if not preserve_stamp:
+                self._write_episode_expectation_fields(exp, profile)
 
-            exp.expected_reward_mean = float(profile.get("expected_reward_mean", 0.0) or 0.0)
-            exp.expected_reward_var = float(profile.get("expected_reward_var", 0.0) or 0.0)
-            exp.confirmation_count = float(profile.get("confirmation_count", 0.0) or 0.0)
-            exp.expectation_confidence_score = float(profile.get("confidence_score", 0.0) or 0.0)
-            exp.expectation_stability_score = float(profile.get("stability_score", 0.0) or 0.0)
-            exp.prediction_shock_score = float(profile.get("prediction_shock", 0.0) or 0.0)
-            exp.prediction_shock_flag = bool(profile.get("prediction_shock_flag", False))
-            exp.error_likelihood = float(profile.get("error_likelihood", 0.0) or 0.0)
-            exp.consolidation_weight = float(profile.get("consolidation_weight", 0.0) or 0.0)
+            if use_semantic:
+                action_id = self._extract_action_id(exp)
+                if action_id:
+                    self._update_semantic_expectation_from_episode(exp, str(action_id), reward)
 
     def _consolidated_action_ids(self) -> set:
         selector = getattr(self, "selector", None)
@@ -2196,8 +2371,9 @@ class SleepManager:
             action_id = self._extract_action_id(exp)
             if not action_id or str(action_id) not in action_ids:
                 continue
-            confidence = self._episode_confidence_score(exp)
-            stability = self._episode_expectation_stability(exp)
+            if str(action_id) in getattr(self, "_semantic_shock_hold", {}):
+                continue
+            confidence, stability = self._sac_confidence_and_stability(exp, action_id)
             if confidence <= theta_conf or stability <= theta_stab:
                 continue
             grouped.setdefault(str(action_id), []).append(stability)
@@ -2317,9 +2493,14 @@ class SleepManager:
             if not action_id:
                 continue
 
-            confidence = self._episode_confidence_score(exp)
-            stability = self._episode_expectation_stability(exp)
+            confidence, stability = self._sac_confidence_and_stability(exp, action_id)
             shock_score = self._episode_prediction_shock_score(exp)
+            semantic_profile = self._semantic_profile_for_action(str(action_id))
+            if isinstance(semantic_profile, dict):
+                shock_score = max(
+                    0.0,
+                    min(1.0, float(semantic_profile.get("prediction_shock", shock_score) or 0.0)),
+                )
             arousal = self._episode_arousal_score(exp)
             consolidation_probability = self._episode_consolidation_probability(exp)
             replay_priority = self._episode_replay_priority(exp)
@@ -2719,6 +2900,9 @@ class SleepManager:
 
             action_id = self._extract_action_id(exp)
             if not action_id:
+                stats["edpc_sac_sync_skipped"] += 1
+                continue
+            if str(action_id) in getattr(self, "_semantic_shock_hold", {}):
                 stats["edpc_sac_sync_skipped"] += 1
                 continue
 
@@ -3669,6 +3853,8 @@ class SleepManager:
 
         with learning_allowed():
             self._consolidate_two_tier_once()
+
+        self._reset_semantic_sleep_budget()
 
         # Episodes counted into cortex and patterns reinforced this night; _close_night clears both.
         self._night_episodes = set()

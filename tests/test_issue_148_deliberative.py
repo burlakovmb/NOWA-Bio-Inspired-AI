@@ -126,6 +126,13 @@ def test_sleep_rescores_expectation_before_sac_without_lowering_confidence_gate(
     agent.sleep()
     assert agent.sleep_manager.sac_theta_conf == 0.6
     assert agent.value_layer.expectation_memory
+    # The first night writes stable memory from replay. Waking confidence is
+    # not copied in as the previous profile, so one night need not beat the
+    # waking score. Later nights raise the sleep score once the mean tracks.
+    for _ in range(8):
+        for _step in range(20):
+            agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
+        agent.sleep()
     sleep_confidence = max(
         float(getattr(exp, "expectation_confidence_score", 0.0) or 0.0)
         for exp in agent.hippocampus.experiences
@@ -145,7 +152,7 @@ def test_sleep_can_consolidate_and_habit_can_become_reliable():
     agent = _agent(seed=1)
     consolidated = []
     habitual_after = 0
-    for _night in range(12):
+    for _night in range(18):
         for index in range(40):
             context = ["hungry"] if index % 3 else ["thirsty", "novel"]
             novelty = 0.8 if index % 7 == 0 else 0.1

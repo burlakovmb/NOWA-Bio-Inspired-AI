@@ -6,6 +6,7 @@ installed on the live agent, and must not mutate the class interaction matrix.
 """
 
 import random
+import time
 from pathlib import Path
 
 import pytest
@@ -316,6 +317,7 @@ def test_cross_genome_load_keeps_the_seven_phenotype_genes(tmp_path):
         "confidence_decay",
         "state_novelty_weight",
         "value_blend",
+        "rng_state",
     }
 
     target = _spawn(factory, 42)
@@ -406,7 +408,11 @@ def _run_decisions(agent, contexts):
     }
 
 
-def test_cross_genome_load_matches_uninterrupted_decisions(tmp_path):
+def test_cross_genome_load_matches_uninterrupted_decisions(tmp_path, monkeypatch):
+    # Hippocampal decay reads the wall clock. The two lives run one after the
+    # other, so a frozen clock keeps the later load on the same decay as the
+    # uninterrupted source.
+    monkeypatch.setattr(time, "time", lambda: 1_700_000_000.0)
     factory = AgentFactory(AgentConfig(actions=list(_DECISION_ACTIONS)))
     source = _spawn(factory, 61)
     source.plasticity.expected_wake_interval_s = 12.0
