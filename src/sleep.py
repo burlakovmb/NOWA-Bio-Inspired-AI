@@ -604,9 +604,12 @@ class SleepManager:
         from learning_guard import learning_allowed
 
         # A direct cycle is one sleep bout. A night resets the budget once
-        # in deep_sleep, before the first cycle.
+        # in deep_sleep, before the first cycle. The Q variance gate still
+        # uses the expectation variance this night started with, including
+        # a night that began with direct cycles.
         if getattr(self, "_night_cycle", None) is None:
             self._reset_semantic_sleep_budget()
+            self._hold_sleep_expectation_variance()
         with learning_allowed():
             return self._sleep_cycle_impl()
 
@@ -1168,12 +1171,35 @@ class SleepManager:
                 return 0.0
         return float(self._episode_td_mean(exp))
 
+    def _sleep_night_is_open(self) -> bool:
+        """True while a direct cycle or an unfinished night still owns the onset snapshot."""
+        experiences = list(getattr(getattr(self, "hippocampus", None), "experiences", []) or [])
+        for exp in experiences:
+            if self._waits_for_later_sleep(exp):
+                return True
+            if getattr(exp, "learned_cycles", None) is not None and not self._consolidation_closed(exp):
+                return True
+        return False
+
+    def _hold_sleep_expectation_variance(self) -> None:
+        """Keep the onset snapshot if this night already started."""
+        if isinstance(getattr(self, "_sleep_expectation_variance", None), dict):
+            return
+        self._snapshot_sleep_expectation_variance()
+
+    def _release_sleep_expectation_variance(self) -> None:
+        """Drop the onset snapshot once no episode is still inside this night."""
+        if not self._sleep_night_is_open():
+            self._sleep_expectation_variance = None
+
     def _snapshot_sleep_expectation_variance(self) -> None:
         """Hold the expectation variance the night starts with.
 
         Replay writes stable Q, then rescoring writes expectation_memory.
         The next cycle of the same night must not treat that fresh variance
-        as a reason to shrink the remaining Q updates.
+        as a reason to shrink the remaining Q updates. Direct sleep_cycle
+        calls that open the night take the same snapshot, so a later
+        deep_sleep continues with the variance the night began with.
         """
         held = {}
         value_layer = getattr(self, "value_layer", None)
@@ -3887,7 +3913,9 @@ class SleepManager:
             self._consolidate_two_tier_once()
 
         self._reset_semantic_sleep_budget()
-        self._snapshot_sleep_expectation_variance()
+        # Direct cycles may already have opened this night. Keep that onset
+        # variance so the remaining cycles match an uninterrupted deep_sleep.
+        self._hold_sleep_expectation_variance()
 
         # Episodes counted into cortex and patterns reinforced this night; _close_night clears both.
         self._night_episodes = set()
@@ -3981,7 +4009,6 @@ class SleepManager:
         finally:
             self._night_cycle = None
             self._affective_sleep_dt = None
-            self._sleep_expectation_variance = None
         
         # Note: individual sleep_cycle() calls already increment
         # `self.consolidation_cycles`, so do not increment again here.
@@ -4020,6 +4047,9 @@ class SleepManager:
         total_stats["two_tier_consolidated"] = int(marked)
         with learning_allowed():
             total_stats.update(self._close_night())
+        # A night that left episodes waiting, or that only ran direct cycles
+        # before this call, still owns the onset variance until those episodes close.
+        self._release_sleep_expectation_variance()
         return total_stats
 
     def _estimate_mean_ach(self, experiences: Optional[List] = None) -> float:

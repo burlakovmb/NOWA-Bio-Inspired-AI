@@ -155,14 +155,30 @@ class Agent:
         engine = self._imagination_gene_engine()
         if engine is not None and hasattr(engine, engine_attr):
             return float(getattr(engine, engine_attr))
-        return float(self.__dict__.get(f"_{agent_attr}", default))
+        held = self.__dict__.get(agent_attr, default)
+        try:
+            return float(held)
+        except (TypeError, ValueError):
+            return float(default)
 
     def _write_imagination_gene(self, agent_attr: str, engine_attr: str, value: float) -> None:
         stored = float(value)
-        self.__dict__[f"_{agent_attr}"] = stored
         engine = self._imagination_gene_engine()
         if engine is not None and hasattr(engine, engine_attr):
             setattr(engine, engine_attr, stored)
+            # The engine holds the gene. A second copy on the agent is not a living field.
+            self.__dict__.pop(agent_attr, None)
+            return
+        # No engine yet: keep the gene under the public name until one is installed.
+        self.__dict__[agent_attr] = stored
+
+    def _drop_imagination_gene_fallbacks(self) -> None:
+        for name in (
+            "imagination_goal_bias",
+            "imagination_confidence_decay",
+            "imagination_state_novelty_weight",
+        ):
+            self.__dict__.pop(name, None)
 
     @property
     def imagination_goal_bias(self) -> float:
@@ -437,6 +453,7 @@ class Agent:
             value_backup=self.imagination_value_backup,
             rng=random.Random(0),
         )
+        self._drop_imagination_gene_fallbacks()
         self._last_imagination_stats: dict = {
             "nodes_visited": 0,
             "edges_visited": 0,
@@ -2163,19 +2180,21 @@ class Agent:
         """
         if created:
             # The engine was just installed, so a property read would see its
-            # constructor defaults. The agent fields still hold the genes.
+            # constructor defaults. Genes set while the engine was absent still
+            # sit on the agent under the public names.
             engine.goal_bias = max(
                 0.0,
-                min(1.0, float(self.__dict__.get("_imagination_goal_bias", 0.35))),
+                min(1.0, float(self.__dict__.get("imagination_goal_bias", 0.35))),
             )
             engine.confidence_decay = max(
                 0.0,
-                min(1.0, float(self.__dict__.get("_imagination_confidence_decay", 0.9))),
+                min(1.0, float(self.__dict__.get("imagination_confidence_decay", 0.9))),
             )
             engine.state_novelty_weight = max(
                 0.0,
-                min(1.0, float(self.__dict__.get("_imagination_state_novelty_weight", 0.4))),
+                min(1.0, float(self.__dict__.get("imagination_state_novelty_weight", 0.4))),
             )
+            self._drop_imagination_gene_fallbacks()
             return
         engine.goal_bias = max(0.0, min(1.0, float(getattr(engine, "goal_bias", 0.35))))
         engine.confidence_decay = max(

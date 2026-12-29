@@ -427,6 +427,17 @@ class AgentStorage:
                 ):
                     if hasattr(sleep_manager, attr_name):
                         sleep_data[attr_name] = getattr(sleep_manager, attr_name)
+                held = getattr(sleep_manager, "_sleep_expectation_variance", None)
+                if isinstance(held, dict):
+                    saved_variance = {}
+                    for key, value in held.items():
+                        try:
+                            saved_variance[str(key)] = max(0.0, float(value))
+                        except (TypeError, ValueError):
+                            saved_variance[str(key)] = 0.0
+                    sleep_data["_sleep_expectation_variance"] = saved_variance
+                else:
+                    sleep_data["_sleep_expectation_variance"] = None
                 # Сохранить цепочки (Plan B - Temporal Chains)
                 if hasattr(sleep_manager, 'chain_memory') and sleep_manager.chain_memory:
                     sleep_data["chain_memory"] = sleep_manager.chain_memory.to_dict()
@@ -877,6 +888,17 @@ class AgentStorage:
                 ):
                     if attr_name in sleep_data:
                         setattr(sleep_manager, attr_name, sleep_data.get(attr_name))
+                held = sleep_data.get("_sleep_expectation_variance", None)
+                if isinstance(held, dict):
+                    restored_variance = {}
+                    for key, value in held.items():
+                        try:
+                            restored_variance[str(key)] = max(0.0, float(value))
+                        except (TypeError, ValueError):
+                            restored_variance[str(key)] = 0.0
+                    sleep_manager._sleep_expectation_variance = restored_variance
+                else:
+                    sleep_manager._sleep_expectation_variance = None
                 # Восстановить цепочки (Plan B - Temporal Chains)
                 if hasattr(sleep_manager, 'chain_memory') and "chain_memory" in sleep_data:
                     sleep_manager.chain_memory.from_dict(sleep_data["chain_memory"])
