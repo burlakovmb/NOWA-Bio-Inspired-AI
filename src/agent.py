@@ -879,7 +879,7 @@ class Agent:
             if reliability_lost and getattr(self.decision_arbitrator, "enabled", True):
                 # A lost reading keeps the last reliability. It is not scored
                 # as an untested policy, and it is not scored as reliability 1.
-                last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 1.0))
+                last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 0.0))
                 self.decision_arbitrator._last_decision_mode = prev_mode
                 uncertainty_mode = self.decision_arbitrator._resolve_mode(
                     uncertainty=float(decision_output.get("global_uncertainty", 0.0)),

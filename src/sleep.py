@@ -539,6 +539,8 @@ class SleepManager:
         # rng is left alone.
         self._rng_supplied = rng is not None
         self._rng = rng if rng is not None else random.Random()
+        # AgentStorage saves and restores this generator as sleep_rng so an
+        # open night continues the same replay draws after load.
         self.last_sleep_replay_stats: Dict[str, float] = {}
         self.last_sac_stats: Dict[str, float] = {}
 

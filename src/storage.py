@@ -444,6 +444,13 @@ class AgentStorage:
                 agent_state["sleep_manager"] = sleep_data
             except Exception:
                 report_error("Save sleep manager", "the parameters and the chains of the sleep in this save")
+            if isinstance(agent_state.get("sleep_manager"), dict):
+                rng = getattr(sleep_manager, "_rng", None)
+                if rng is not None and hasattr(rng, "getstate"):
+                    try:
+                        agent_state["sleep_manager"]["sleep_rng"] = rng.getstate()
+                    except Exception:
+                        report_error("Save sleep RNG", "the sleep replay generator state in this save")
 
         for key, component in (
             ("neuromodulators", neuromodulators),
@@ -904,6 +911,18 @@ class AgentStorage:
                     sleep_manager.chain_memory.from_dict(sleep_data["chain_memory"])
             except Exception:
                 report_error("Load sleep manager", "a part of the saved parameters and chains of the sleep")
+            sleep_data = agent_state.get("sleep_manager")
+            rng = getattr(sleep_manager, "_rng", None)
+            if (
+                rng is not None
+                and isinstance(sleep_data, dict)
+                and "sleep_rng" in sleep_data
+                and hasattr(rng, "setstate")
+            ):
+                try:
+                    rng.setstate(sleep_data["sleep_rng"])
+                except Exception:
+                    report_error("Load sleep RNG", "the sleep replay generator state in this load")
 
         # Restore neuromodulators if provided
         if "neuromodulators" in agent_state:

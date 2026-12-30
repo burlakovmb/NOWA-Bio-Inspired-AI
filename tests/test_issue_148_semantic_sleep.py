@@ -72,6 +72,20 @@ def test_reliability_lost_keeps_habitual_hysteresis(monkeypatch):
     assert agent.decision_arbitrator._last_decision_mode == "HABITUAL"
 
 
+def test_first_lost_reliability_is_not_scored_as_one(monkeypatch):
+    monkeypatch.setenv("NOWA_STRICT_ERRORS", "0")
+    agent = _agent(seed=4)
+    assert agent._last_decision_arbitration_output == {}
+
+    def _boom(_action_id):
+        raise RuntimeError("stability unread")
+
+    agent.selector.get_action_metadata = _boom
+    agent.step(["hungry"], reward=0.4, novelty=0.0, conflict=0.0, dt=1.0, decision_only=True)
+    assert agent._last_decision_arbitration_output.get("policy_reliability") == 0.0
+    assert agent._last_decision_arbitration_output.get("decision_mode") == "DELIBERATIVE"
+
+
 def test_rescore_propagates_devaluation_after_high_episode_scores():
     agent = _agent(seed=5)
     for _ in range(12):
@@ -277,6 +291,67 @@ def test_save_load_keeps_semantic_memory_and_old_checkpoint_defaults(tmp_path):
     legacy = ValueLayer.from_dict({"max_states": 16})
     assert legacy.semantic_expectation_memory == OrderedDict()
     assert legacy.use_salience_stability_modulation is True
+
+
+def _stable_q_values(agent) -> dict:
+    return {str(key): float(value) for key, value in agent.value_layer.values.items()}
+
+
+def test_save_load_open_night_continues_the_same_q(tmp_path):
+    def _open_night(seed: int):
+        agent = _agent(seed=seed)
+        for _ in range(16):
+            agent.step(["hungry"], reward=0.8, novelty=0.05, conflict=0.0, dt=1.0)
+        agent.sleep_manager.sleep_cycle()
+        return agent
+
+    continuous = _open_night(7)
+    storage = AgentStorage(save_dir=str(tmp_path))
+    path = storage.save_agent(
+        continuous.hippocampus,
+        continuous.cortex,
+        continuous.selector,
+        sleep_manager=continuous.sleep_manager,
+        value_layer=continuous.value_layer,
+        agent=continuous,
+        filename="open-night.nowa",
+    )
+    loaded = _agent(seed=7)
+    storage.load_agent(
+        loaded.hippocampus,
+        loaded.cortex,
+        loaded.selector,
+        path,
+        sleep_manager=loaded.sleep_manager,
+        value_layer=loaded.value_layer,
+        agent=loaded,
+    )
+    assert loaded.sleep_manager._rng.getstate() == continuous.sleep_manager._rng.getstate()
+    continuous.sleep_manager.deep_sleep(cycles=3)
+    loaded.sleep_manager.deep_sleep(cycles=3)
+    continued = _stable_q_values(continuous)
+    restored = _stable_q_values(loaded)
+    assert continued
+    assert restored == continued
+
+    from storage import read_agent_state, write_agent_state
+
+    payload = read_agent_state(path)
+    payload["sleep_manager"].pop("sleep_rng", None)
+    legacy_path = tmp_path / "legacy-open-night.nowa"
+    write_agent_state(legacy_path, payload)
+    legacy = _agent(seed=7)
+    live_rng = legacy.sleep_manager._rng.getstate()
+    storage.load_agent(
+        legacy.hippocampus,
+        legacy.cortex,
+        legacy.selector,
+        str(legacy_path),
+        sleep_manager=legacy.sleep_manager,
+        value_layer=legacy.value_layer,
+        agent=legacy,
+    )
+    assert legacy.sleep_manager._rng.getstate() == live_rng
 
 
 def _seed_matched_semantic_profile(layer: ValueLayer, reward: float) -> None:
