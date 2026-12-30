@@ -973,12 +973,6 @@ class Agent:
 
         planning_temp_factor = 1.0
 
-        try:
-            if str(decision_mode).upper() == "DELIBERATIVE":
-                self.thalamic_gate.base_temperature = float(policy_temperature)
-        except Exception:
-            report_error("Choice temperature", "the temperature of this deliberate choice")
-
         similar_state_count = 0
         try:
             similar_state_count = int(

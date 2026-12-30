@@ -110,6 +110,7 @@ Behavior notes:
 13. Decision arbitration is applied after ACC and before BG selection:
    - `DecisionArbitrator.arbitrate(...)` computes uncertainty and policy temperature
    - if mode is `DELIBERATIVE`, planning can re-shape pressure vector
+   - `DELIBERATIVE` keeps `thalamic_gate.base_temperature`; `policy_temperature` is recorded in `_last_decision_arbitration_output` and is not written onto the gate
 14. Deliberative planning contract:
     - uses similarity-filtered episodic memories for each action
     - computes memory rollout and imagined rollout, then blends by:
@@ -1440,7 +1441,7 @@ Sandbox metadata stores `GenomeVector.to_dict()`; epigenome is not part of the c
 19. EDPC↔SAC energy budget uses normalized cost (`clamp(replay_priority, 0..1)`).
 20. `conflict_flag` is cleared at sleep start; `expectation_memory` and `semantic_expectation_memory` are maintained as `OrderedDict`. Semantic stability growth may use `salience_factor`; episodic expectation memory does not.
 21. Decision arbitration uncertainty is EMA-smoothed and mode transition uses hysteresis.
-22. Deliberative planning modifies pressure only in `DELIBERATIVE` mode, before BG/Thalamic selection.
+22. Deliberative planning modifies pressure only in `DELIBERATIVE` mode, before BG/Thalamic selection. The mode keeps `thalamic_gate.base_temperature` and records `policy_temperature` in the arbitration snapshot.
 23. Rollout planning uses similarity-filtered episodic candidates and bounded compute controls.
 24. HIE-003 tree imagination has hard caps (`action_branching<=4`, `max_tree_nodes<=128`, `depth<=5`) and does not mutate episodic memory.
 25. HIE-002 structured imagination fallback keeps independent hard caps (`samples/depth/branching/max_graph_nodes/max_graph_edges`).

@@ -47,8 +47,8 @@ def test_ninety_day_fixture_is_the_core_agent():
         if isinstance(row.get("result"), dict)
         and row["result"].get("status") == "accepted"
     )
-    assert accepted == 33
-    assert quarter["fitness"]["criteria"]["cost_efficiency"] == 0.28089995949424085
-    assert quarter["cost_vs_chance"] == -0.08253497159563583
+    assert accepted == 34
+    assert quarter["fitness"]["criteria"]["cost_efficiency"] == 0.42633839606724
+    assert quarter["cost_vs_chance"] == 0.06290346497736332
     actions = [row["action"] for row in quarter["decisions"]]
     assert any(action != "wait_and_monitor" for action in actions)

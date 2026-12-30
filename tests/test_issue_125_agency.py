@@ -469,7 +469,10 @@ def test_switched_off_the_tags_change_nothing(monkeypatch):
 # --- the gate ----------------------------------------------------------------------------------------------------
 
 
-def test_the_thunder_no_longer_spoils_the_foraging():
+def test_the_thunder_no_longer_spoils_the_foraging(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    clock[0] = 1_700_000_000.0
     worlds = ("calm", "thunder", "trap", "gift")
     off, on = (
         [bench.forage(seed, learn_by_agency=learn, worlds=worlds) for seed in range(4)] for learn in (False, True)
