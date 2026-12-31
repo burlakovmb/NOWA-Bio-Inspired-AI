@@ -337,3 +337,17 @@ value_layer.py
 2. `uncertainty` влияет на policy
 3. обобщение состояния уменьшает рост памяти
 4. устойчивость SAC влияет на выбор действия
+
+---
+
+## 17. Дополнение as-built (issue #148, PR #163)
+
+Зафиксировано поведение в `src/agent.py` и сохранении, расширяющее исходный контракт. Семантическая память сна — в [specs/issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md).
+
+1. **Пороги (по умолчанию в `DecisionArbitrator`):** `base_threshold = 0.55`, `hysteresis_margin = 0.05`, `reliability_threshold = 0.35`. Режим учитывает неопределённость **с гистерезисом** и может перейти в `DELIBERATIVE`, когда `policy_reliability` ниже `reliability_threshold`, а не только при `global_uncertainty > 0.55`.
+2. **Пропуски входов:** отсутствующие `action_stability_mean` или `causality_mean` дают `0` в надёжности (неизвестная стабильность не считается полной надёжностью).
+3. **Путь агента:** при потере чтений stability/causality сохраняется прежний `policy_reliability` (по умолчанию `0.0`), при значении ниже `0.35` — `DELIBERATIVE`. `DELIBERATIVE` не копирует `policy_temperature` в `thalamic_gate.base_temperature` (дефолт гейта `0.35`).
+4. **Чекпоинт:** `decision_arbitration`, `last_decision_arbitration_output` и `sleep_manager.sleep_rng` проходят round-trip в `.nowa` при `agent=`.
+5. **Известное ограничение:** при исключении в `arbitrate(...)` и `NOWA_STRICT_ERRORS=0` возможен откат `policy_reliability` к `1.0` и режима к `HABITUAL`, если в прошлом выходе не было ключей (старый обработчик ошибок). Путь потерянных метаданных использует `0.0`, не `1.0`.
+
+Справочник API: [API.ru.md](API.ru.md) — слой арбитража и хранилище.

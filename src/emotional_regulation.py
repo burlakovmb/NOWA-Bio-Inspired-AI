@@ -592,6 +592,12 @@ class EmotionalRegulationLayer:
         inst.last_target_emotion = str(data.get("target_emotion", ""))
         inst.last_global_outlook = str(data.get("global_outlook", ""))
         inst.last_update_ts = _safe_float(data.get("last_update_ts", time.time()), time.time())
+        last_inputs = data.get("last_inputs") if isinstance(data.get("last_inputs"), dict) else {}
+        inst._last_reward_signal = _safe_float(last_inputs.get("reward_signal", 0.0), 0.0)
+        inst._last_prediction_error = _safe_float(last_inputs.get("prediction_error", 0.0), 0.0)
+        inst._last_policy_entropy = _safe_float(last_inputs.get("policy_entropy", 0.0), 0.0)
+        if "time_delta" in last_inputs:
+            inst.last_time_delta = _safe_float(last_inputs.get("time_delta"), inst.last_time_delta)
         return inst
 
     def describe_brief(self, max_lines: int = 2) -> str:

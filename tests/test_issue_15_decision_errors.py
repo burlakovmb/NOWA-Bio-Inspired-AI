@@ -476,12 +476,31 @@ def test_an_arbitration_that_is_off_leaves_the_habits_when_the_reliability_is_lo
     assert agent._last_decision_arbitration_output["policy_reliability"] == 1.0
 
 
+def _habitual(agent):
+    """Keep a selector-error check on the habitual path.
+
+    An untested policy now deliberates, and deliberation changes the pressures
+    after the lost selector signal. These checks are about that lost signal.
+    """
+    agent.decision_arbitrator.arbitrate = lambda **kwargs: {
+        "decision_mode": "HABITUAL",
+        "global_uncertainty": 0.0,
+        "global_uncertainty_raw": 0.0,
+        "uncertainty_ema": 0.0,
+        "policy_temperature": 0.6,
+        "policy_reliability": 1.0,
+        "effective_threshold": 0.55,
+        "normalized_td_variance": 0.0,
+    }
+    return agent
+
+
 def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):
     """``choose`` was asked instead, and its answer got the full pressure of 1.
 
     The optimistic prior of a new context is not for a lost signal either.
     """
-    agent = _lived()
+    agent = _habitual(_lived())
     monkeypatch.setattr(agent.selector, "compute_pressures", _broken)
     monkeypatch.setattr(agent.selector, "choose", lambda *args, **kwargs: "a")
     calls = _spy(monkeypatch, agent.basal_ganglia, "process")
@@ -492,7 +511,7 @@ def test_a_failed_selector_gives_no_action_a_pressure(production, monkeypatch):
 
 
 def test_a_new_context_still_gets_its_prior(monkeypatch):
-    agent = _lived()
+    agent = _habitual(_lived())
     monkeypatch.setattr(agent.selector, "compute_pressures", lambda *args, **kwargs: {"a": 0.0, "b": 0.0})
     calls = _spy(monkeypatch, agent.basal_ganglia, "process")
     _decide(agent)
@@ -541,6 +560,12 @@ def test_without_a_known_value_the_pressures_decide(production, monkeypatch, kno
 def test_a_plan_without_the_learned_value_counts_on_what_it_remembers(production, monkeypatch):
     """The value was 0, and a plan takes the better of the two: a bad memory did not count."""
     agent = _lived()
+    # Sleep rescoring can lower confidence on this short alternating life.
+    # The unread-value check needs the episodes planning is willing to use.
+    for episode in agent.hippocampus.experiences:
+        episode.expectation_confidence_score = max(
+            0.42, float(getattr(episode, "expectation_confidence_score", 0.0) or 0.0)
+        )
     monkeypatch.setattr(agent, "_estimate_action_reward_from_memory", lambda **memory: (0.0, 1.0))
     monkeypatch.setattr(agent, "_estimate_rollout_value", lambda **path: -0.4)
     agent.imagination_enabled = False

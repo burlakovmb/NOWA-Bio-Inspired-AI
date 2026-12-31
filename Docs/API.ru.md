@@ -100,6 +100,7 @@ def step(
 11. Арбитраж решения применяется после ACC и до выбора BG:
    - `DecisionArbitrator.arbitrate(...)` вычисляет неопределённость и температуру политики
    - если режим равен `DELIBERATIVE`, планирование может перестроить вектор давлений
+   - `DELIBERATIVE` сохраняет `thalamic_gate.base_temperature`; `policy_temperature` записывается в `_last_decision_arbitration_output` и на гейт не переносится
 12. Контракт обдуманного планирования:
     - для каждого действия использует эпизодические воспоминания, отфильтрованные по сходству
     - вычисляет прогон по памяти и воображаемый прогон, затем смешивает их по правилу:
@@ -374,8 +375,9 @@ def arbitrate(
    - предыдущий режим `DELIBERATIVE` снимается не сразу: для снятия неопределённость должна уйти ниже границы понижения
 4. Вычисляет температуру политики:
    - `policy_temperature = clamp(base_temp + uncertainty_gain * global_uncertainty, temp_min, temp_max)`
-5. Вычисляет надёжность политики, когда заданы устойчивость и причинность:
+5. Вычисляет надёжность политики по устойчивости и причинности:
    - `policy_reliability = clamp(stability_mean * (1 - uncertainty) * causality_mean, 0, 1)`
+   - отсутствующие `action_stability_mean` или `causality_mean` считаются `0`, а не полностью надёжной привычкой
    - низкая надёжность может принудительно включить режим `DELIBERATIVE`
 6. Возвращает:
    - `decision_mode`
@@ -385,6 +387,18 @@ def arbitrate(
    - `effective_threshold`
    - `normalized_td_variance`
    - `hysteresis_margin`
+
+7. Если `policy_reliability < reliability_threshold`, режим принудительно `DELIBERATIVE` независимо от неопределённости.
+
+### Параметры по умолчанию (`DecisionArbitrator`)
+
+| Поле | По умолчанию | Роль |
+|------|--------------|------|
+| `base_threshold` | `0.55` | Неопределённость выше → делиберация (до сдвига стрессом и гистерезиса) |
+| `hysteresis_margin` | `0.05` | Снятие `DELIBERATIVE`: неопределённость ниже `effective_threshold − margin` |
+| `reliability_threshold` | `0.35` | Ниже → `DELIBERATIVE` |
+
+Ворота SAC эпизода на `SleepManager` (на ветке без изменений): `sac_theta_conf = 0.6`, `sac_theta_stab = 0.5` (сравнение строго `>` в консолидации).
 
 ### Интеграция в агента (`src/agent.py`)
 1. Выход `DecisionArbitrator` сохраняется в `_last_decision_arbitration_output`.
@@ -415,6 +429,11 @@ def arbitrate(
 3. Сводный снимок доступен через:
    - `Agent.get_state()["decision_arbitration"]`
    - `Agent.get_state()["credit_assignment"]`
+4. Когда стабильность консолидированных действий или причинность сна не читается (`reliability_lost`), шаг сохраняет прежний `policy_reliability` из `_last_decision_arbitration_output` (по умолчанию `0.0`), восстанавливает гистерезис по режиму **до** `arbitrate(...)` и включает `DELIBERATIVE`, если сохранённая надёжность ниже `reliability_threshold`.
+5. `DELIBERATIVE` **не** записывает `policy_temperature` в `thalamic_gate.base_temperature`. Гейт остаётся с дефолтом конструктора (`0.35`) или значением хоста; температура арбитража только в диагностике.
+6. `agent.imagination_goal_bias`, `imagination_confidence_decay` и `imagination_state_novelty_weight` — `@property`-алиасы на `imagination_engine`, когда движок уже есть (чекпоинт и фабрика восстанавливают те же гены). Сбои планирования воображения вызывают `report_error` из `src/error_reporting.py` (или строгое исключение при `NOWA_STRICT_ERRORS=1`).
+7. **Известное ограничение:** при исключении в `arbitrate(...)` и `NOWA_STRICT_ERRORS=0` обработчик копирует из прошлого выхода только поля неопределённости; `decision_mode` по умолчанию `HABITUAL`, `policy_reliability` — `1.0`, если ключей нет. При `NOWA_STRICT_ERRORS=1` исключение пробрасывается. Это отдельно от `reliability_lost` (потерянные метаданные дают надёжность `0.0`, не `1.0`).
+8. Отключённый `DecisionArbitrator` всё ещё возвращает `policy_reliability = 1.0`.
 
 ---
 
@@ -1225,7 +1244,14 @@ def update(
 5. При `mode="sleep"` ACh альфу не масштабирует.
 
 Поведение EDPC (Phase 5):
-1. Память ожидания по каждому закодированному состоянию ведётся в `ValueLayer.expectation_memory`:
+1. Память ожидания по каждому закодированному состоянию ведётся в `ValueLayer.expectation_memory`. Сон также пишет `ValueLayer.semantic_expectation_memory` с ключом по нормализованному `action_id` через `consolidate_semantic_replay_expectation(...)`. Подробности: [issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md). Семантика / значимость по умолчанию на `ValueLayer`:
+
+   - `use_salience_stability_modulation = True`
+   - `salience_stability_min_mult = 0.5`, `salience_stability_max_mult = 2.0` (только семантический рост)
+   - `semantic_shock_stability_penalty = 0.40` (путь шока во сне)
+
+   Эпизодические поля:
+
    - `expected_reward_mean`
    - `expected_reward_var`
    - `confirmation_count`
@@ -1311,6 +1337,17 @@ def update(
 - `total_shock_replays`, `shock_frequency`
 - агрегированные метрики SAC, распределение фаз и индексы дрейфа
 
+### Семантическое ожидание во сне (#148)
+
+На `SleepManager` (по умолчанию):
+
+| Поле | По умолчанию | Роль |
+|------|--------------|------|
+| `use_semantic_sleep_expectation` | `True` | SAC и replay читают семантические профили, если они есть |
+| `semantic_updates_per_sleep_cap` | `2` | Обычных семантических обновлений на `action_id` за полную ночь `sleep()` (все циклы) |
+
+Штрафы шока после лимита и снимок дисперсии Q на открытие ночи (`_q_variance_at_night_open`) — в [SLEEP.ru.md](SLEEP.ru.md) и [issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md).
+
 ### Жёсткие ограничения SAC (менеджер сна)
 - Выполняется только в конвейере воспроизведения сна.
 - `sac_alpha_slow <= 0.01` (нарушение вызывает `ValueError`).
@@ -1333,6 +1370,7 @@ def update(
 - Глобальная фаза может выводиться из строк, которые фактически пригодны к обновлению (после допуска и предусловий обновления).
 - Допуск SAC на уровне эпизода применяется до агрегации:
   - пороги уверенности, устойчивости, шока и вероятности консолидации
+  - когда `use_semantic_sleep_expectation` включён и семантический профиль есть, уверенность и стабильность берутся из `semantic_expectation_memory`
 - Взвешивание воспроизведения гибридное:
   - `weight = replay_priority * confidence * stability * (1 - shock)`
 - Устойчивость REM ограничена снизу величиной `sac_stability_floor_rem`.
@@ -1369,11 +1407,17 @@ def update(
 Также сохраняется:
 
 1. Полная полезная нагрузка нейромодуляторов (`to_dict()`), включая ACh.
-2. Слой ценности и фильтрованная консолидация (EDPC/SAC, `selector_action_metadata`).
+2. Слой ценности и фильтрованная консолидация:
+   - параметры EDPC, `expectation_memory` и `semantic_expectation_memory` (поля значимости / шока в blob value)
+   - параметры replay EDPC на `SleepManager` (`edpc_priority_enabled`, `edpc_consolidation_blend`, `shock_priority_gain`)
+   - параметры/состояние SAC (`sac_*`, `last_sac_stats`)
+   - `sleep_manager.sleep_rng`: `random.Random.getstate()` для `SleepManager._rng` (непрерывность replay при save/load открытой ночи). Старые чекпоинты без ключа грузятся и оставляют живой генератор
+   - `selector_action_metadata`
 3. `conflict_arbitration` и `intent_memory`, если переданы (GUI ядра передаёт оба вместе с `agent`).
 4. Двухуровневая пластичность при `agent=`: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, lifetime/runtime/wakefulness/autonomous. Также `forward_model` и `awaited_episode_id` (#125).
 5. Циркадное бодрствование (`wakefulness`, `last_update_ts`, …).
 6. Снимок автономной среды (`drives`, `energy`, `speech`, `tick_count`, `failures`).
+7. При `agent=`: `decision_arbitration` (EMA арбитратора и последний режим) и `last_decision_arbitration_output` для продолжения делиберации после load.
 
 После load `_bind_restored_two_tier(agent, sleep_manager)` перепривязывает managers к `labile` и `plasticity`.
 
@@ -1414,9 +1458,10 @@ def update(
 17. Глобальная фаза SAC вычисляется по данным, фактически пригодным к обновлению (а не только по сырому потенциалу воспроизведения).
 18. `prediction_shock_score` и `prediction_shock_flag` различны; `bool(score)` не используется.
 19. Энергетический бюджет EDPC и SAC использует нормированную стоимость (`clamp(replay_priority, 0..1)`).
-20. `conflict_flag` очищается в начале сна; `expectation_memory` ведётся как `OrderedDict`.
+20. `conflict_flag` очищается в начале сна; `expectation_memory` и `semantic_expectation_memory` ведутся как `OrderedDict`. Рост семантической стабильности может использовать `salience_factor`; эпизодическая память ожидания его не использует.
+
 21. Неопределённость арбитража решения сглаживается EMA, а переход режима использует гистерезис.
-22. Обдуманное планирование изменяет давление только в режиме `DELIBERATIVE`, до выбора BG и таламуса.
+22. Обдуманное планирование изменяет давление только в режиме `DELIBERATIVE`, до выбора BG и таламуса. Режим сохраняет `thalamic_gate.base_temperature` и записывает `policy_temperature` в снимок арбитража.
 23. Планирование прогона использует эпизодических кандидатов, отфильтрованных по сходству, и ограниченные средства вычисления.
 24. Древесное воображение HIE-003 имеет жёсткие пределы (`action_branching<=4`, `max_tree_nodes<=128`, `depth<=5`) и эпизодическую память не изменяет.
 25. Резерв структурированного воображения HIE-002 хранит независимые жёсткие пределы (`samples/depth/branching/max_graph_nodes/max_graph_edges`).

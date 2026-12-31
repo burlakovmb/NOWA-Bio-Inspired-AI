@@ -181,7 +181,16 @@ def _value_rows(agent: Any) -> dict:
     if isinstance(expectation, dict):
         for key in sorted(expectation, key=str):
             expectation_rows.append([str(key), expectation[key]])
-    return {"values": value_rows, "expectation_memory": expectation_rows}
+    semantic = getattr(layer, "semantic_expectation_memory", None)
+    semantic_rows = []
+    if isinstance(semantic, dict):
+        for key in sorted(semantic, key=str):
+            semantic_rows.append([str(key), semantic[key]])
+    return {
+        "values": value_rows,
+        "expectation_memory": expectation_rows,
+        "semantic_expectation_memory": semantic_rows,
+    }
 
 
 def _temporal_chain_rows(agent: Any) -> list:

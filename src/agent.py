@@ -145,6 +145,65 @@ class Agent:
     - Unstable traces fade
     """
     
+    def _imagination_gene_engine(self):
+        engine = self.__dict__.get("imagination_engine")
+        if isinstance(engine, HippocampalImagineEngine):
+            return engine
+        return None
+
+    def _read_imagination_gene(self, agent_attr: str, engine_attr: str, default: float) -> float:
+        engine = self._imagination_gene_engine()
+        if engine is not None and hasattr(engine, engine_attr):
+            return float(getattr(engine, engine_attr))
+        held = self.__dict__.get(agent_attr, default)
+        try:
+            return float(held)
+        except (TypeError, ValueError):
+            return float(default)
+
+    def _write_imagination_gene(self, agent_attr: str, engine_attr: str, value: float) -> None:
+        stored = float(value)
+        engine = self._imagination_gene_engine()
+        if engine is not None and hasattr(engine, engine_attr):
+            setattr(engine, engine_attr, stored)
+            # The engine holds the gene. A second copy on the agent is not a living field.
+            self.__dict__.pop(agent_attr, None)
+            return
+        # No engine yet: keep the gene under the public name until one is installed.
+        self.__dict__[agent_attr] = stored
+
+    def _drop_imagination_gene_fallbacks(self) -> None:
+        for name in (
+            "imagination_goal_bias",
+            "imagination_confidence_decay",
+            "imagination_state_novelty_weight",
+        ):
+            self.__dict__.pop(name, None)
+
+    @property
+    def imagination_goal_bias(self) -> float:
+        return self._read_imagination_gene("imagination_goal_bias", "goal_bias", 0.35)
+
+    @imagination_goal_bias.setter
+    def imagination_goal_bias(self, value: float) -> None:
+        self._write_imagination_gene("imagination_goal_bias", "goal_bias", value)
+
+    @property
+    def imagination_confidence_decay(self) -> float:
+        return self._read_imagination_gene("imagination_confidence_decay", "confidence_decay", 0.9)
+
+    @imagination_confidence_decay.setter
+    def imagination_confidence_decay(self, value: float) -> None:
+        self._write_imagination_gene("imagination_confidence_decay", "confidence_decay", value)
+
+    @property
+    def imagination_state_novelty_weight(self) -> float:
+        return self._read_imagination_gene("imagination_state_novelty_weight", "state_novelty_weight", 0.4)
+
+    @imagination_state_novelty_weight.setter
+    def imagination_state_novelty_weight(self, value: float) -> None:
+        self._write_imagination_gene("imagination_state_novelty_weight", "state_novelty_weight", value)
+
     def __init__(
         self,
         hippocampus,
@@ -364,9 +423,9 @@ class Agent:
         self.imagination_similarity_threshold: float = 0.6
         self.imagination_reward_decay: float = 0.9
         self.imagination_novelty_bonus: float = 0.05
-        self.imagination_goal_bias: float = 0.35
-        self.imagination_confidence_decay: float = 0.9
-        self.imagination_state_novelty_weight: float = 0.4
+        self.imagination_goal_bias = 0.35
+        self.imagination_confidence_decay = 0.9
+        self.imagination_state_novelty_weight = 0.4
         self.imagination_value_blend: float = 0.6
         self.imagination_enable_action_sequences: bool = True
         self.imagination_action_branching: int = 3
@@ -394,6 +453,7 @@ class Agent:
             value_backup=self.imagination_value_backup,
             rng=random.Random(0),
         )
+        self._drop_imagination_gene_fallbacks()
         self._last_imagination_stats: dict = {
             "nodes_visited": 0,
             "edges_visited": 0,
@@ -803,6 +863,10 @@ class Agent:
 
         decision_output = {}
         try:
+            # arbitrate() writes _last_decision_mode. Capture the mode of the
+            # previous choice first: a lost reliability reading must resolve
+            # hysteresis from that mode, not from the unread step.
+            prev_mode = getattr(self.decision_arbitrator, "_last_decision_mode", "HABITUAL")
             decision_output = self.decision_arbitrator.arbitrate(
                 pressure_vector=pressure_vector,
                 action_metadata=getattr(self.selector, "action_metadata", {}),
@@ -813,13 +877,28 @@ class Agent:
                 causality_mean=causality_mean,
             )
             if reliability_lost and getattr(self.decision_arbitrator, "enabled", True):
-                # Without these two the arbitration answers 1: a fully reliable policy.
-                last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 1.0))
-                decision_output = {**decision_output, "policy_reliability": last_reliability}
+                # A lost reading keeps the last reliability. It is not scored
+                # as an untested policy, and it is not scored as reliability 1.
+                last_reliability = float(self._last_decision_arbitration_output.get("policy_reliability", 0.0))
+                self.decision_arbitrator._last_decision_mode = prev_mode
+                uncertainty_mode = self.decision_arbitrator._resolve_mode(
+                    uncertainty=float(decision_output.get("global_uncertainty", 0.0)),
+                    effective_threshold=float(
+                        decision_output.get(
+                            "effective_threshold",
+                            getattr(self.decision_arbitrator, "base_threshold", 0.55),
+                        )
+                    ),
+                )
+                decision_output = {
+                    **decision_output,
+                    "policy_reliability": last_reliability,
+                    "decision_mode": uncertainty_mode,
+                }
                 if last_reliability < float(getattr(self.decision_arbitrator, "reliability_threshold", 0.0)):
                     decision_output["decision_mode"] = "DELIBERATIVE"
-                    # The next arbitration goes on from the mode of this choice.
-                    self.decision_arbitrator._last_decision_mode = "DELIBERATIVE"
+                # The next arbitration goes on from the mode of this choice.
+                self.decision_arbitrator._last_decision_mode = str(decision_output["decision_mode"]).upper()
         except Exception:
             report_error("Choice arbitration", "deliberation in this choice: the habits decide")
             # Nothing updated these estimates in this step.
@@ -893,12 +972,6 @@ class Agent:
             report_error("Choice planning", "planning in this choice")
 
         planning_temp_factor = 1.0
-
-        try:
-            if str(decision_mode).upper() == "DELIBERATIVE":
-                self.thalamic_gate.base_temperature = float(policy_temperature)
-        except Exception:
-            report_error("Choice temperature", "the temperature of this deliberate choice")
 
         similar_state_count = 0
         try:
@@ -2089,6 +2162,47 @@ class Agent:
                 report_error(f"Imagined path {name}", f"the {name} of an imagined path in this planning")
         return numbers
 
+    def _bind_imagination_engine_genes(self, engine, *, created: bool) -> None:
+        """Keep expressed imagination genes on an engine that already exists.
+
+        ``AgentFactory`` and checkpoint restore write
+        ``imagination_engine.{goal_bias, confidence_decay, state_novelty_weight}``.
+        The matching ``agent.imagination_*`` fields start at constructor
+        defaults. Copying those defaults onto an existing engine would erase
+        the genome on the first deliberative step. A newly created engine
+        still takes the agent fields.
+        """
+        if created:
+            # The engine was just installed, so a property read would see its
+            # constructor defaults. Genes set while the engine was absent still
+            # sit on the agent under the public names.
+            engine.goal_bias = max(
+                0.0,
+                min(1.0, float(self.__dict__.get("imagination_goal_bias", 0.35))),
+            )
+            engine.confidence_decay = max(
+                0.0,
+                min(1.0, float(self.__dict__.get("imagination_confidence_decay", 0.9))),
+            )
+            engine.state_novelty_weight = max(
+                0.0,
+                min(1.0, float(self.__dict__.get("imagination_state_novelty_weight", 0.4))),
+            )
+            self._drop_imagination_gene_fallbacks()
+            return
+        engine.goal_bias = max(0.0, min(1.0, float(getattr(engine, "goal_bias", 0.35))))
+        engine.confidence_decay = max(
+            0.0,
+            min(1.0, float(getattr(engine, "confidence_decay", 0.9))),
+        )
+        engine.state_novelty_weight = max(
+            0.0,
+            min(1.0, float(getattr(engine, "state_novelty_weight", 0.4))),
+        )
+        self.imagination_goal_bias = float(engine.goal_bias)
+        self.imagination_confidence_decay = float(engine.confidence_decay)
+        self.imagination_state_novelty_weight = float(engine.state_novelty_weight)
+
     def _generate_structured_imagination(
         self,
         start_state: Mapping[str, Any],
@@ -2132,7 +2246,8 @@ class Agent:
             return dict(empty_result)
 
         engine = getattr(self, "imagination_engine", None)
-        if not isinstance(engine, HippocampalImagineEngine):
+        created_engine = not isinstance(engine, HippocampalImagineEngine)
+        if created_engine:
             engine = HippocampalImagineEngine()
             self.imagination_engine = engine
 
@@ -2151,18 +2266,7 @@ class Agent:
             0.0,
             min(1.0, float(getattr(self, "imagination_novelty_bonus", 0.05))),
         )
-        engine.goal_bias = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
-        )
-        engine.confidence_decay = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
-        )
-        engine.state_novelty_weight = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
-        )
+        self._bind_imagination_engine_genes(engine, created=created_engine)
         self.imagination_value_blend = max(
             0.0,
             min(1.0, float(getattr(self, "imagination_value_blend", 0.6))),
@@ -2321,7 +2425,8 @@ class Agent:
             return dict(empty_result)
 
         engine = getattr(self, "imagination_engine", None)
-        if not isinstance(engine, HippocampalImagineEngine):
+        created_engine = not isinstance(engine, HippocampalImagineEngine)
+        if created_engine:
             engine = HippocampalImagineEngine()
             self.imagination_engine = engine
 
@@ -2340,18 +2445,7 @@ class Agent:
             0.0,
             min(1.0, float(getattr(self, "imagination_novelty_bonus", 0.05))),
         )
-        engine.goal_bias = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_goal_bias", 0.35))),
-        )
-        engine.confidence_decay = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_confidence_decay", 0.9))),
-        )
-        engine.state_novelty_weight = max(
-            0.0,
-            min(1.0, float(getattr(self, "imagination_state_novelty_weight", 0.4))),
-        )
+        self._bind_imagination_engine_genes(engine, created=created_engine)
         self.imagination_value_blend = max(
             0.0,
             min(1.0, float(getattr(self, "imagination_value_blend", 0.6))),
@@ -3322,29 +3416,111 @@ class Agent:
                 report_error("Agent last prediction error", "the exploration change after this outcome")
         self._count_evaluated_outcome(episode_id, action_name, outcome)
         # Last, because it is not undone: an outcome that failed leaves no prediction error to the next step.
+        # EDPC readout of this outcome: last_surprise / last_error_likelihood feed the next arbitration.
+        # Stable Q and expectation_memory stay untouched.
+        observed = {}
+        if layer is not None and hasattr(layer, "observe_outcome"):
+            try:
+                observed = dict(
+                    layer.observe_outcome(
+                        state_key=state_key,
+                        reward=float(outcome),
+                        delta_raw=float(td_error),
+                        state_snapshot=state_snapshot,
+                    )
+                    or {}
+                )
+            except Exception:
+                report_error("Agent waking expectation", "the surprise and error likelihood of this outcome")
+                observed = {}
         if dopamine_delta is not None:
             layer.last_td_error = float(td_error)
             layer.last_reward_raw = float(outcome)
             layer.last_dopamine_delta = dopamine_delta
+        try:
+            self._note_waking_action_td(action_name, float(td_error))
+        except Exception:
+            report_error("Agent waking TD spread", "the TD spread of this action for the next choice")
+        confidence_score = float(observed.get("confidence_score", 0.0) or 0.0)
+        stability_score = float(observed.get("stability_score", 0.0) or 0.0)
+        prediction_shock_score = float(observed.get("prediction_shock", 0.0) or 0.0)
         return {
             "td_error": float(td_error),
             "state_key": state_key,
-            "replay_priority": abs(float(td_error)),
-            "consolidation_weight": max(0.0, min(1.0, abs(float(td_error)))),
-            "confidence_score": 0.0,
-            "stability_score": 0.0,
-            "prediction_shock": False,
-            "expected_reward_mean": 0.0,
-            "expected_reward_var": 0.0,
-            "confirmation_count": 0.0,
-            "prediction_shock_score": 0.0,
-            "error_likelihood": 0.0,
-            "shock_replay_boost": 1.0,
+            "replay_priority": float(observed.get("replay_priority", abs(float(td_error)))),
+            "consolidation_weight": max(
+                0.0,
+                min(1.0, float(observed.get("consolidation_weight", abs(float(td_error))))),
+            ),
+            "confidence_score": confidence_score,
+            "stability_score": stability_score,
+            "prediction_shock": bool(observed.get("prediction_shock_flag", False)),
+            "expected_reward_mean": float(observed.get("expected_reward_mean", 0.0) or 0.0),
+            "expected_reward_var": float(observed.get("expected_reward_var", 0.0) or 0.0),
+            "confirmation_count": float(observed.get("confirmation_count", 0.0) or 0.0),
+            "prediction_shock_score": prediction_shock_score,
+            "error_likelihood": float(observed.get("error_likelihood", 0.0) or 0.0),
+            "shock_replay_boost": float(observed.get("shock_replay_boost", 1.0) or 1.0),
+            "surprise": float(observed.get("surprise", 0.0) or 0.0),
             "value": float(q_eff) + q_delta,
             "q_delta": q_delta,
             "go_delta": go_delta,
             "nogo_delta": nogo_delta,
         }
+
+    def _note_waking_action_td(self, action_id: str, td_error: float, max_history: int = 32) -> None:
+        """Keep the waking TD spread of one action for the next arbitration.
+
+        Writes ``td_mean`` and ``td_variance`` only. ``consolidated`` and the
+        stability scores stay as sleep left them. A consolidated action keeps
+        the sleep TD spread: the next waking outcome does not replace it.
+        A selector without a real ``action_metadata`` dict is left untouched.
+        """
+        action = str(action_id or "")
+        if not action:
+            return
+        history_map = getattr(self, "_waking_action_td", None)
+        if not isinstance(history_map, dict):
+            history_map = {}
+            self._waking_action_td = history_map
+        history = history_map.get(action)
+        if not isinstance(history, list):
+            history = []
+        history.append(float(td_error))
+        max_len = max(2, int(max_history))
+        if len(history) > max_len:
+            history = history[-max_len:]
+        history_map[action] = history
+        mean_v = sum(history) / float(len(history))
+        if len(history) > 1:
+            variance_v = sum((value - mean_v) ** 2 for value in history) / float(len(history))
+        else:
+            variance_v = 0.0
+        selector = getattr(self, "selector", None)
+        if selector is None:
+            return
+        metadata = getattr(selector, "action_metadata", None)
+        if not isinstance(metadata, dict):
+            return
+        existing = {}
+        current = metadata.get(action)
+        if isinstance(current, dict):
+            existing = dict(current)
+        else:
+            default_fn = getattr(selector, "_default_action_metadata", None)
+            if callable(default_fn):
+                default_meta = default_fn(action)
+                if isinstance(default_meta, dict):
+                    existing = dict(default_meta)
+        if bool(existing.get("consolidated", existing.get("consolidation_flag", False))):
+            return
+        existing["td_mean"] = float(mean_v)
+        existing["td_variance"] = float(max(0.0, variance_v))
+        set_metadata = getattr(selector, "set_action_metadata", None)
+        if callable(set_metadata):
+            set_metadata(action, existing)
+        else:
+            metadata[action] = existing
 
     def _count_evaluated_outcome(self, episode_id: str, action_id: str, outcome: float) -> None:
         """Count one evaluated outcome. Bookkeeping, not a stable-tier write.

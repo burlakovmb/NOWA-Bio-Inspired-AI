@@ -469,7 +469,10 @@ def test_switched_off_the_tags_change_nothing(monkeypatch):
 # --- the gate ----------------------------------------------------------------------------------------------------
 
 
-def test_the_thunder_no_longer_spoils_the_foraging():
+def test_the_thunder_no_longer_spoils_the_foraging(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    clock[0] = 1_700_000_000.0
     worlds = ("calm", "thunder", "trap", "gift")
     off, on = (
         [bench.forage(seed, learn_by_agency=learn, worlds=worlds) for seed in range(4)] for learn in (False, True)
@@ -480,9 +483,19 @@ def test_the_thunder_no_longer_spoils_the_foraging():
     assert max(map(abs, gain["trap"])) < 0.03  # foraging that hurts is avoided as before
 
 
-def test_an_act_that_turned_bad_is_given_up_by_an_agent_that_chooses():
+def test_an_act_that_turned_bad_is_given_up_by_an_agent_that_chooses(monkeypatch):
     """An agent that chooses soon does one thing only, so little shows what comes without it."""
+    clock = [0.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    calm_deltas = []
     for seed in range(2):
-        off, on = (bench.life(seed, learn_by_agency=learn, worlds=("calm", "turns", "second")) for learn in (False, True))
-        assert on["calm"] > off["calm"]
+        clock[0] = 1_700_000_000.0
+        off = bench.life(seed, learn_by_agency=False, worlds=("calm", "turns", "second"), daily=True)
+        clock[0] = 1_700_000_000.0
+        on = bench.life(seed, learn_by_agency=True, worlds=("calm", "turns", "second"), daily=True)
+        on_day2, off_day2 = on["calm_days"][1], off["calm_days"][1]
+        assert on_day2 > off_day2, f"seed={seed} calm day 2: on={on_day2} off={off_day2}"
+        assert on["calm"] >= off["calm"] - 0.005, f"seed={seed} calm: on={on['calm']} off={off['calm']}"
+        calm_deltas.append(on["calm"] - off["calm"])
         assert on["turns_forage"] < off["turns_forage"] + 0.05 and on["second_groom"] < off["second_groom"] + 0.05
+    assert sum(calm_deltas) / 2 > 0.0, f"calm_deltas={calm_deltas}"

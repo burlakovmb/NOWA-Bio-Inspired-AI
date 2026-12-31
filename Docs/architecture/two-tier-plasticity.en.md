@@ -12,11 +12,11 @@ The cognitive core in `src/` is a **general-purpose engine**. Host applications 
 
 | Tier | What it holds | When it writes |
 |------|----------------|----------------|
-| **Stable** | `ValueLayer` Q/V and expectation stats; stable action visit counts; habit trace strengths (&gt; 0); BG `go_weight` / `nogo_weight` / `habit_strength`; cortex patterns; temporal chains; external strategy weights and learned selector metadata; slow affective statistics; neuromodulator baselines (in fingerprint) | Only inside `Agent.sleep()` under `learning_allowed()` |
+| **Stable** | `ValueLayer` Q/V, `expectation_memory`, and sleep-written `semantic_expectation_memory`; stable action visit counts; habit trace strengths (&gt; 0); BG `go_weight` / `nogo_weight` / `habit_strength`; cortex patterns; temporal chains; external strategy weights and learned selector metadata; slow affective statistics; neuromodulator baselines (in fingerprint) | Only inside `Agent.sleep()` under `learning_allowed()` |
 | **Labile** | Bounded offsets `L_Q`, `L_go`, `L_nogo`; per-episode contributions; waking visit counters (no decay) | While awake, when an outcome is committed |
 | **State** | Neuromodulator levels, fast affect (space position, valence/arousal, regulation output), wakefulness, working context, hippocampal episodes, host clock | Waking and sleep (not in `stable_fingerprint`) |
 
-**Invariant W:** Between two `Agent.sleep()` calls, `stable_fingerprint(agent)` is unchanged no matter what waking APIs run.
+**Invariant W:** Between two `Agent.sleep()` calls, `stable_fingerprint(agent)` is unchanged no matter what waking APIs run. Waking does not stable-write `expectation_memory`, `semantic_expectation_memory`, habits, Go/NoGo, or stable Q/V (issue #148; `NOWA_STRICT_LEARNING=1` raises on violation).
 
 **Invariant S:** Stable parameters change only in the consolidation path opened by `Agent.sleep()`. Each episode with a known outcome is consolidated **at most once** per sleep night (a rating change *after* consolidation is a **new** observation on the next sleep, not a rollback).
 
@@ -58,7 +58,7 @@ Only the sleep path opens the guard for learning. `SleepManager._apply_replay_td
 
 `stable_fingerprint(agent)` is SHA-256 of canonical JSON for category A:
 
-- `value_layer` (values + expectation_memory)
+- `value_layer` (values + `expectation_memory` + `semantic_expectation_memory`)
 - `visit_counts` (stable `_action_visit_counts`)
 - `intent_strengths` (traces with strength &gt; 0 only)
 - `channels` (Go/NoGo/habit + priors)

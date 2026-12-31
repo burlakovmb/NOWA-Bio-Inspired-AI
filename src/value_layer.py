@@ -462,6 +462,12 @@ class ValueLayer:
     stability_growth_rate: float = 0.03
     stability_decay_rate: float = 0.08
     stability_damping: float = 0.80
+    # Semantic sleep memory only. Episodic expectation_memory stays unmodulated.
+    use_salience_stability_modulation: bool = True
+    salience_stability_min_mult: float = 0.5
+    salience_stability_max_mult: float = 2.0
+    # Amygdala-asymmetric threat penalty on a semantic prediction shock.
+    semantic_shock_stability_penalty: float = 0.40
     shock_confidence_threshold: float = 0.75
     shock_delta_threshold: float = 0.60
     shock_plasticity_boost: float = 0.60
@@ -473,6 +479,8 @@ class ValueLayer:
 
     values: "OrderedDict[str, float]" = field(default_factory=OrderedDict)
     expectation_memory: "OrderedDict[str, Dict[str, float]]" = field(default_factory=OrderedDict)
+    # Sleep-only action-level expectation. Key is the normalized action_id.
+    semantic_expectation_memory: "OrderedDict[str, Dict[str, Any]]" = field(default_factory=OrderedDict)
     last_update_ts: Optional[float] = None
     last_state_key: str = ""
     last_next_state_key: str = ""
@@ -521,6 +529,10 @@ class ValueLayer:
         default_factory=dict, init=False, repr=False
     )
     _similarity_key_to_bucket: Dict[str, str] = field(default_factory=dict, init=False, repr=False)
+    # Daytime EDPC readout. Not the stable expectation_memory: sleep owns that table.
+    _waking_expectation_profiles: "OrderedDict[str, Dict[str, Any]]" = field(
+        default_factory=OrderedDict, init=False, repr=False
+    )
 
     def __post_init__(self) -> None:
         legacy_alpha = _safe_float(self.alpha_default, 0.03)
@@ -632,6 +644,16 @@ class ValueLayer:
         self.stability_growth_rate = max(0.0, _safe_float(self.stability_growth_rate, 0.03))
         self.stability_decay_rate = max(0.0, _safe_float(self.stability_decay_rate, 0.08))
         self.stability_damping = _clamp(_safe_float(self.stability_damping, 0.80), 0.0, 1.0)
+        self.use_salience_stability_modulation = bool(self.use_salience_stability_modulation)
+        self.salience_stability_min_mult = max(0.0, _safe_float(self.salience_stability_min_mult, 0.5))
+        self.salience_stability_max_mult = max(
+            self.salience_stability_min_mult,
+            _safe_float(self.salience_stability_max_mult, 2.0),
+        )
+        self.semantic_shock_stability_penalty = max(
+            0.0,
+            _safe_float(self.semantic_shock_stability_penalty, 0.40),
+        )
         self.shock_confidence_threshold = _clamp(
             _safe_float(self.shock_confidence_threshold, 0.75),
             0.0,
@@ -685,6 +707,19 @@ class ValueLayer:
             self.expectation_memory = converted_memory
         while len(self.expectation_memory) > self.max_states:
             self.expectation_memory.popitem(last=False)
+        if not isinstance(self.semantic_expectation_memory, OrderedDict):
+            converted_semantic: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+            raw_semantic = (
+                self.semantic_expectation_memory
+                if isinstance(self.semantic_expectation_memory, Mapping)
+                else {}
+            )
+            for key, profile in dict(raw_semantic or {}).items():
+                if isinstance(profile, Mapping):
+                    converted_semantic[str(key)] = dict(profile)
+            self.semantic_expectation_memory = converted_semantic
+        while len(self.semantic_expectation_memory) > self.max_states:
+            self.semantic_expectation_memory.popitem(last=False)
         self._rebuild_similarity_index()
         self.last_expected_reward_mean = _safe_float(self.last_expected_reward_mean, 0.0)
         self.last_expected_reward_var = max(0.0, _safe_float(self.last_expected_reward_var, 0.0))
@@ -1206,6 +1241,10 @@ class ValueLayer:
             "stability_growth_rate": float(self.stability_growth_rate),
             "stability_decay_rate": float(self.stability_decay_rate),
             "stability_damping": float(self.stability_damping),
+            "use_salience_stability_modulation": bool(self.use_salience_stability_modulation),
+            "salience_stability_min_mult": float(self.salience_stability_min_mult),
+            "salience_stability_max_mult": float(self.salience_stability_max_mult),
+            "semantic_shock_stability_penalty": float(self.semantic_shock_stability_penalty),
             "shock_confidence_threshold": float(self.shock_confidence_threshold),
             "shock_delta_threshold": float(self.shock_delta_threshold),
             "shock_plasticity_boost": float(self.shock_plasticity_boost),
@@ -1232,6 +1271,20 @@ class ValueLayer:
             "expectation_memory": [
                 [str(key), dict(profile)]
                 for key, profile in self.expectation_memory.items()
+                if isinstance(profile, Mapping)
+            ],
+            "semantic_expectation_memory": [
+                [str(key), dict(profile)]
+                for key, profile in self.semantic_expectation_memory.items()
+                if isinstance(profile, Mapping)
+            ],
+            "waking_expectation_profiles": [
+                [str(key), dict(profile)]
+                for key, profile in (
+                    self._waking_expectation_profiles.items()
+                    if isinstance(getattr(self, "_waking_expectation_profiles", None), Mapping)
+                    else []
+                )
                 if isinstance(profile, Mapping)
             ],
             "last_update_ts": self.last_update_ts,
@@ -1354,6 +1407,10 @@ class ValueLayer:
             stability_growth_rate=float(raw.get("stability_growth_rate", 0.03)),
             stability_decay_rate=float(raw.get("stability_decay_rate", 0.08)),
             stability_damping=float(raw.get("stability_damping", 0.80)),
+            use_salience_stability_modulation=bool(raw.get("use_salience_stability_modulation", True)),
+            salience_stability_min_mult=float(raw.get("salience_stability_min_mult", 0.5)),
+            salience_stability_max_mult=float(raw.get("salience_stability_max_mult", 2.0)),
+            semantic_shock_stability_penalty=float(raw.get("semantic_shock_stability_penalty", 0.40)),
             shock_confidence_threshold=float(raw.get("shock_confidence_threshold", 0.75)),
             shock_delta_threshold=float(raw.get("shock_delta_threshold", 0.60)),
             shock_plasticity_boost=float(raw.get("shock_plasticity_boost", 0.60)),
@@ -1421,6 +1478,61 @@ class ValueLayer:
             inst.expectation_memory.move_to_end(state_key)
         while len(inst.expectation_memory) > inst.max_states:
             inst.expectation_memory.popitem(last=False)
+
+        semantic_data = raw.get("semantic_expectation_memory") or []
+        if isinstance(semantic_data, Mapping):
+            semantic_data = list(semantic_data.items())
+        for item in semantic_data:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            action_key = str(item[0]).strip()
+            profile = item[1]
+            if not action_key or not isinstance(profile, Mapping):
+                continue
+            expected_mean = _safe_float(profile.get("expected_reward_mean"), 0.0)
+            shock_score, shock_flag = _normalize_shock_fields(profile)
+            error_likelihood = _clamp(
+                _safe_float(profile.get("error_likelihood"), shock_score),
+                0.0,
+                1.0,
+            )
+            converted_profile = {
+                "expected_reward_mean": expected_mean,
+                "expected_reward_var": max(0.0, _safe_float(profile.get("expected_reward_var"), 0.0)),
+                "confirmation_count": max(0.0, _safe_float(profile.get("confirmation_count"), 0.0)),
+                "confidence_score": _clamp(_safe_float(profile.get("confidence_score"), 0.0), 0.0, 1.0),
+                "stability_score": _clamp(_safe_float(profile.get("stability_score"), 0.0), 0.0, 1.0),
+                "surprise": max(0.0, _safe_float(profile.get("surprise"), 0.0)),
+                "prediction_shock": shock_score,
+                "prediction_shock_flag": bool(shock_flag),
+                "error_likelihood": error_likelihood,
+                "replay_priority": max(0.0, _safe_float(profile.get("replay_priority"), 0.0)),
+                "consolidation_weight": _clamp(_safe_float(profile.get("consolidation_weight"), 0.0), 0.0, 1.0),
+                "shock_replay_boost": max(1.0, _safe_float(profile.get("shock_replay_boost"), 1.0)),
+                "predicted_value": _safe_float(profile.get("predicted_value"), expected_mean),
+                "last_updated_step": int(_safe_float(profile.get("last_updated_step"), 0.0)),
+            }
+            inst.semantic_expectation_memory[action_key] = converted_profile
+            inst.semantic_expectation_memory.move_to_end(action_key)
+        while len(inst.semantic_expectation_memory) > inst.max_states:
+            inst.semantic_expectation_memory.popitem(last=False)
+
+        waking_data = raw.get("waking_expectation_profiles") or []
+        if isinstance(waking_data, Mapping):
+            waking_data = list(waking_data.items())
+        waking_cache: "OrderedDict[str, Dict[str, Any]]" = OrderedDict()
+        for item in waking_data:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                continue
+            state_key = str(item[0])
+            profile = item[1]
+            if not isinstance(profile, Mapping):
+                continue
+            waking_cache[state_key] = dict(profile)
+            waking_cache.move_to_end(state_key)
+        while len(waking_cache) > inst.max_states:
+            waking_cache.popitem(last=False)
+        inst._waking_expectation_profiles = waking_cache
 
         inst.last_update_ts = raw.get("last_update_ts")
         inst.last_state_key = str(raw.get("last_state_key", ""))
@@ -1878,6 +1990,281 @@ class ValueLayer:
     ) -> Dict[str, float]:
         key = str(state_key)
         previous = self._get_expectation_profile(key, state_snapshot=state_snapshot)
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+            state_vector=state_vector,
+        )
+        self.expectation_memory[key] = profile
+        self.expectation_memory.move_to_end(key)
+        self._upsert_similarity_index_entry(key, profile)
+        while len(self.expectation_memory) > self.max_states:
+            removed_key, _ = self.expectation_memory.popitem(last=False)
+            self._remove_similarity_index_entry(str(removed_key))
+
+        self._set_last_expectation_metrics(profile)
+        shock_obs = 1.0 if bool(profile.get("prediction_shock_flag", False)) else 0.0
+        self.shock_frequency_ema = _clamp(
+            ((1.0 - self.shock_frequency_beta) * self.shock_frequency_ema)
+            + (self.shock_frequency_beta * shock_obs),
+            0.0,
+            1.0,
+        )
+        if bool(profile.get("prediction_shock_flag", False)):
+            self.shock_count_total += 1
+        waking = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(waking, dict):
+            waking.pop(key, None)
+        return profile
+
+    def consolidate_replay_expectation(
+        self,
+        state_key: str,
+        reward: float,
+        *,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        step_marker: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Write the stable expectation of one replayed outcome.
+
+        Sleep only. The prediction error is the replayed reward against the
+        expectation mean. The Q TD error is the value-learning signal, and
+        while Q is still unlearned a large TD means "not learned yet", not
+        that the outcome failed to confirm the expectation. Daytime
+        ``last_surprise`` and ``last_error_likelihood`` stay as waking left
+        them.
+        """
+        from learning_guard import assert_learning_allowed
+
+        if not assert_learning_allowed("ValueLayer.consolidate_replay_expectation"):
+            return {}
+
+        key = str(state_key)
+        # Stable memory is a function of sleep replay only. The waking cache
+        # must not seed the first stable write of a key that sleep has not
+        # stored yet.
+        previous = self._get_expectation_profile(key, state_snapshot=state_snapshot)
+        mean_prev = _safe_float(previous.get("expected_reward_mean"), 0.0)
+        delta_raw = _safe_float(reward, 0.0) - mean_prev
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+        )
+        self.expectation_memory[key] = profile
+        self.expectation_memory.move_to_end(key)
+        self._upsert_similarity_index_entry(key, profile)
+        while len(self.expectation_memory) > self.max_states:
+            removed_key, _ = self.expectation_memory.popitem(last=False)
+            self._remove_similarity_index_entry(str(removed_key))
+        waking = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(waking, dict):
+            waking.pop(key, None)
+        return profile
+
+    def _normalize_semantic_action_key(self, action_key: str) -> str:
+        return str(action_key or "").strip()
+
+    def _semantic_salience_factor(self, reward: float, intensity: Optional[float]) -> float:
+        """Bounded growth multiplier for semantic stability. Episodic memory ignores it."""
+        if not bool(getattr(self, "use_salience_stability_modulation", True)):
+            return 1.0
+        min_mult = max(0.0, _safe_float(self.salience_stability_min_mult, 0.5))
+        max_mult = max(min_mult, _safe_float(self.salience_stability_max_mult, 2.0))
+        reward_v = _safe_float(reward, 0.0)
+        if reward_v <= 0.0:
+            return float(min_mult)
+        intensity_or_0 = 0.0 if intensity is None else max(0.0, _safe_float(intensity, 0.0))
+        salience_signal = _clamp(max(reward_v, intensity_or_0), 0.0, 1.0)
+        return float(min_mult + ((max_mult - min_mult) * salience_signal))
+
+    def _get_semantic_expectation_profile(self, action_key: str) -> Dict[str, Any]:
+        key = self._normalize_semantic_action_key(action_key)
+        profile = self.semantic_expectation_memory.get(key)
+        if isinstance(profile, Mapping):
+            return dict(profile)
+        return dict(self._default_expectation_profile())
+
+    def consolidate_semantic_replay_expectation(
+        self,
+        action_key: str,
+        reward: float,
+        *,
+        intensity: Optional[float] = None,
+        step_marker: Optional[float] = None,
+        apply_shock_penalty: bool = True,
+        stability_ceiling: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Write the sleep-only action-level expectation of one replayed outcome.
+
+        The key is the normalized ``action_id``. Episodic ``expectation_memory``
+        is not read and not written. Salience scales only the stability growth
+        term. A negative prediction shock halves confirmations, recomputes
+        confidence, and applies the amygdala-asymmetric stability penalty.
+        """
+        from learning_guard import assert_learning_allowed
+
+        if not assert_learning_allowed("ValueLayer.consolidate_semantic_replay_expectation"):
+            return {}
+
+        key = self._normalize_semantic_action_key(action_key)
+        if not key:
+            return {}
+        previous = self._get_semantic_expectation_profile(key)
+        reward_v = _safe_float(reward, 0.0)
+        mean_prev = _safe_float(previous.get("expected_reward_mean"), 0.0)
+        stability_prev = _clamp(_safe_float(previous.get("stability_score"), 0.0), 0.0, 1.0)
+        delta_raw = reward_v - mean_prev
+        salience_factor = self._semantic_salience_factor(reward_v, intensity)
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward_v,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            salience_factor=salience_factor,
+        )
+        shock = bool(profile.get("prediction_shock_flag", False)) and reward_v < 0.0
+        if apply_shock_penalty and shock:
+            confirmation_new = max(0.0, _safe_float(profile.get("confirmation_count"), 0.0) * 0.5)
+            var_new = max(0.0, _safe_float(profile.get("expected_reward_var"), 0.0))
+            confidence_drive = (self.confidence_k1 * confirmation_new) - (self.confidence_k2 * var_new)
+            confidence_new = _clamp(_sigmoid(confidence_drive), 0.0, 1.0)
+            surprise = abs(delta_raw) * confidence_new
+            prediction_shock_score = _clamp(_safe_float(surprise, 0.0), 0.0, 1.0)
+            if prediction_shock_score >= 0.8 or bool(profile.get("prediction_shock_flag", False)):
+                confidence_drop = min(0.03, 0.05 * prediction_shock_score)
+                confidence_new = max(0.0, confidence_new - confidence_drop)
+            penalty = max(0.0, _safe_float(self.semantic_shock_stability_penalty, 0.40))
+            # Threat learning is faster than appetitive habit growth. Drop by
+            # the penalty and keep at most half of the previous stability so a
+            # fully consolidated habit lands on the SAC gate (0.5) and fails
+            # the strict ``> 0.5`` check. Growth is not applied on this write.
+            stability_new = _clamp(
+                min(
+                    stability_prev - penalty,
+                    stability_prev * 0.5,
+                    stability_prev
+                    - (self.stability_decay_rate * surprise),
+                ),
+                0.0,
+                1.0,
+            )
+            profile["confirmation_count"] = float(confirmation_new)
+            profile["confidence_score"] = float(confidence_new)
+            profile["stability_score"] = float(stability_new)
+            profile["surprise"] = float(max(0.0, surprise))
+            profile["prediction_shock"] = float(prediction_shock_score)
+            profile["consolidation_weight"] = float(
+                _clamp((0.65 * confidence_new) + (0.35 * stability_new), 0.0, 1.0)
+            )
+            profile["semantic_shock_penalty_applied"] = True
+        if stability_ceiling is not None:
+            ceiling = _clamp(_safe_float(stability_ceiling, 1.0), 0.0, 1.0)
+            held = min(_safe_float(profile.get("stability_score"), 0.0), ceiling)
+            profile["stability_score"] = float(_clamp(held, 0.0, 1.0))
+            profile["consolidation_weight"] = float(
+                _clamp(
+                    (0.65 * _safe_float(profile.get("confidence_score"), 0.0))
+                    + (0.35 * _safe_float(profile.get("stability_score"), 0.0)),
+                    0.0,
+                    1.0,
+                )
+            )
+        self.semantic_expectation_memory[key] = profile
+        self.semantic_expectation_memory.move_to_end(key)
+        while len(self.semantic_expectation_memory) > self.max_states:
+            self.semantic_expectation_memory.popitem(last=False)
+        return profile
+
+    def apply_semantic_shock_penalty(
+        self,
+        action_key: str,
+        reward: float,
+        *,
+        intensity: Optional[float] = None,
+        step_marker: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """Apply one semantic shock penalty after the per-sleep update cap.
+
+        The rare dangerous outcome still destabilizes the habit. Stability
+        cannot rise on this write.
+        """
+        return self.consolidate_semantic_replay_expectation(
+            action_key,
+            reward,
+            intensity=intensity,
+            step_marker=step_marker,
+            apply_shock_penalty=True,
+        )
+
+    def observe_outcome(
+        self,
+        state_key: str,
+        reward: float,
+        delta_raw: float,
+        step_marker: Optional[float] = None,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        state_vector: Optional[List[float]] = None,
+    ) -> Dict[str, Any]:
+        """Read the prediction error of one waking outcome.
+
+        Surprise, error likelihood, confidence and stability are computed from
+        the current expectation and this TD error. ``expectation_memory`` and
+        Q stay unchanged: those tables are written only in sleep.
+        """
+        key = str(state_key)
+        previous = self._previous_observation_profile(key, state_snapshot=state_snapshot)
+        profile = self._expectation_profile_from_outcome(
+            previous=previous,
+            reward=reward,
+            delta_raw=delta_raw,
+            step_marker=step_marker,
+            state_snapshot=state_snapshot,
+            state_vector=state_vector,
+        )
+        cache = getattr(self, "_waking_expectation_profiles", None)
+        if not isinstance(cache, OrderedDict):
+            cache = OrderedDict()
+            self._waking_expectation_profiles = cache
+        cache[key] = dict(profile)
+        cache.move_to_end(key)
+        while len(cache) > self.max_states:
+            cache.popitem(last=False)
+        self._set_last_expectation_metrics(profile)
+        return profile
+
+    def _previous_observation_profile(
+        self,
+        state_key: str,
+        *,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        key = str(state_key)
+        if key in self.expectation_memory:
+            return self._get_expectation_profile(key, state_snapshot=state_snapshot)
+        cache = getattr(self, "_waking_expectation_profiles", None)
+        if isinstance(cache, Mapping):
+            cached = cache.get(key)
+            if isinstance(cached, Mapping):
+                return dict(cached)
+        return self._get_expectation_profile(key, state_snapshot=state_snapshot)
+
+    def _expectation_profile_from_outcome(
+        self,
+        *,
+        previous: Mapping[str, Any],
+        reward: float,
+        delta_raw: float,
+        step_marker: Optional[float] = None,
+        state_snapshot: Optional[Mapping[str, Any]] = None,
+        state_vector: Optional[List[float]] = None,
+        salience_factor: float = 1.0,
+    ) -> Dict[str, Any]:
         reward_v = _safe_float(reward, 0.0)
         delta_abs = abs(_safe_float(delta_raw, 0.0))
 
@@ -1908,9 +2295,10 @@ class ValueLayer:
             # High shock slightly lowers confidence to reflect uncertainty.
             confidence_drop = min(0.03, 0.05 * prediction_shock_score)
             confidence_new = max(0.0, confidence_new - confidence_drop)
+        growth_scale = max(0.0, _safe_float(salience_factor, 1.0))
         stability_new = _clamp(
             stability_prev
-            + (self.stability_growth_rate * confidence_new)
+            + (self.stability_growth_rate * growth_scale * confidence_new)
             - (self.stability_decay_rate * surprise),
             0.0,
             1.0,
@@ -1928,7 +2316,7 @@ class ValueLayer:
             state_vector = self._state_vector_from_snapshot(state_snapshot)
         state_features = self.encoder.normalize(state_snapshot) if isinstance(state_snapshot, Mapping) else None
 
-        profile = {
+        profile: Dict[str, Any] = {
             "expected_reward_mean": float(mean_new),
             "expected_reward_var": float(max(0.0, var_new)),
             "confirmation_count": float(max(0.0, confirmation_new)),
@@ -1948,23 +2336,6 @@ class ValueLayer:
             profile["state_vector"] = [float(x) for x in state_vector]
         if isinstance(state_features, Mapping):
             profile["state_features"] = dict(state_features)
-        self.expectation_memory[key] = profile
-        self.expectation_memory.move_to_end(key)
-        self._upsert_similarity_index_entry(key, profile)
-        while len(self.expectation_memory) > self.max_states:
-            removed_key, _ = self.expectation_memory.popitem(last=False)
-            self._remove_similarity_index_entry(str(removed_key))
-
-        self._set_last_expectation_metrics(profile)
-        shock_obs = 1.0 if prediction_shock_flag else 0.0
-        self.shock_frequency_ema = _clamp(
-            ((1.0 - self.shock_frequency_beta) * self.shock_frequency_ema)
-            + (self.shock_frequency_beta * shock_obs),
-            0.0,
-            1.0,
-        )
-        if prediction_shock_flag:
-            self.shock_count_total += 1
         return profile
 
     def _append_alpha_trajectory(self, alpha_value: float) -> None:

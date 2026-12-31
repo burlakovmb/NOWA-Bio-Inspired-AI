@@ -189,6 +189,12 @@ def _imagination_persistence_state(agent):
             state["value_blend"] = float(agent.imagination_value_blend)
         except (TypeError, ValueError):
             pass
+    rng = getattr(engine, "rng", None) if engine is not None else None
+    if rng is not None and hasattr(rng, "getstate"):
+        try:
+            state["rng_state"] = rng.getstate()
+        except Exception:
+            report_error("Save imagination RNG", "the imagination generator state in this save")
     return state
 
 
@@ -206,14 +212,31 @@ def _restore_imagination_persistence_state(agent, state):
             if key not in state:
                 continue
             try:
-                setattr(engine, attr, float(state[key]))
+                restored = float(state[key])
+                setattr(engine, attr, restored)
             except (TypeError, ValueError, AttributeError):
                 continue
+            agent_attr = {
+                "goal_bias": "imagination_goal_bias",
+                "confidence_decay": "imagination_confidence_decay",
+                "state_novelty_weight": "imagination_state_novelty_weight",
+            }.get(attr)
+            if agent_attr and hasattr(agent, agent_attr):
+                try:
+                    setattr(agent, agent_attr, restored)
+                except (TypeError, ValueError, AttributeError):
+                    pass
     if "value_blend" in state and hasattr(agent, "imagination_value_blend"):
         try:
             agent.imagination_value_blend = float(state["value_blend"])
         except (TypeError, ValueError):
             pass
+    rng = getattr(engine, "rng", None) if engine is not None else None
+    if rng is not None and "rng_state" in state and hasattr(rng, "setstate"):
+        try:
+            rng.setstate(state["rng_state"])
+        except Exception:
+            report_error("Load imagination RNG", "the imagination generator state in this load")
 
 
 def _agent_component(agent, explicit, attribute):
@@ -404,12 +427,30 @@ class AgentStorage:
                 ):
                     if hasattr(sleep_manager, attr_name):
                         sleep_data[attr_name] = getattr(sleep_manager, attr_name)
+                held = getattr(sleep_manager, "_sleep_expectation_variance", None)
+                if isinstance(held, dict):
+                    saved_variance = {}
+                    for key, value in held.items():
+                        try:
+                            saved_variance[str(key)] = max(0.0, float(value))
+                        except (TypeError, ValueError):
+                            saved_variance[str(key)] = 0.0
+                    sleep_data["_sleep_expectation_variance"] = saved_variance
+                else:
+                    sleep_data["_sleep_expectation_variance"] = None
                 # Сохранить цепочки (Plan B - Temporal Chains)
                 if hasattr(sleep_manager, 'chain_memory') and sleep_manager.chain_memory:
                     sleep_data["chain_memory"] = sleep_manager.chain_memory.to_dict()
                 agent_state["sleep_manager"] = sleep_data
             except Exception:
                 report_error("Save sleep manager", "the parameters and the chains of the sleep in this save")
+            if isinstance(agent_state.get("sleep_manager"), dict):
+                rng = getattr(sleep_manager, "_rng", None)
+                if rng is not None and hasattr(rng, "getstate"):
+                    try:
+                        agent_state["sleep_manager"]["sleep_rng"] = rng.getstate()
+                    except Exception:
+                        report_error("Save sleep RNG", "the sleep replay generator state in this save")
 
         for key, component in (
             ("neuromodulators", neuromodulators),
@@ -478,6 +519,13 @@ class AgentStorage:
                         for episode_id, slot in slots.items()
                         if isinstance(slot, tuple) and len(slot) == 2
                     }
+                raw_history = getattr(agent, "_waking_action_td", None)
+                if isinstance(raw_history, dict):
+                    agent_state["waking_action_td"] = {
+                        str(action_id): [float(value) for value in values]
+                        for action_id, values in raw_history.items()
+                        if isinstance(values, list)
+                    }
             except Exception:
                 report_error("Save waking tags", "the waking tags, which the next sleep consolidates, in this save")
             try:
@@ -515,6 +563,19 @@ class AgentStorage:
                     agent_state["action_visit_counts"] = portable_visits
             except Exception:
                 report_error("Save trajectory", "the current trajectory and the visit counts in this save")
+            try:
+                arbitrator = getattr(agent, "decision_arbitrator", None)
+                if arbitrator is not None:
+                    agent_state["decision_arbitration"] = {
+                        "uncertainty_ema": float(getattr(arbitrator, "_uncertainty_ema", 0.0)),
+                        "ema_initialized": bool(getattr(arbitrator, "_ema_initialized", False)),
+                        "last_decision_mode": str(getattr(arbitrator, "_last_decision_mode", "HABITUAL")),
+                    }
+                last_output = getattr(agent, "_last_decision_arbitration_output", None)
+                if isinstance(last_output, dict):
+                    agent_state["last_decision_arbitration_output"] = dict(last_output)
+            except Exception:
+                report_error("Save decision arbitration", "the arbitration state of this save")
             try:
                 # Save runtime counters for demo persistence
                 agent_state["agent_runtime"] = {
@@ -834,11 +895,34 @@ class AgentStorage:
                 ):
                     if attr_name in sleep_data:
                         setattr(sleep_manager, attr_name, sleep_data.get(attr_name))
+                held = sleep_data.get("_sleep_expectation_variance", None)
+                if isinstance(held, dict):
+                    restored_variance = {}
+                    for key, value in held.items():
+                        try:
+                            restored_variance[str(key)] = max(0.0, float(value))
+                        except (TypeError, ValueError):
+                            restored_variance[str(key)] = 0.0
+                    sleep_manager._sleep_expectation_variance = restored_variance
+                else:
+                    sleep_manager._sleep_expectation_variance = None
                 # Восстановить цепочки (Plan B - Temporal Chains)
                 if hasattr(sleep_manager, 'chain_memory') and "chain_memory" in sleep_data:
                     sleep_manager.chain_memory.from_dict(sleep_data["chain_memory"])
             except Exception:
                 report_error("Load sleep manager", "a part of the saved parameters and chains of the sleep")
+            sleep_data = agent_state.get("sleep_manager")
+            rng = getattr(sleep_manager, "_rng", None)
+            if (
+                rng is not None
+                and isinstance(sleep_data, dict)
+                and "sleep_rng" in sleep_data
+                and hasattr(rng, "setstate")
+            ):
+                try:
+                    rng.setstate(sleep_data["sleep_rng"])
+                except Exception:
+                    report_error("Load sleep RNG", "the sleep replay generator state in this load")
 
         # Restore neuromodulators if provided
         if "neuromodulators" in agent_state:
@@ -1091,6 +1175,9 @@ class AgentStorage:
                         "last_time_delta",
                         "modulation_factors",
                         "neuromodulator_guidance",
+                        "_last_reward_signal",
+                        "_last_prediction_error",
+                        "_last_policy_entropy",
                         # Backward compatibility fields
                         "regulation_active",
                         "regulation_mode",
@@ -1214,6 +1301,12 @@ class AgentStorage:
                         "encoder",
                         "values",
                         "expectation_memory",
+                        "semantic_expectation_memory",
+                        "use_salience_stability_modulation",
+                        "salience_stability_min_mult",
+                        "salience_stability_max_mult",
+                        "semantic_shock_stability_penalty",
+                        "_waking_expectation_profiles",
                         "last_update_ts",
                         "last_state_key",
                         "last_next_state_key",
@@ -1244,6 +1337,7 @@ class AgentStorage:
                         "last_stability_score",
                         "last_surprise",
                         "last_prediction_shock",
+                        "last_error_likelihood",
                         "last_replay_priority",
                         "last_consolidation_weight",
                         "shock_count_total",
@@ -1315,6 +1409,14 @@ class AgentStorage:
                         for episode_id, slot in raw_slots.items()
                         if isinstance(slot, (list, tuple)) and len(slot) == 2
                     }
+                raw_history = agent_state.get("waking_action_td")
+                if isinstance(raw_history, dict):
+                    restored_history = {}
+                    for action_id, values in raw_history.items():
+                        if not isinstance(values, list):
+                            continue
+                        restored_history[str(action_id)] = [float(value) for value in values]
+                    agent._waking_action_td = restored_history
             except Exception:
                 report_error("Load waking tags", "a part of the saved waking tags, which the next sleep consolidates")
             _bind_restored_two_tier(agent, sleep_manager)
@@ -1433,6 +1535,19 @@ class AgentStorage:
                 _restore_imagination_persistence_state(agent, agent_state.get("imagination"))
             except Exception:
                 report_error("Load imagination", "the saved imagination")
+
+        if agent is not None and isinstance(agent_state.get("decision_arbitration"), dict):
+            try:
+                saved = agent_state.get("decision_arbitration") or {}
+                arbitrator = getattr(agent, "decision_arbitrator", None)
+                if arbitrator is not None:
+                    arbitrator._uncertainty_ema = float(saved.get("uncertainty_ema", 0.0))
+                    arbitrator._ema_initialized = bool(saved.get("ema_initialized", False))
+                    arbitrator._last_decision_mode = str(saved.get("last_decision_mode", "HABITUAL"))
+            except Exception:
+                report_error("Load decision arbitration", "the saved arbitration state")
+        if agent is not None and isinstance(agent_state.get("last_decision_arbitration_output"), dict):
+            agent._last_decision_arbitration_output = dict(agent_state.get("last_decision_arbitration_output") or {})
 
         # Restore autonomous runtime state if provided
         if agent is not None and "autonomous_runtime" in agent_state:

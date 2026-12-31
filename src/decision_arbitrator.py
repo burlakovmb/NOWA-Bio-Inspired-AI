@@ -108,19 +108,28 @@ class DecisionArbitrator:
         temperature = self.base_temp + (self.uncertainty_gain * global_uncertainty)
         temperature = _clamp(temperature, self.temp_min, self.temp_max)
 
-        if action_stability_mean is None or causality_mean is None:
-            policy_reliability = 1.0
-        else:
-            stability_mean = _clamp(_safe_float(action_stability_mean, 0.0), 0.0, 1.0)
-            causality_mean_v = _clamp(_safe_float(causality_mean, 0.0), 0.0, 1.0)
-            policy_reliability = _clamp(
-                stability_mean * (1.0 - global_uncertainty) * causality_mean_v,
-                0.0,
-                1.0,
-            )
+        # Missing stability or causality means the policy has not been
+        # checked yet. That is not a fully reliable habit: an unread
+        # input is scored as 0, so reliability can open deliberation
+        # until sleep writes a consolidated stability.
+        stability_mean = (
+            0.0
+            if action_stability_mean is None
+            else _clamp(_safe_float(action_stability_mean, 0.0), 0.0, 1.0)
+        )
+        causality_mean_v = (
+            0.0
+            if causality_mean is None
+            else _clamp(_safe_float(causality_mean, 0.0), 0.0, 1.0)
+        )
+        policy_reliability = _clamp(
+            stability_mean * (1.0 - global_uncertainty) * causality_mean_v,
+            0.0,
+            1.0,
+        )
 
-            if policy_reliability < float(self.reliability_threshold):
-                decision_mode = "DELIBERATIVE"
+        if policy_reliability < float(self.reliability_threshold):
+            decision_mode = "DELIBERATIVE"
         self._last_decision_mode = str(decision_mode).upper()
 
         return {

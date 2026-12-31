@@ -16,6 +16,9 @@ def _build_agent(actions=("act",)):
     selector = ActionSelector(actions=list(actions))
     agent = Agent(hip, cortex, selector, sleep, intent)
     sleep._rng.seed(0)
+    # These tests stamp episode SAC fields. Semantic sleep memory is covered
+    # separately; the ablation flag keeps the phase-rule checks on those stamps.
+    sleep.use_semantic_sleep_expectation = False
     return agent
 
 

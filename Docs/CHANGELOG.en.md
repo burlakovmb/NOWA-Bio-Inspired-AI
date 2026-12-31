@@ -2,6 +2,34 @@
 
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md)
 
+## 2026-12-31 — Deliberative mode, semantic sleep expectation, salience (issue #148)
+
+Developer-facing documentation for complementary episodic vs semantic expectation memory, `HABITUAL` / `DELIBERATIVE` arbitration integration, sleep-only semantic updates, and checkpoint fields added with PR [#163](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/163).
+
+Updated files:
+
+- `Docs/API.en.md`, `Docs/API.ru.md`
+- `Docs/SLEEP.en.md`, `Docs/SLEEP.ru.md`
+- `Docs/architecture/two-tier-plasticity.en.md`, `two-tier-plasticity.ru.md`
+- `Docs/spec_011_decision_arbitration.en.md`, `spec_011_decision_arbitration.ru.md` (as-built addendum)
+- `Docs/CHANGELOG.en.md`, `Docs/CHANGELOG.ru.md`
+- `README.md` (cross-links)
+
+Normative behaviour (already in code on this branch): [specs/issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md). QA evidence: `Docs/qa/issue-148-deliberative.*.md` (not rewritten).
+
+Key points documented:
+
+- Arbitration defaults: `base_threshold = 0.55`, `hysteresis_margin = 0.05`, `reliability_threshold = 0.35`; missing stability/causality inputs score as `0` for `policy_reliability`
+- SAC gates unchanged: `sac_theta_conf = 0.6`, `sac_theta_stab = 0.5`
+- Sleep semantic table `semantic_expectation_memory` (key: normalized `action_id`), cap `semantic_updates_per_sleep_cap = 2` per action per night, shock penalty `semantic_shock_stability_penalty = 0.40`, salience multiplier in `[0.5, 2.0]` on semantic stability growth only
+- Waking writes only the labile layer; stable Q/V, habits, Go/NoGo, `expectation_memory`, and `semantic_expectation_memory` change in sleep
+- `DELIBERATIVE` keeps `thalamic_gate.base_temperature` (default `0.35`); `policy_temperature` stays in the arbitration snapshot
+- Lost reliability readings: previous `policy_reliability` retained, default `0.0` when absent → `DELIBERATIVE`
+- Checkpoint: `sleep_manager.sleep_rng` (`SleepManager._rng` state); optional on load for older `.nowa` files; `decision_arbitration` and `last_decision_arbitration_output` restore EMA/mode
+- Known limitation: on `arbitrate(...)` exception with `NOWA_STRICT_ERRORS=0`, `policy_reliability` may fall back to `1.0` and mode to `HABITUAL` when no prior output exists
+
+---
+
 ## 2026-11-28 — Virtual company: domain-neutral sandbox scenario (issue #96)
 
 Developer-facing documentation for the `Scenario` / `ScenarioTrainer` layer and backward-compatible `SandboxTrainer` facade. Procurement CLI, GUI, and default YAML behaviour unchanged.

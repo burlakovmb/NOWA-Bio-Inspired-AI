@@ -590,6 +590,16 @@ class AgentFactory:
                 ),
             ),
         )
+        # Keep agent.imagination_* aligned with the expressed engine genes.
+        # Imagination used to copy the constructor defaults back onto the engine.
+        engine = getattr(agent, "imagination_engine", None)
+        if engine is not None:
+            if hasattr(engine, "goal_bias") and hasattr(agent, "imagination_goal_bias"):
+                agent.imagination_goal_bias = float(engine.goal_bias)
+            if hasattr(engine, "confidence_decay") and hasattr(agent, "imagination_confidence_decay"):
+                agent.imagination_confidence_decay = float(engine.confidence_decay)
+            if hasattr(engine, "state_novelty_weight") and hasattr(agent, "imagination_state_novelty_weight"):
+                agent.imagination_state_novelty_weight = float(engine.state_novelty_weight)
         _warn_and_continue(
             "imagination.value_blend",
             lambda: setattr(

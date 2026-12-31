@@ -208,7 +208,7 @@ LIVES = {  # days, the first day that counts, the act to give up, what the acts 
 }
 
 
-def life(seed: int, learn_by_agency: bool = False, worlds=tuple(LIVES)) -> dict:
+def life(seed: int, learn_by_agency: bool = False, worlds=tuple(LIVES), daily: bool = False) -> dict:
     row = {}
     for world in worlds:
         days, first, bad, brings = LIVES[world]
@@ -216,19 +216,28 @@ def life(seed: int, learn_by_agency: bool = False, worlds=tuple(LIVES)) -> dict:
         agent = build_agent(("forage", "groom", "rest", "explore"), seed)
         agent.plasticity.learn_by_agency = learn_by_agency
         gains, shares = [], []
+        calm_days = [] if daily and world == "calm" else None
         for day in range(days):
             outcomes = brings(day)
+            day_gains = []
             for _ in range(NIGHT):
                 context = [f"bg{i}:{rng.randrange(2)}" for i in range(3)]
                 act = agent.step(context, decision_only=True, dt=1.0)
                 if day >= first:
                     chances = agent.thalamic_gate.last_probabilities or {act: 1.0}
                     total = sum(chances.values()) or 1.0
-                    gains.append(sum(p * outcomes.get(name, 0.05) for name, p in chances.items()) / total)
+                    step_gain = sum(p * outcomes.get(name, 0.05) for name, p in chances.items()) / total
+                    gains.append(step_gain)
+                    if calm_days is not None:
+                        day_gains.append(step_gain)
                     shares.append(chances.get(bad, 0.0) / total)
                 agent.commit_executed_transition(act, outcomes.get(act, 0.05), context_events=context, dt=1.0)
             agent.sleep(cycles=2)
+            if calm_days is not None:
+                calm_days.append(mean(day_gains) if day_gains else 0.0)
         row[world] = mean(gains)
+        if calm_days is not None:
+            row["calm_days"] = calm_days
         if bad:
             row[f"{world}_{bad}"] = mean(shares)
     return row
