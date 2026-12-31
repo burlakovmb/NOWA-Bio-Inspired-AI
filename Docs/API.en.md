@@ -403,6 +403,18 @@ Behavior notes:
    - `normalized_td_variance`
    - `hysteresis_margin`
 
+7. If `policy_reliability < reliability_threshold`, mode is forced to `DELIBERATIVE` regardless of uncertainty.
+
+### Default parameters (`DecisionArbitrator`)
+
+| Field | Default | Role |
+|-------|---------|------|
+| `base_threshold` | `0.55` | Uncertainty above → deliberate (before stress shift and hysteresis) |
+| `hysteresis_margin` | `0.05` | Downshift from `DELIBERATIVE` requires uncertainty below `effective_threshold − margin` |
+| `reliability_threshold` | `0.35` | Below → `DELIBERATIVE` |
+
+Sleep SAC episode gates on `SleepManager` (unchanged on this branch): `sac_theta_conf = 0.6`, `sac_theta_stab = 0.5` (strict `>` comparisons in consolidation).
+
 ### Agent integration (`src/agent.py`)
 1. `DecisionArbitrator` output is captured in `_last_decision_arbitration_output`.
 2. Planning metadata fields include:
@@ -432,6 +444,11 @@ Behavior notes:
 3. Combined snapshot is exposed via:
    - `Agent.get_state()["decision_arbitration"]`
    - `Agent.get_state()["credit_assignment"]`
+4. When consolidated-action stability or sleep causality cannot be read (`reliability_lost`), the step keeps the previous `policy_reliability` from `_last_decision_arbitration_output` (default `0.0` when absent), restores hysteresis from the mode **before** `arbitrate(...)`, and forces `DELIBERATIVE` when the kept reliability is below `reliability_threshold`.
+5. `DELIBERATIVE` does **not** write `policy_temperature` onto `thalamic_gate.base_temperature`. The gate keeps its constructor default (`0.35`) or a host-set value; arbitration temperature is diagnostic only.
+6. `agent.imagination_goal_bias`, `imagination_confidence_decay`, and `imagination_state_novelty_weight` are `@property` aliases on `imagination_engine` once the engine exists (checkpoint and factory restore the same genes). Failures in imagination planning call `report_error` from `src/error_reporting.py` (or strict raise when `NOWA_STRICT_ERRORS=1`).
+7. **Known limitation:** if `arbitrate(...)` raises and `NOWA_STRICT_ERRORS=0`, the handler copies only uncertainty fields from the last output; `decision_mode` defaults to `HABITUAL` and `policy_reliability` to `1.0` when those keys are missing. With `NOWA_STRICT_ERRORS=1` the exception propagates. This path is separate from `reliability_lost` (lost metadata readings default to `0.0` reliability, not `1.0`).
+8. A disabled `DecisionArbitrator` still returns `policy_reliability = 1.0`.
 
 ---
 
@@ -1242,7 +1259,13 @@ ACh behavior:
 5. In `mode="sleep"`, ACh does not scale alpha.
 
 EDPC behavior (Phase 5):
-1. Per-encoded-state expectation memory is tracked in `ValueLayer.expectation_memory`. Sleep also writes `ValueLayer.semantic_expectation_memory`, keyed by normalized `action_id`, through `consolidate_semantic_replay_expectation(...)`. Details: [issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md). Episodic fields:
+1. Per-encoded-state expectation memory is tracked in `ValueLayer.expectation_memory`. Sleep also writes `ValueLayer.semantic_expectation_memory`, keyed by normalized `action_id`, through `consolidate_semantic_replay_expectation(...)`. Details: [issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md). Semantic / salience defaults on `ValueLayer`:
+
+   - `use_salience_stability_modulation = True`
+   - `salience_stability_min_mult = 0.5`, `salience_stability_max_mult = 2.0` (semantic growth term only)
+   - `semantic_shock_stability_penalty = 0.40` (sleep shock path)
+
+   Episodic fields:
 
    - `expected_reward_mean`
    - `expected_reward_var`
@@ -1329,6 +1352,17 @@ Aggregates cycle stats and averages:
 - `total_shock_replays`, `shock_frequency`
 - aggregated SAC metrics, phase distribution, and drift indices
 
+### Semantic sleep expectation (#148)
+
+On `SleepManager` (defaults):
+
+| Field | Default | Role |
+|-------|---------|------|
+| `use_semantic_sleep_expectation` | `True` | SAC and replay read semantic profiles when present |
+| `semantic_updates_per_sleep_cap` | `2` | Ordinary semantic updates per `action_id` per full `sleep()` night (all cycles) |
+
+Shock penalties after the cap and the night-onset Q variance snapshot (`_q_variance_at_night_open`) are described in [SLEEP.en.md](SLEEP.en.md) and [issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md).
+
 ### SAC hard constraints (sleep manager)
 - Runs only during sleep replay pipeline.
 - `sac_alpha_slow <= 0.01` (violation raises `ValueError`).
@@ -1389,9 +1423,10 @@ Persistence also includes:
 
 1. Full neuromodulator payload (`to_dict()`), including ACh state and parameters.
 2. Value layer and filtered-consolidation configuration/state.
-   - ValueLayer EDPC parameters and expectation runtime state
+   - ValueLayer EDPC parameters, `expectation_memory`, and `semantic_expectation_memory` (salience / shock fields included in the value blob)
    - SleepManager EDPC replay parameters (`edpc_priority_enabled`, `edpc_consolidation_blend`, `shock_priority_gain`)
    - SleepManager SAC parameters/state (`sac_*`, `last_sac_stats`)
+   - `sleep_manager.sleep_rng`: `random.Random.getstate()` for `SleepManager._rng` (replay draw continuity across save/load of an open night). Older checkpoints without this key load successfully and keep the live generator
    - Selector semantic metadata (`selector_action_metadata`)
 3. `conflict_arbitration` and `intent_memory` when passed (core GUI passes both on `agent`).
 4. Two-tier host fields when `agent=` is set: `labile_layer`, `plasticity_config`, `host_clock_s`, `bg_outcome_slots`, `bg_action_channels`, BG sleep memories, agent lifetime/runtime/wakefulness/autonomous snapshots. Also `forward_model` and `awaited_episode_id` (#125).
@@ -1399,6 +1434,7 @@ Persistence also includes:
    - `wakefulness`, `last_update_ts`, `accumulated_waking_time`, `total_sleep_time`
    - `circadian_time_hours`, `circadian_period_hours`, `circadian_amplitude`, `circadian_phase`
 6. Autonomous runtime snapshot (`drives`, `energy`, `speech`, `tick_count`, `failures`).
+7. When `agent=` is set: `decision_arbitration` (arbitrator EMA and last mode) and `last_decision_arbitration_output` for continuity of deliberation after load.
 
 After load, `_bind_restored_two_tier(agent, sleep_manager)` reconnects managers to restored `labile` and `plasticity`.
 

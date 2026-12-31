@@ -45,6 +45,20 @@ Parameters, inert values and the biological basis: [specs/issue-112-cortical-for
 
 `sleep(cycles=0)` runs the two-tier pass and marking **without** `sleep_cycle` (no SHY, no cortex multiply from cycles).
 
+## Semantic action–outcome memory (#148)
+
+Episodic EDPC stays in `ValueLayer.expectation_memory` (fine `value_state_key`). Sleep adds `ValueLayer.semantic_expectation_memory`, keyed only by normalized `action_id`, so the same action consolidated across differing micro-contexts shares one habit profile. Waking reads both tables; **stable writes** to either table happen only in sleep (see [two-tier-plasticity.en.md](architecture/two-tier-plasticity.en.md)).
+
+Per `sleep()` night on `SleepManager`:
+
+- `semantic_updates_per_sleep_cap` (default **2**) limits ordinary semantic updates per `action_id` across all cycles.
+- Negative prediction shocks can still apply after the cap (once per distinct dangerous outcome per night); penalty uses `ValueLayer.semantic_shock_stability_penalty` (default **0.40**).
+- Semantic stability growth may multiply by `salience_factor` in **[0.5, 2.0]** (`salience_stability_min_mult` / `max_mult` on `ValueLayer`); episodic expectation memory does not use salience.
+
+When a night opens (first `sleep_cycle` of a bout, or an explicit `sleep_cycle` before `deep_sleep`), `SleepManager` snapshots per-key Q variance at sleep onset. Later cycles of the **same** night use that snapshot for variance gating so rescoring in an early cycle does not shrink later stable Q updates. Save/load restores the snapshot and, when present, `sleep_rng` so replay draws and continued Q updates match an uninterrupted night. Spec: [issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md).
+
+SAC during replay reads confidence/stability from the semantic profile when `use_semantic_sleep_expectation` is on and a profile exists (`sac_theta_conf = 0.6`, `sac_theta_stab = 0.5`).
+
 ## Replay priority (ordering only)
 
 `SleepManager.spec_replay_priority(exp)` with weights from `PlasticityConfig.replay_priority_weights` (default **1.0 |δ| + 0.5|r| + 0.25·novelty + 0.25·emotional_salience**), δ recomputed on **current stable** values. Ties break by `episode_id`. This does **not** add those terms inside `_compute_replay_priority` for EDPC-filtered replay.

@@ -2,6 +2,34 @@
 
 English version: [CHANGELOG.en.md](CHANGELOG.en.md)
 
+## 2026-12-31 — Режим DELIBERATIVE, семантическое ожидание во сне, значимость (issue #148)
+
+Документация для разработчика по дополняющим эпизодической и семантической памяти ожиданий, интеграции арбитража `HABITUAL` / `DELIBERATIVE`, семантическим обновлениям только во сне и полям чекпоинта из PR [#163](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/163).
+
+Обновлённые файлы:
+
+- `Docs/API.en.md`, `Docs/API.ru.md`
+- `Docs/SLEEP.en.md`, `Docs/SLEEP.ru.md`
+- `Docs/architecture/two-tier-plasticity.en.md`, `two-tier-plasticity.ru.md`
+- `Docs/spec_011_decision_arbitration.en.md`, `spec_011_decision_arbitration.ru.md` (дополнение as-built)
+- `Docs/CHANGELOG.en.md`, `Docs/CHANGELOG.ru.md`
+- `README.md` (перекрёстные ссылки)
+
+Нормативное поведение (уже в коде на ветке): [specs/issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md). Отчёт QA: `Docs/qa/issue-148-deliberative.*.md` (не переписывался).
+
+Зафиксировано в текстах:
+
+- пороги арбитража: `base_threshold = 0.55`, `hysteresis_margin = 0.05`, `reliability_threshold = 0.35`; отсутствующие stability/causality дают `0` в `policy_reliability`
+- ворота SAC без изменений: `sac_theta_conf = 0.6`, `sac_theta_stab = 0.5`
+- семантическая таблица сна `semantic_expectation_memory` (ключ: нормализованный `action_id`), лимит `semantic_updates_per_sleep_cap = 2` на действие за ночь, штраф шока `semantic_shock_stability_penalty = 0.40`, множитель значимости `[0.5, 2.0]` только у семантического роста стабильности
+- бодрствование пишет только лабильный слой; стабильные Q/V, привычки, Go/NoGo, `expectation_memory` и `semantic_expectation_memory` меняются во сне
+- `DELIBERATIVE` сохраняет `thalamic_gate.base_temperature` (по умолчанию `0.35`); `policy_temperature` остаётся в снимке арбитража
+- потерянные чтения надёжности: прежний `policy_reliability`, при отсутствии — `0.0` → `DELIBERATIVE`
+- чекпоинт: `sleep_manager.sleep_rng` (состояние `SleepManager._rng`); в старых `.nowa` поле необязательно; `decision_arbitration` и `last_decision_arbitration_output` восстанавливают EMA/режим
+- известное ограничение: при исключении в `arbitrate(...)` и `NOWA_STRICT_ERRORS=0` возможен откат `policy_reliability` к `1.0` и режима к `HABITUAL`, если нет предыдущего выхода
+
+---
+
 ## 2026-11-28 — Virtual company: доменно-нейтральный сценарий песочницы (issue #96)
 
 Документация для разработчика по слою `Scenario` / `ScenarioTrainer` и фасаду `SandboxTrainer` с обратной совместимостью. Поведение закупщика в CLI, GUI и YAML по умолчанию без изменений.

@@ -337,3 +337,17 @@ The change is successful if:
 2. `uncertainty` affects the policy
 3. state generalization reduces memory growth
 4. SAC stability affects action selection
+
+---
+
+## 17. As-built addendum (issue #148, PR #163)
+
+This section records behaviour implemented in `src/agent.py` and persistence that extends the original contract above. Full sleep semantic memory is in [specs/issue-148-deliberative.en.md](specs/issue-148-deliberative.en.md).
+
+1. **Thresholds (defaults in `DecisionArbitrator`):** `base_threshold = 0.55`, `hysteresis_margin = 0.05`, `reliability_threshold = 0.35`. Mode uses uncertainty **with hysteresis** and may switch to `DELIBERATIVE` when `policy_reliability` is below `reliability_threshold`, not only when `global_uncertainty > 0.55`.
+2. **Missing inputs:** absent `action_stability_mean` or `causality_mean` contribute `0` to reliability (unknown stability is not treated as full reliability).
+3. **Agent path:** lost stability/causality readings keep the previous `policy_reliability` (default `0.0` when none) and deliberate when that value is below `0.35`. `DELIBERATIVE` does not copy `policy_temperature` onto `thalamic_gate.base_temperature` (gate default `0.35`).
+4. **Checkpoint:** `decision_arbitration`, `last_decision_arbitration_output`, and `sleep_manager.sleep_rng` round-trip in `.nowa` saves when `agent=` is passed.
+5. **Known limitation:** if `arbitrate(...)` raises with `NOWA_STRICT_ERRORS=0`, `policy_reliability` may still default to `1.0` and mode to `HABITUAL` when prior output keys are missing (legacy error handler). Lost-metadata paths use `0.0`, not `1.0`.
+
+API reference: [API.en.md](API.en.md) — Decision Arbitration Layer and Storage.

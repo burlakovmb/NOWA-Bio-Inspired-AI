@@ -45,6 +45,20 @@ English: [SLEEP.en.md](SLEEP.en.md)
 
 `sleep(cycles=0)` — только двухуровневый проход и пометка, без `sleep_cycle`.
 
+## Семантическая память «действие → исход» (#148)
+
+Эпизодический EDPC остаётся в `ValueLayer.expectation_memory` (точный `value_state_key`). Сон добавляет `ValueLayer.semantic_expectation_memory` только с ключом по нормализованному `action_id`, чтобы одно действие с разным микроконтекстом имело общий профиль привычки. Бодрствование читает обе таблицы; **стабильные записи** в любую из них — только во сне ([two-tier-plasticity.ru.md](architecture/two-tier-plasticity.ru.md)).
+
+За одну ночь `sleep()` на `SleepManager`:
+
+- `semantic_updates_per_sleep_cap` (по умолчанию **2**) ограничивает обычные семантические обновления на `action_id` по всем циклам.
+- Отрицательные шоки предсказания могут применяться и после лимита (один раз на опасный исход за ночь); штраф — `ValueLayer.semantic_shock_stability_penalty` (по умолчанию **0.40**).
+- Рост семантической стабильности может умножаться на `salience_factor` в **[0.5, 2.0]** (`salience_stability_min_mult` / `max_mult` на `ValueLayer`); эпизодическая память значимость не использует.
+
+При открытии ночи (первый `sleep_cycle` серии или явный `sleep_cycle` перед `deep_sleep`) `SleepManager` снимает дисперсию Q по ключам на начало ночи. Поздние циклы **той же** ночи используют этот снимок для ворот по дисперсии, чтобы пересчёт в раннем цикле не сжимал последующие стабильные обновления Q. Save/load восстанавливает снимок и при наличии `sleep_rng`, чтобы replay и продолжение Q совпадали с непрерывной ночью. Спека: [issue-148-deliberative.ru.md](specs/issue-148-deliberative.ru.md).
+
+SAC во время replay читает уверенность/стабильность из семантического профиля, когда `use_semantic_sleep_expectation` включён и профиль есть (`sac_theta_conf = 0.6`, `sac_theta_stab = 0.5`).
+
 ## Приоритет replay (только порядок)
 
 `1.0|δ| + 0.5|r| + 0.25·novelty + 0.25·salience`, δ по **стабильным** значениям; ничья по `episode_id`. Не добавляется в `_compute_replay_priority` для EDPC.
