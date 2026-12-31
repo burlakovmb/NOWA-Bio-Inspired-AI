@@ -1,6 +1,89 @@
 # QA — issue #148: режим обдумывания, сонная семантическая память ожиданий и значимость
 
-English: [issue-148-deliberative.en.md](issue-148-deliberative.en.md). Спека: [issue-148-deliberative.ru.md](../specs/issue-148-deliberative.ru.md). Issue: [#148](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/148). PR: [#163](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/163). HEAD: `4ad63878674a0eb2ef41471c40510b25ff42736b`.
+English: [issue-148-deliberative.en.md](issue-148-deliberative.en.md). Спека: [issue-148-deliberative.ru.md](../specs/issue-148-deliberative.ru.md). Issue: [#148](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/issues/148). PR: [#163](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/pull/163).
+
+Текущий HEAD раунда 2: `2948adeb940a94cda6f46a40a2c6a2e6f1b55afc`. Раунд 1 ниже сохранён без правок содержания.
+
+## Раунд 2
+
+HEAD: `2948adeb940a94cda6f46a40a2c6a2e6f1b55afc`. Коммит закрывает два MAJOR раунда 1: запасное значение первого потерянного чтения надёжности и сохранение `SleepManager._rng` как `sleep_rng`.
+
+### Вердикт
+
+**PASS**
+
+Первое потерянное или неизвестное чтение надёжности даёт `0.0` и `DELIBERATIVE`. Гистерезис `HABITUAL` при прежней надёжности `0.80` сохраняется. После восстановления чтения привычка снова достижима. Save/load открытой ночи продолжает те же Q, снимок ночи и `sleep_rng`. Старый чекпоинт без `sleep_rng` загружается и оставляет живой генератор. Повторный save/load идемпотентен. `2948ade` не пишет стабильные параметры во время бодрствования. Golden-фикстуры в `2948ade` не менялись.
+
+### Покрытие
+
+- сценарии: 38 пройдено / 0 провалено / 0 не запускалось
+- целевой pytest на HEAD: `tests/test_issue_148_semantic_sleep.py`, `tests/test_issue_148_deliberative.py`, `tests/test_issue_117_load_agent_genome.py`, `tests/test_issue_125_agency.py`, `tests/test_semantic_action_consolidation.py`, `tests/test_sleep_replay_storage.py`, `tests/test_agent_lifetime_save_load.py`, `tests/test_issue_87_save_agent_components.py`, `tests/test_save_load_affect.py`, `tests/test_value_layer_storage.py`, `tests/test_chains_save_load.py` — **108 passed** за 783.44 с
+- остальные storage-тесты ядра: `tests/test_semantic_emotions_storage.py`, `tests/test_stability_monitoring_storage.py`, `tests/test_emotional_expectations_storage.py`, `tests/test_emotional_memory_narratives_storage.py`, `tests/test_emotional_regulation_storage.py`, `tests/test_affective_space_storage.py`, `tests/test_conflict_arbitration_storage.py` — **8 passed** за 0.28 с
+- полный набор: CI pytest на `2948ade` зелёный, [job 163568815727](https://github.com/burlakovmb/NOWA-Bio-Inspired-AI/actions/runs/52839327404/job/163568815727). Полный локальный набор не повторялся.
+
+Независимые сценарии раунда 2 (сверх pytest):
+
+| Область | Результат |
+| --- | --- |
+| Первое потерянное чтение `get_action_metadata` → `policy_reliability = 0.0`, `DELIBERATIVE` | pass |
+| Потерянное чтение при прежних `0.80` / `HABITUAL` сохраняет гистерезис | pass |
+| Потерянное чтение при прежних `0.10` остаётся `DELIBERATIVE` | pass |
+| Второе потерянное чтение сохраняет `0.0` / `DELIBERATIVE` | pass |
+| После первого потерянного чтения восстановленное непрочитанное значение снова `0.0` / `DELIBERATIVE` | pass |
+| Первое потерянное чтение причинности сна → `0.0` / `DELIBERATIVE` | pass |
+| После сна привычка снова достигает `HABITUAL`; потерянное чтение держит прежнюю надёжность `0.4383`; после восстановления метаданных 12 шагов остаются `HABITUAL` | pass |
+| Пороги `0.55 / 0.05 / 0.35`, SAC `0.6 / 0.5`, температура гейта `0.35` | pass |
+| Открытая ночь: save/load, затем `deep_sleep(cycles=3)` даёт побитово те же Q, семантическую память и `sleep_rng` | pass |
+| То же продолжение через `Agent.sleep(cycles=3)` | pass |
+| Save/load до любого сна, затем `Agent.sleep(cycles=3)`, Q совпадают | pass |
+| Снимок ночи 2 (4 ключа) переживает save/load; продолжение Q совпадает | pass |
+| Старый чекпоинт без `sleep_rng` загружается; живой генератор не меняется | pass |
+| Два цикла save/load: `sleep_rng` и Q стабильны; продолжение ночи совпадает | pass |
+| `save_agent(..., agent=)` пишет `sleep_rng` | pass |
+| Повреждённый `sleep_rng` не роняет загрузку при `NOWA_STRICT_ERRORS=0` | pass |
+| Закрытый `Agent.sleep()` отпускает `_sleep_expectation_variance` | pass |
+| Шаг бодрствования и первое потерянное чтение не меняют `stable_fingerprint` | pass |
+| Гены воображения `0.81 / 0.22 / 0.67`, температура гейта, round-trip семантической таблицы, неизвестная стабильность `0.0`, запрет сонной семантической записи наяву | pass |
+
+`git show --stat 2948ade`: `Docs/specs/issue-148-deliberative.{en,ru}.md`, `src/agent.py`, `src/sleep.py` (только комментарий), `src/storage.py`, `tests/test_issue_148_semantic_sleep.py`. Golden-фикстуры Virtual company в этом коммите не менялись; последняя правка golden на ветке — `1c30ff6`. `src/decision_arbitrator.py` не менялся после `8867c78`.
+
+### Дефекты
+
+Дефектов раунда 2 нет. Оба MAJOR раунда 1 закрыты на `2948ade`.
+
+Проверка закрытия дефекта 1 (сценарий раунда 1): новый агент, пустой `_last_decision_arbitration_output`, `selector.get_action_metadata` поднимает исключение, `step(..., decision_only=True)` при `NOWA_STRICT_ERRORS=0`. Факт: `policy_reliability = 0.0`, `decision_mode = DELIBERATIVE`, `global_uncertainty = 0.0`. Запасное значение в `src/agent.py`: `_last_decision_arbitration_output.get("policy_reliability", 0.0)`.
+
+Проверка закрытия дефекта 2 (сценарий раунда 1): 16 шагов, `sleep_cycle()`, `save_agent` / `load_agent`, `deep_sleep(cycles=3)`. Факт: `sleep_rng` после загрузки совпадает; Q продолжения совпадают побитово, например `0.012097375118804416 / 0.0021591747404072666 / 0.024304200238736525` на обоих путях.
+
+### Наблюдения вне двух закрытых дефектов
+
+Эти места старше `2948ade` и не входят в сценарий потерянного чтения надёжности. Как дефекты раунда 2 не засчитаны.
+
+1. Исключение внутри `arbitrate(...)` на первом шаге при пустом `_last_decision_arbitration_output` и `NOWA_STRICT_ERRORS=0`: `policy_reliability = 1.0`, `decision_mode = HABITUAL`. Обработчик копирует только ключи прошлого выхода; дальше `decision_output.get("policy_reliability", 1.0)` и `decision_mode` по умолчанию `HABITUAL` (`src/agent.py`). Комментарий обработчика: привычки решают. При `NOWA_STRICT_ERRORS=1` исключение поднимается. Путь `reliability_lost` этот запасной `1.0` больше не использует.
+2. После жизни в `DELIBERATIVE` с надёжностью `0.0` то же исключение `arbitrate` сохраняет надёжность `0.0`, но режим становится `HABITUAL`, потому что обработчик не копирует `decision_mode`.
+3. Выключенный `DecisionArbitrator` по-прежнему возвращает `policy_reliability = 1.0`. Файл арбитра не менялся.
+4. `ActionSelector.get_action_metadata` для отсутствующей стабильности ставит `0.0`. Запасное `1.0` в `apply_decision_modulation` относится к модуляции оценок в `DELIBERATIVE`, не к `policy_reliability`.
+
+Мир `second` бенча, seed 0, 8-й день из раунда 1 заново не гонялся: `2948ade` не меняет непрерывный путь жизни без потерянного чтения и без save/load. Оснований считать фораж заметно хуже нет.
+
+### Рекомендации
+
+- Оставить новые юнит-тесты `test_first_lost_reliability_is_not_scored_as_one` и `test_save_load_open_night_continues_the_same_q`.
+- Если владелец захочет закрыть остаточный запасной `1.0` на исключении арбитража, это отдельное решение: путь старше этого PR и не совпадает с дефектом потерянного чтения.
+
+### Вопросы / блокеры
+
+- Нужно ли в этом PR выравнивать запасной путь исключения `arbitrate` с инвариантом «неизвестная надёжность не равна 1», или оставить прежнее правило «привычки решают» на ошибке арбитража. Измеренное поведение записано выше.
+
+### Готовность к релизу
+
+**Да.** Два MAJOR раунда 1 закрыты, целевые тесты и CI на `2948ade` зелёные, регрессий save/load и гистерезиса не видно. Остаточный запасной `1.0` на исключении арбитража — прежнее поведение пути ошибки, не регрессия `2948ade`.
+
+---
+
+## Раунд 1
+
+HEAD: `4ad63878674a0eb2ef41471c40510b25ff42736b`.
 
 ## Вердикт
 
